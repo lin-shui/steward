@@ -14,6 +14,8 @@ from __future__ import annotations
 import io
 import json
 import math
+from collections.abc import Callable
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
 
 import numpy as np
@@ -59,6 +61,47 @@ def decode_rgbd(blob: bytes) -> dict:
             "fovy": float(z["fovy"]), "header": json.loads(str(z["header"]))}
 
 
+def decimated(frame: dict, rows: int, join: float = 0.02) -> dict:
+    """``frame`` at no more than ``rows`` image rows, for segmentation and fusion; ``frame`` itself
+    when it is no taller.
+
+    The image is reduced by the smallest whole factor that fits. A colour is the mean of its block
+    of pixels and a mask the pixel at the block's centre. A depth is the mean of the block's
+    pixels that lie on the centre pixel's surface: within ``join`` of its depth and, in a masked
+    frame, of its instance. Depth noise grows with the square of the range (centimetres at four
+    metres), and the mean of a block of 16 has a quarter of it; a mean across an edge would be a
+    point in mid-air, which the test against the centre pixel leaves out. The field of view is
+    unchanged, so the reduced frame back-projects to the same points.
+
+    :param frame: decoded RGB-D frame (:func:`decode_rgbd`).
+    :param rows: most image rows of the result, at least 1.
+    :param join: greatest difference in depth, as a share of the centre pixel's depth, between
+        pixels that are averaged.
+    :returns: a frame with the same keys; arrays are views or copies, never ``frame``'s own."""
+    h, w = frame["depth"].shape
+    step = -(-h // rows)
+    if step <= 1:
+        return frame
+    hs, ws = h // step, w // step
+
+    def blocks(image: np.ndarray) -> np.ndarray:
+        return image[:hs * step, :ws * step].reshape(hs, step, ws, step).transpose(0, 2, 1, 3).reshape(hs, ws, step * step)
+
+    rgb = frame["rgb"][:hs * step, :ws * step]
+    rgb = rgb.reshape(hs, step, ws, step, rgb.shape[2]).mean(axis=(1, 3)).round().astype(frame["rgb"].dtype)
+    centre = step // 2
+    depth = frame["depth"][centre:hs * step:step, centre:ws * step:step]
+    around = blocks(frame["depth"])
+    same = (around > 0) & (np.abs(around - depth[..., None]) <= join * depth[..., None])
+    out = {**frame, "rgb": rgb}
+    if frame.get("mask") is not None:
+        out["mask"] = frame["mask"][centre:hs * step:step, centre:ws * step:step]
+        same &= blocks(frame["mask"]) == out["mask"][..., None]
+    mean = (around * same).sum(axis=2) / np.maximum(same.sum(axis=2), 1)
+    out["depth"] = np.where(depth > 0, mean, 0.0).astype(frame["depth"].dtype)
+    return out
+
+
 def segments(frame: dict, cam_pose: dict, config: PerceptionConfig | None = None,
              rng: np.random.Generator | None = None) -> list[Segment]:
     """Back-project every masked region of an RGB-D frame into map-frame points. With
@@ -92,12 +135,18 @@ def segments(frame: dict, cam_pose: dict, config: PerceptionConfig | None = None
         if len(measured) < cfg.min_points:
             continue
         semantics = None if labels is None else dict(labels.get(int(instance), {})) or None
-        border = bool(xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1)
+        # A side or the bottom edge cuts the object off. The top edge does not, when the region
+        # is small and continues down into the frame: the counter is seen from below and the
+        # rim of a cup meets the top row while the cup itself is in view.
+        vertical = int(ys.max() - ys.min())
+        small = int(xs.max() - xs.min()) < 0.4 * w and vertical < 0.4 * h
+        border = bool(xs.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1
+                      or (ys.min() == 0 and not (small and vertical >= 8)))
         bottom = _bottom_seen(mask, depth, instance, ys, xs, cfg)
         color = rgb[ys, xs].reshape(-1, 3).mean(axis=0) / 255.0
         invalid = float(1.0 - valid.mean())
-        # A segmenter mask sometimes covers two things standing side by side. Anonymous world masks
-        # stay whole: splitting them would cut a single object whose points happen to have a gap.
+        # A segmenter mask sometimes covers two things standing side by side, or a table top and the
+        # objects on it. Anonymous world masks stay whole: splitting them would cut one object.
         split = _raised_cluster_indices(measured, cfg.min_points) if labels is not None else None
         if split is None:
             # The stored cloud stays a sample, unchanged from before. The corners are the box of every
@@ -194,22 +243,31 @@ def _box_below_picture(depth: np.ndarray, mask: np.ndarray, cam_pose: dict, fovy
 
 
 def _raised_cluster_indices(points: np.ndarray, min_points: int) -> list[np.ndarray] | None:
-    """Two index arrays into ``points`` when a raised region is two compact objects with a gap.
+    """Index arrays into ``points`` when a raised region is several objects, not one.
 
-    Furniture and anything standing on the floor stay one region. The gap is measured along the
-    longer horizontal direction and has to be at least 5 cm, with each side smaller than a bowl
-    is wide: a handle or a thin stem does not qualify.
+    A region up to 65 cm across splits on one horizontal gap of at least 5 cm. A piece that also
+    contains the table around a shallow bowl keeps only what stands 2 cm above that piece's base.
+    A wider raised slab keeps the clusters that stand at least 3.5 cm above the slab. Furniture
+    that reaches the floor, and a region wider than 1.2 m, stay whole.
 
     :param points: map-frame points of one mask, already above the floor cut.
-    :param min_points: fewest points each side must keep.
+    :param min_points: fewest points each piece must keep.
     :returns: ``None`` when the region is one object."""
     if len(points) < 2 * min_points:
         return None
     if float(np.percentile(points[:, 2], 10)) <= 0.2:
         return None
     span = points.max(axis=0) - points.min(axis=0)
-    if max(float(span[0]), float(span[1])) > 0.55 or float(span[2]) > 0.3:
+    horiz = max(float(span[0]), float(span[1]))
+    if float(span[2]) > 0.35 or horiz > 1.2:
         return None
+    if horiz <= 0.65 and float(span[2]) <= 0.3:
+        return _two_compact_sides(points, min_points)
+    return _bumps_above_slab(points, min_points)
+
+
+def _two_compact_sides(points: np.ndarray, min_points: int) -> list[np.ndarray] | None:
+    """Two index arrays when one gap of at least 5 cm divides ``points`` into two small pieces."""
     centred = points[:, :2] - points[:, :2].mean(axis=0)
     axis = np.linalg.eigh(centred.T @ centred / len(points))[1][:, 1]
     order = np.argsort(centred @ axis)
@@ -223,13 +281,172 @@ def _raised_cluster_indices(points: np.ndarray, min_points: int) -> list[np.ndar
     if float(gaps[k]) < 0.05:
         return None
     left, right = order[:k + 1], order[k + 1:]
-    if len(left) < min_points or len(right) < min_points:
-        return None
+    sides = []
     for idx in (left, right):
-        extent = points[idx].max(axis=0) - points[idx].min(axis=0)
-        if max(float(extent[0]), float(extent[1])) > 0.25 or float(extent[2]) > 0.22:
+        core = _object_core(points, idx, min_points)
+        if core is None:
             return None
-    return [left, right]
+        sides.append(core)
+    return sides
+
+
+def _object_core(points: np.ndarray, idx: np.ndarray, min_points: int) -> np.ndarray | None:
+    """``idx`` when it is already one small object, or the points that stand above its base.
+
+    A side of a gap can include the table around a shallow bowl. Those table points sit at the
+    base; the bowl is what remains more than 3 cm above that base. When that part is still wide,
+    the largest cluster within 32 cm is the bowl and the rest of the table is left out."""
+    if len(idx) < min_points:
+        return None
+    chosen = idx
+    extent = points[chosen].max(axis=0) - points[chosen].min(axis=0)
+    if max(float(extent[0]), float(extent[1])) > 0.25:
+        base = float(np.percentile(points[idx, 2], 20))
+        chosen = idx[points[idx, 2] > base + 0.03]
+        if len(chosen) < min_points:
+            return None
+        extent = points[chosen].max(axis=0) - points[chosen].min(axis=0)
+        if max(float(extent[0]), float(extent[1])) > 0.32:
+            compact = _largest_compact(points[chosen], min_points)
+            if compact is None:
+                return None
+            chosen = chosen[compact]
+            extent = points[chosen].max(axis=0) - points[chosen].min(axis=0)
+    if float(extent[2]) > 0.22:
+        return None
+    return chosen
+
+
+def oversized_bowl_core(points: np.ndarray) -> np.ndarray | None:
+    """Compact cluster of a bowl cloud that also holds a separate stretch of its support.
+
+    A bowl is at most about 32 cm across. A longer cloud is that bowl plus support voxels that do
+    not touch it. One connected slab is left whole: the cluster is kept only when it is actually
+    smaller than the cloud it was cut from.
+
+    :param points: map-frame points of one accumulated cloud.
+    :returns: the bowl's points, or ``None``."""
+    if len(points) < 40:
+        return None
+    extent = points.max(axis=0) - points.min(axis=0)
+    horiz = max(float(extent[0]), float(extent[1]))
+    if horiz <= 0.36:
+        return None
+    compact = _largest_compact(points, 20)
+    if compact is None:
+        return None
+    core = points[compact]
+    core_extent = core.max(axis=0) - core.min(axis=0)
+    core_horiz = max(float(core_extent[0]), float(core_extent[1]))
+    if core_horiz > 0.85 * horiz:
+        return None
+    return core
+
+
+def raised_object_points(points: np.ndarray) -> np.ndarray | None:
+    """The compact cluster standing on a wide shallow slab, or ``None`` when ``points`` is one object.
+
+    A bowl measured together with the table around it is about half a metre across, with its base
+    up on the table. The table is the lower surface; what stands at least 3 cm above that surface
+    and stays within 32 cm across is the object. A flat top is left unchanged, and so is a cloud
+    whose base is below 0.7 m: a drawer front sits down inside the furniture, not on the top.
+
+    :param points: map-frame points of one accumulated cloud.
+    :returns: the object's points, or ``None``."""
+    if len(points) < 40:
+        return None
+    extent = points.max(axis=0) - points.min(axis=0)
+    horiz = max(float(extent[0]), float(extent[1]))
+    base_z = float(np.percentile(points[:, 2], 10))
+    if horiz <= 0.35 or float(extent[2]) > 0.25 or base_z <= 0.70:
+        return None
+    base = float(np.percentile(points[:, 2], 30))
+    raised = points[points[:, 2] > base + 0.03]
+    if len(raised) < 20:
+        return None
+    raised_extent = raised.max(axis=0) - raised.min(axis=0)
+    if not 0.04 <= float(raised_extent[2]) <= 0.22:
+        return None
+    if max(float(raised_extent[0]), float(raised_extent[1])) > 0.32:
+        compact = _largest_compact(raised, 20)
+        if compact is None:
+            return None
+        raised = raised[compact]
+        raised_extent = raised.max(axis=0) - raised.min(axis=0)
+    if float(raised_extent[2]) < 0.04 or max(float(raised_extent[0]), float(raised_extent[1])) > 0.85 * horiz:
+        return None
+    return raised
+
+
+def _largest_compact(points: np.ndarray, min_points: int, max_extent: float = 0.32) -> np.ndarray | None:
+    """Indices of the largest 3 cm cluster that is at most ``max_extent`` across and at most 22 cm tall."""
+    if len(points) < min_points:
+        return None
+    cell = 0.03
+    keys = np.floor(points[:, :2] / cell).astype(np.int64)
+    buckets: dict[tuple[int, int], list[int]] = {}
+    for i, key in enumerate(keys):
+        buckets.setdefault((int(key[0]), int(key[1])), []).append(i)
+    seen: set[tuple[int, int]] = set()
+    best: np.ndarray | None = None
+    for start in buckets:
+        if start in seen:
+            continue
+        stack = [start]
+        seen.add(start)
+        cells: list[tuple[int, int]] = []
+        while stack:
+            ix, iy = stack.pop()
+            cells.append((ix, iy))
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    nxt = (ix + dx, iy + dy)
+                    if nxt in buckets and nxt not in seen:
+                        seen.add(nxt)
+                        stack.append(nxt)
+        idx = np.array([i for c in cells for i in buckets[c]], dtype=np.int64)
+        if len(idx) < min_points:
+            continue
+        extent = points[idx].max(axis=0) - points[idx].min(axis=0)
+        if max(float(extent[0]), float(extent[1])) > max_extent or float(extent[2]) > 0.22:
+            continue
+        if best is None or len(idx) > len(best):
+            best = idx
+    return best
+
+
+def _bumps_above_slab(points: np.ndarray, min_points: int) -> list[np.ndarray] | None:
+    """Index arrays of the clusters standing above the lower surface of a wide raised region.
+
+    The slab itself is not returned: a table already has its own region. Each cluster has to be
+    at least 3 cm tall and no wider than a large bowl, so a ripple in the slab does not qualify.
+    """
+    support = float(np.percentile(points[:, 2], 40))
+    above = np.flatnonzero(points[:, 2] > support + 0.035)
+    if len(above) < 2 * min_points:
+        return None
+    raised = points[above]
+    centred = raised[:, :2] - raised[:, :2].mean(axis=0)
+    axis = np.linalg.eigh(centred.T @ centred / len(raised))[1][:, 1]
+    coord = centred @ axis
+    order = np.argsort(coord)
+    ordered = coord[order]
+    groups: list[np.ndarray] = []
+    start = 0
+    for i in range(len(ordered) - 1):
+        if float(ordered[i + 1] - ordered[i]) >= 0.04:
+            groups.append(order[start:i + 1])
+            start = i + 1
+    groups.append(order[start:])
+    kept: list[np.ndarray] = []
+    for group in groups:
+        if len(group) < min_points:
+            continue
+        extent = raised[group].max(axis=0) - raised[group].min(axis=0)
+        if max(float(extent[0]), float(extent[1])) > 0.36 or not 0.03 <= float(extent[2]) <= 0.25:
+            continue
+        kept.append(above[group])
+    return kept if len(kept) >= 2 else None
 
 
 def _bottom_seen(mask: np.ndarray, depth: np.ndarray, instance: int, ys: np.ndarray, xs: np.ndarray,
@@ -502,43 +719,102 @@ def _grid(face) -> np.ndarray:
     return np.array([[c if c is not None else [np.nan] * 3 for c in row] for row in face], float)
 
 
-def match_face(face: list[list], reference: list[list], top: int = 3) -> dict:
+def _face_score_map(turned: np.ndarray, reference: np.ndarray, reference_fft: dict) -> np.ndarray:
+    """Masked, per-channel normalized correlations at every valid translation, using FFT sums.
+
+    The six correlations give overlap counts, both sums and squared sums, and the cross product.
+    Each window therefore uses exactly its jointly visible cells, including partial RGB channels.
+    FFT intermediates scale with image area rather than area times the piece's pixel count.
+    ``reference_fft`` is owned by one match call and reused only for equal piece dimensions.
+    """
+    h, w = turned.shape[:2]
+    height, width = reference.shape[:2]
+    shape = (height + h - 1, width + w - 1)
+
+    def moments(image: np.ndarray) -> np.ndarray:
+        finite = np.isfinite(image)
+        counts = finite.sum(axis=(0, 1))
+        means = np.divide(np.where(finite, image, 0).sum(axis=(0, 1)), counts,
+                          out=np.zeros(3), where=counts > 0)
+        values = np.where(finite, image - means, 0)
+        return np.moveaxis(np.stack((finite, values, values * values)).astype(float), -1, 1)
+
+    if (h, w) not in reference_fft:
+        reference_fft[h, w] = np.fft.rfft2(moments(reference), s=shape, axes=(-2, -1))
+    ref = reference_fft[h, w]
+    obj_moments = moments(turned)[..., ::-1, ::-1]
+    out_shape = (height - h + 1, width - w + 1)
+    cross, norm_a, norm_b, count_total = (np.zeros(out_shape) for _ in range(4))
+
+    def variance(square: np.ndarray, total: np.ndarray, divisor: np.ndarray) -> np.ndarray:
+        correction = total * total / divisor
+        result = square - correction
+        # Exact constant windows have zero variance; FFT roundoff must not create a match.
+        tolerance = 64 * np.finfo(float).eps * np.maximum(1, np.maximum(np.abs(square), correction))
+        return np.where(result > tolerance, result, 0)
+
+    for channel in range(3):
+        obj = np.fft.rfft2(obj_moments[:, channel], s=shape, axes=(-2, -1))
+        sums = np.empty((6, *out_shape))
+        for index, (a, b) in enumerate(((0, 0), (1, 0), (0, 1), (2, 0), (0, 2), (1, 1))):
+            sums[index] = np.fft.irfft2(obj[a] * ref[b, channel], s=shape)[h - 1:height, w - 1:width]
+        count = np.maximum(np.rint(sums[0]), 0)
+        count_total += count
+        divisor = np.maximum(count, 1)
+        cross += sums[5] - sums[1] * sums[2] / divisor
+        norm_a += variance(sums[3], sums[1], divisor)
+        norm_b += variance(sums[4], sums[2], divisor)
+    norm = np.sqrt(norm_a * norm_b)
+    scores = np.divide(cross, norm, out=np.zeros_like(cross), where=norm > 1e-9)
+    return np.where(count_total >= 0.5 * turned.size, np.clip(scores, -1, 1), -np.inf)
+
+
+def match_face(face: list[list], reference: list[list], top: int = 3,
+               cancelled: Callable[[], bool] | None = None) -> dict:
     """Where a face appears on a reference face sampled at the same cell size, and turned how.
 
     Each grid is in its object's frame (column = +x, row 0 = +y), as JSON rows (cells ``[r, g, b]``
     or ``None``) or as an array with NaN where unseen.
     The face is turned by k quarter turns counter-clockwise (as :func:`world_up_face` turns) and
-    slid over the reference cell by cell; each placement scores the normalized correlation of the
-    colours both grids hold there.
+    compared at every translation using FFT correlations of masked colour moments. Each placement
+    scores normalized correlation of the colours both grids hold there, centred per channel.
 
     :param face: grid of the object's face.
     :param reference: grid of the reference face, larger than ``face``.
     :param top: placements to return, best first; each sits apart from the better ones by at least
         half the face.
+    :param cancelled: optional cancellation check before each rotation and candidate selection;
+        absent means the calculation runs to completion. Cancellation raises ``CancelledError``.
     :returns: ``{matches: [{row, col, turns, score}], spread}`` where ``row`` and ``col`` are the
         reference cell under the turned face's centre (fractional), ``turns`` is k and ``spread``
         is the face's colour standard deviation (near 0: a plain face)."""
     obj, ref = _grid(face), _grid(reference)
     spread = float(np.nanstd(obj)) if np.isfinite(obj).any() else 0.0
-    candidates = []
+    score_maps = []
+    reference_fft: dict = {}
     for k in range(4):
+        if cancelled is not None and cancelled():
+            raise CancelledError("face matching cancelled")
         turned = np.rot90(obj, k)  # counter-clockwise seen from above, row 0 at +y
         h, w = turned.shape[:2]
-        for i in range(ref.shape[0] - h + 1):
-            for j in range(ref.shape[1] - w + 1):
-                window = ref[i:i + h, j:j + w]
-                both = np.isfinite(turned) & np.isfinite(window)
-                if both.sum() < 0.5 * turned.size:
-                    continue
-                # Each channel against its own mean: a picture's overall tint matches everywhere.
-                a = np.where(both, turned - np.nanmean(np.where(both, turned, np.nan), axis=(0, 1)), 0.0)
-                b = np.where(both, window - np.nanmean(np.where(both, window, np.nan), axis=(0, 1)), 0.0)
-                norm = math.sqrt(float((a * a).sum() * (b * b).sum()))
-                score = float((a * b).sum() / norm) if norm > 1e-9 else 0.0
-                candidates.append((score, i + h / 2, j + w / 2, k, max(h, w)))
-    candidates.sort(key=lambda c: -c[0])
+        if h > ref.shape[0] or w > ref.shape[1]:
+            continue
+        score_maps.append((_face_score_map(turned, ref, reference_fft), h, w, k))
+    reference_fft.clear()
+    if cancelled is not None and cancelled():
+        raise CancelledError("face matching cancelled")
+    if not score_maps:
+        return {"matches": [], "spread": round(spread, 1)}
+    scores = np.concatenate([score.ravel() for score, _, _, _ in score_maps])
+    ends = np.cumsum([score.size for score, _, _, _ in score_maps])
     chosen: list[tuple] = []
-    for cand in candidates:
+    for index in np.argsort(-scores, kind="stable"):
+        if not np.isfinite(scores[index]):
+            break
+        which = int(np.searchsorted(ends, index, side="right"))
+        score_map, h, w, turn = score_maps[which]
+        row, col = divmod(int(index - (ends[which - 1] if which else 0)), score_map.shape[1])
+        cand = (float(scores[index]), row + h / 2, col + w / 2, turn, max(h, w))
         if all(math.hypot(cand[1] - c[1], cand[2] - c[2]) >= c[4] / 2 for c in chosen):
             chosen.append(cand)
         if len(chosen) == top:

@@ -32,7 +32,7 @@ from steward.embodiments import EMBODIMENTS, embodiment_catalog, scenario_embodi
 from steward.glrender import IMAGE_FORMATS
 from steward.net import NO_CONTENT, Binary, HttpError, JsonServer, call, fetch
 from steward.observer.observer import Observer
-from steward.world.console import CONSOLE_HTML, console_state
+from steward.world.console import CONSOLE_HTML, console_state, console_thinking_text
 from steward.world.episodes import episode_routes
 from steward.world.mirror import mirror_routes
 from steward.phases import DEFAULT_PHASE, phase_catalog, phase_modules
@@ -182,6 +182,9 @@ class StewardHost:
         robot_label = next(iter(scenario["robots"]), "robot-1").removeprefix("w:")
         if "robot" in self.chat.agents:
             self.chat.agents["robot"].label = robot_label
+            # Tell the Ego Harness which body it is (single-hand Steward vs dual-arm Cobot).
+            body_id = next((e["id"] for e in self.embodiments.values() if e.get("registered")), None)
+            self.chat.set_robot_embodiment(body_id)
         # A robot that left with the previous episode takes its port with it: the port is how
         # clients reach a robot, and nothing is behind it once the robot is gone.
         for rid in list(self.robot_servers):
@@ -453,6 +456,7 @@ class StewardHost:
             ("GET", "/"): console_page,
             ("GET", "/console"): console_page,
             ("GET", "/console/state"): guard(lambda q, b: console_state(self)),
+            ("GET", "/console/thinking"): guard(lambda q, b: console_thinking_text(self, q.get("robot", ""), q.get("entry", ""))),
             ("GET", "/console/frame"): guard(frame),
             ("GET", "/console/view"): guard(lambda q, b: self.view_state()),
             ("POST", "/console/view"): guard(lambda q, b: self.set_view(b)),

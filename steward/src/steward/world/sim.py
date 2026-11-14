@@ -23,6 +23,7 @@ import threading
 import time
 import zlib
 import uuid
+import zipfile
 from dataclasses import dataclass, field
 
 import mujoco
@@ -48,6 +49,19 @@ _COLOR_NAMES = {
     "white": (0.95, 0.95, 0.96), "gray": (0.60, 0.62, 0.65), "brown": (0.58, 0.40, 0.24), "beige": (0.80, 0.67, 0.50),
     "yellow": (0.90, 0.85, 0.20),
 }
+
+
+def _npz(arrays: dict[str, np.ndarray]) -> bytes:
+    """``arrays`` as the bytes of an ``npz`` archive (read with ``np.load``), deflated at the fastest
+    level. A head-camera frame (2560 x 1920 colour and depth) packs in about 0.2 s to the 5 MB that
+    ``np.savez_compressed`` (level 6) takes 0.75 s for, and a robot that segments its own images
+    waits for every frame it asks for."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+        for name, value in arrays.items():
+            with archive.open(f"{name}.npy", "w", force_zip64=True) as member:
+                np.lib.format.write_array(member, np.asanyarray(value), allow_pickle=False)
+    return buf.getvalue()
 
 
 def speed_json(speed: float) -> float | str:
@@ -96,7 +110,9 @@ class PerceptionConfig:
 
 @dataclass
 class GraspConfig:
-    capture_radius: float = 0.06
+    # 6 cm left Cobot Magic drawer closes missing when the planar tip report was already on the
+    # handle but the USD pinch still sat a few centimetres out; 8 cm matches the tip noise.
+    capture_radius: float = 0.08
     handle_kp: float = 3000.0
     handle_kd: float = 120.0
 
@@ -658,7 +674,12 @@ class WorldSim:
         if any(h.woken for name, h in live.items() if name != hold):
             return False
         mine = self._holds[hold]
-        return min((h.step, h.rank, name) for name, h in live.items() if not h.woken) >= (mine.step, mine.rank, hold)
+        ahead = [(h.step, h.rank, name) for name, h in live.items() if not h.woken]
+        # A hold can be the only waiter and still be outside ``live`` for this check (its lease
+        # was refreshed by the wait loop after). Nothing ahead of it means it may wake.
+        if not ahead:
+            return True
+        return min(ahead) >= (mine.step, mine.rank, hold)
 
     def _pulled(self) -> bool:
         """True when a caller waits for world time to pass (see ``freeze_idle``)."""
@@ -794,23 +815,28 @@ class WorldSim:
         # gripper meets the topmost object under it first (a lid before the pieces in the box);
         # elsewhere the nearest one.
         walls = {ent_id for ent_id, _, _, _, wall in candidates if wall}
-        best, best_rank = None, None
+        best, best_rank, best_d = None, None, None
         for ent_id, obb, d, centred, _ in candidates:
-            if container.get(ent_id) in walls:
+            # Skip contents only when the fingers are not centred on them: a centred piece in a
+            # pourable box must still beat the box wall (flip-in-air picks were attaching w:box).
+            if container.get(ent_id) in walls and not centred:
                 continue
             over = _under(obb, grip)
             top = obb.center[2] + obb.size[2] / 2 if over else -math.inf
             rank = (centred and (over or not walls), top, -d)
             if best_rank is None or rank > best_rank:
-                best, best_rank = ent_id, rank
+                best, best_rank, best_d = ent_id, rank, d
+        # Prefer a drawer handle when it is at least as near as the best free object: closing on a
+        # pulled drawer after placing something inside otherwise attaches the contents and leaves
+        # ``holdingHandle`` false while the tip report still looks on the handle.
+        handle = self._nearest_handle(grip)
+        if handle is not None and (best is None or handle["d"] <= best_d):
+            handle["gripper"] = gripper_link
+            g.handle = handle
+            self.events.append({"t": self.time, "type": "grasp/handle", "robot": rs.entity_id,
+                                "entity": handle["entity"], "link": handle["link"]})
+            return
         if best is None:
-            handle = self._nearest_handle(grip)
-            if handle is not None:
-                handle["gripper"] = gripper_link
-                g.handle = handle
-                self.events.append({"t": self.time, "type": "grasp/handle", "robot": rs.entity_id,
-                                    "entity": handle["entity"], "link": handle["link"]})
-                return
             self.events.append({"t": self.time, "type": "grasp/miss", "robot": rs.entity_id})
             return
         body = self._root_body(best)
@@ -860,7 +886,7 @@ class WorldSim:
                 best = {"entity": ent.id, "link": link.id, "dof": int(self.model.jnt_dofadr[jid]),
                         "qadr": int(self.model.jnt_qposadr[jid]), "axis": (rot @ np.asarray(joint.axis.value)).tolist(),
                         "q0": float(self.data.qpos[self.model.jnt_qposadr[jid]]), "grip0": grip.tolist(),
-                        "lo": float(lo), "hi": float(hi)}
+                        "lo": float(lo), "hi": float(hi), "d": d}
         return best
 
     @staticmethod
@@ -1186,15 +1212,15 @@ class WorldSim:
             renderer.disable_segmentation_rendering()
             part_of, transparent = self._geom_parts(robot_id)
         geom = np.where(seg[..., 1] == int(mujoco.mjtObj.mjOBJ_GEOM), seg[..., 0], -1)
-        parts = np.where(geom >= 0, part_of[np.clip(geom, 0, None)], -1)
         clear = np.where(geom >= 0, transparent[np.clip(geom, 0, None)], False)
         rng = self._sensor_rng(robot_id, f"rgbd/{sensor['id']}")
-        masks = {"mask": self._anonymous_masks(parts, rng)} if self.perception.masks else {}
+        masks = {}
+        if self.perception.masks:
+            parts = np.where(geom >= 0, part_of[np.clip(geom, 0, None)], -1)
+            masks = {"mask": self._anonymous_masks(parts, rng)}
         depth_mm = self._noisy_depth(depth, clear, rng)
-        buf = io.BytesIO()
-        np.savez_compressed(buf, camera=np.array(sensor["id"]), rgb=rgb, depth=depth_mm, fovy=np.float32(sensor["intrinsics"]["fovy"]),
-                            header=np.array(json.dumps(header)), **masks)
-        return buf.getvalue()
+        return _npz({"camera": np.array(sensor["id"]), "rgb": rgb, "depth": depth_mm,
+                     "fovy": np.float32(sensor["intrinsics"]["fovy"]), "header": np.array(json.dumps(header)), **masks})
 
     def _geom_parts(self, robot_id: str) -> tuple[np.ndarray, np.ndarray]:
         """Per geom: the index of the perception part it belongs to (-1 for the floor and the
@@ -1292,10 +1318,29 @@ class WorldSim:
             if category not in p.misnames and category in p.confusion and rng.random() < p.confusion_prob:
                 label = str(rng.choice(p.confusion[category]))
             seen.add(part)
-            dets.append({"category": label, "confidence": round(float(0.9 - 0.05 * rng_m / p.max_range), 3),
-                         "pose": {"p": noisy_p, "q": noisy_q}, "size": size, "range": rng_m,
-                         "color": "clear" if alpha < 0.5 else color, "camera": sensor["id"]})
+            det = {"category": label, "confidence": round(float(0.9 - 0.05 * rng_m / p.max_range), 3),
+                   "pose": {"p": noisy_p, "q": noisy_q}, "size": size, "range": rng_m,
+                   "color": "clear" if alpha < 0.5 else color, "camera": sensor["id"]}
+            holes = self._screw_holes(ent, links)
+            if holes:
+                det["screwHoles"] = holes
+            dets.append(det)
         return dets
+
+    @staticmethod
+    def _screw_holes(ent, links: list[str] | None) -> list[dict]:
+        """Screw-hole markers on the detected part, in that part's body frame (ideal perception)."""
+        wanted = set(links) if links else None
+        out = []
+        for link in ent.rigid.links:
+            if wanted is not None and link.id not in wanted:
+                continue
+            for aff in link.affordances:
+                value = aff.value
+                if isinstance(value, dict) and "screw-hole" in value:
+                    hole = value["screw-hole"]
+                    out.append({"id": str(hole["id"]), "p": [round(float(v), 4) for v in hole["p"][:3]]})
+        return out
 
     def _visible(self, obb, cam_inv: dict, cam_p: np.ndarray, half_h: float, half_v: float,
                  robot_base: int, target_bodies: set[int]) -> bool:

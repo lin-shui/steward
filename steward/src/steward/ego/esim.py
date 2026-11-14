@@ -38,6 +38,11 @@ from steward.scene.schema import Entity, SceneState
 @dataclass
 class EsimConfig:
     capture_radius: float = 0.05
+    # Where the drawer skill closes the gripper again when the planned handle point held nothing:
+    # reach offsets along the arm, then base steps across it (m). A swollen drawer front puts the
+    # estimate past or short of the real handle, and a miss only costs the next closing.
+    handle_probes_along_m: tuple[float, ...] = (0.04, 0.08, 0.12, -0.05, -0.09)
+    handle_probes_side_m: tuple[float, ...] = (0.06, -0.06)
     # The grasp point passes this far above the rim of what it reaches into (a drawer's front, a
     # bowl's wall), and what it carries out clears the rim by as much: the arm comes in over the wall
     # and goes straight down, instead of sweeping through it.
@@ -64,6 +69,14 @@ class EsimConfig:
     flip_pitch_min: float = 1.0
     flip_turn_above: float = 0.2
     flip_drop_max: float = 0.2
+    # Below this TCP height a deep dock has no tool-down IK under the USD mounts; grasps raise into
+    # it, and docks that must tilt stretch until ``pitch_for`` returns at least ``min_require_tilt``.
+    elevated_grasp_floor: float = 0.72
+    # Least wrist pitch ``require_tilt`` accepts: a shallower ridge (≈0.12 rad) often has a nearby
+    # mink posture the servo holds instead, so the virtual pitch never settles on the plan.
+    min_require_tilt: float = 0.35
+    # Carrying or placing a most-tilted grasp below this height sits in the short-reach USD hole.
+    tilted_carry_floor: float = 0.95
     receipt_ttl: float = 60.0
     dock_gap: float = 0.07
     predock_backoff: float = 0.35
@@ -73,7 +86,7 @@ class EsimConfig:
     lift_min: float = 0.0  # the gripper reaches down to the floor
     lift_max: float = 1.28
     place_edge_margin: float = 0.10
-    place_clearance: float = 0.14
+    place_clearance: float = 0.18
     spot_shift_max: float = 0.3  # an occupied requested spot moves to the nearest free one at most this far
     spot_shift_step: float = 0.01
     nav_margin: float = 0.03
@@ -81,7 +94,10 @@ class EsimConfig:
     handle_reach: float = 0.18
     drawer_pull: float = 0.30
     drawer_pull_max: float = 0.33
-    drawer_viewing_backoff: float = 0.25
+    # The head camera looks 30° down and its lower edge is 60° down. At 0.25 m the open
+    # drawer's floor is below that edge, so a flat pistol has no pixels. 0.55 m puts the floor
+    # near 45° down, inside the frame.
+    drawer_viewing_backoff: float = 0.55
     nest_fit: float = 0.92
     floor_carry_lift: float = 0.05
     floor_lift_max_m: float = 0.3  # an object off the floor no larger than this is lifted clear of the base to carry
@@ -98,7 +114,7 @@ class EsimConfig:
     graspable_max_m: float = 0.35  # a raised thing this small is tableware whatever the classifier says
     miscategorised_risk: float = 0.15
     wrist_yaw_max: float = 3.1
-    wrist_roll_max: float = 2.5
+    wrist_roll_max: float = math.pi  # a half turn for flip; slide_arm also enforces the model's joint stops
     pour_roll: float = 1.9
     # Tipped less, the contents stay in the container: its walls hold them until it is past upright
     # (measured with the puzzle box: at 1.5 rad nothing came out, at 1.75 everything did).
@@ -132,7 +148,8 @@ def _wrap(a: float) -> float:
 class Esim:
     def __init__(self, robot_model: dict, config: EsimConfig | None = None, arm: Arm | None = None):
         """``arm`` is the body's planar arm (:mod:`steward.ego.arm`); without one the model is the
-        mobile kitchen robot's and its arm limits are ``config``'s reach, lift and wrist fields."""
+        mobile kitchen robot's. Reach and lift use ``config``; wrist caps also respect the model's
+        declared joint stops."""
         self.config = config or EsimConfig()
         tree = robot_model["body"]
         base = next(link for link in tree["links"] if link["id"] == "base")
@@ -182,6 +199,17 @@ class Esim:
     @staticmethod
     def _affords(ent: Entity, name: str) -> bool:
         return any(a.value == name for a in ent.rigid.links[0].affordances)
+
+    @staticmethod
+    def _screw_holes(ent: Entity) -> list[dict]:
+        """``{id, p}`` screw-hole markers on ``ent``'s first link, from structured affordances."""
+        out = []
+        for aff in ent.rigid.links[0].affordances:
+            value = aff.value
+            if isinstance(value, dict) and "screw-hole" in value:
+                hole = value["screw-hole"]
+                out.append({"id": str(hole["id"]), "p": [float(v) for v in hole["p"][:3]]})
+        return out
 
     def _anchor(self, es: SceneState, support: Entity) -> Entity:
         """The floor-standing furniture to dock at for a support: a bowl on a sideboard docks at the
@@ -233,6 +261,21 @@ class Esim:
         boxes = [entity_box(e)[0] for e in es.entities if e.id != es.self_id]
         return front_box(entity_box(ent)[0], room_centre(boxes))
 
+    def _drawer_furniture(self, es: SceneState, drawer: Entity) -> Entity | None:
+        """The sideboard or cabinet the drawer sits in, or None when it is still an orphan box."""
+        centre = entity_box(drawer)[0]
+        found, best = None, math.inf
+        for ent in es.entities:
+            if ent.category.value not in ("sideboard", "cabinet"):
+                continue
+            box = entity_box(ent)[0]
+            if not box.contains(centre.cx, centre.cy, inflate=0.20):
+                continue
+            gap = math.hypot(box.cx - centre.cx, box.cy - centre.cy)
+            if gap < best:
+                found, best = ent, gap
+        return found
+
     def _opening(self, es: SceneState, drawer: Entity) -> float:
         furniture = [entity_box(e)[0] for e in es.entities
                      if e.id not in (drawer.id, es.self_id) and self._affords(e, "support-surface")]
@@ -266,7 +309,8 @@ class Esim:
                   heading_issue: Callable[[float], str | None] | None = None,
                   pitches: Sequence[float | None] = (0.0,), lifts: Sequence[float] | None = None,
                   wrist: Callable[[float], tuple[float, float]] | None = None,
-                  approach_path: Callable[[float, float, float], bool] | None = None) -> dict:
+                  approach_path: Callable[[float, float, float], bool] | None = None,
+                  require_tilt: bool = False) -> dict:
         """Choose the support side to dock at; return path, dock pose and reach, or raise.
 
         ``target_xy`` is where the gripper goes, or a function of the docked base heading giving it
@@ -335,7 +379,41 @@ class Esim:
                 reasons.append(f"side {normal}: dock pose collides with {blocked}")
                 continue
             wrist_yaw, wrist_roll = wrist(yaw) if wrist is not None else (0.0, 0.0)
+            # Deep-drawer docks must leave the tool-down envelope with enough tilt: stretch until
+            # pitch_for ≥ min_tilt and ``reachable`` accepts the posture (pitch_for alone can land
+            # on a limit-packed joint2 that the servo never holds).
+            if require_tilt and any(p is None or (p is not None and p > 0.0) for p in pitches):
+                min_tilt = cfg.min_require_tilt
+                # Cap near 0.50 m: deeper docks often cannot close at the object height.
+                tilt_reach_cap = min(self.reach_max, 0.50)
+                while reach < tilt_reach_cap:
+                    trial = self.arm.pitch_for(height, reach, wrist_yaw, wrist_roll)
+                    if (trial is not None and trial >= min_tilt
+                            and self.arm.reachable(height, reach, wrist_yaw, wrist_roll, trial)):
+                        break
+                    farther = standoff + cfg.dock_backoff_step
+                    new_reach = farther + depth - self.tool_offset
+                    if new_reach > tilt_reach_cap:
+                        break
+                    new_trial = self.arm.pitch_for(height, new_reach, wrist_yaw, wrist_roll)
+                    if (new_trial is None
+                            or not self.arm.reachable(height, new_reach, wrist_yaw, wrist_roll, new_trial)):
+                        break
+                    standoff, reach = farther, new_reach
+                    dock = (ex + nx * standoff, ey + ny * standoff)
+                    if self._footprint_blocked(obstacles_all, dock, yaw, carry):
+                        break
+                    predock = (dock[0] + nx * cfg.predock_backoff, dock[1] + ny * cfg.predock_backoff)
             pitch = self._grasp_pitch(reach, height, lifts or [height], pitches, wrist_yaw, wrist_roll)
+            # ``_grasp_pitch`` may still pick the shallow least tilt; bump to a decisive one the
+            # stretched dock was sized for, otherwise the servo parks on a neighbouring posture.
+            if require_tilt and pitch is not None and pitch < cfg.min_require_tilt:
+                lifts_here = lifts or [height]
+                for candidate in (cfg.min_require_tilt, 0.45, 0.55, self.arm.geometry.wrist_pitch_max):
+                    if candidate > pitch and self._holds_there(
+                            reach, height, lifts_here, candidate, cfg.dock_reach_margin, wrist_yaw, wrist_roll):
+                        pitch = candidate
+                        break
             if pitch is None:
                 reasons.append(f"side {normal}: the arm cannot hold its gripper {reach:.2f} m out at {height:.2f} m "
                                f"(yaw {wrist_yaw:.2f}, roll {wrist_roll:.2f})")
@@ -414,7 +492,15 @@ class Esim:
         :meth:`_holds_there`; best one that also holds the gripper as far off as a dock lands."""
         for margin in (self.config.dock_reach_margin, 0.0):
             for wanted in candidates:
-                pitch = wanted if wanted is not None else self.arm.pitch_for(height, reach + margin, yaw, roll)
+                if wanted is None:
+                    # Cover a dock that lands short or long: take the most tilt needed across the
+                    # margin band so a centimetre of base error does not outrun the planned pitch.
+                    needed = [self.arm.pitch_for(height, reach + d, yaw, roll)
+                              for d in (-margin, 0.0, margin, margin + 0.02) if reach + d > 0]
+                    usable = [p for p in needed if p is not None]
+                    pitch = max(usable) if usable else None
+                else:
+                    pitch = wanted
                 if pitch is not None and self._holds_there(reach, height, lifts, pitch, margin, yaw, roll):
                     return pitch
         return None
@@ -423,7 +509,9 @@ class Esim:
                      yaw: float = 0.0, roll: float = 0.0) -> bool:
         """Whether the arm, its tool tilted ``pitch``, moves its gripper through ``lifts`` at ``reach``
         without turning over, and holds it at ``height`` ``margin`` nearer and farther too."""
-        return (all(self.arm.reachable(height, r, yaw, roll, pitch) for r in {reach - margin, reach + margin})
+        # Include the exact reach: ±margin alone can accept a posture whose centre sits in an IK hole.
+        return (all(self.arm.reachable(height, r, yaw, roll, pitch)
+                    for r in {reach - margin, reach, reach + margin} if r > 0)
                 and self.arm.reachable_path([{"lift": h, "reach": reach, "wrist_pitch": pitch,
                                              "wrist_yaw": yaw, "wrist_roll": roll} for h in self._lift_steps(lifts)]))
 
@@ -784,6 +872,9 @@ class Esim:
                 over = min(self.lift_max, rim + self.config.rim_clearance)
                 carry_lift = max(carry_lift, rim + (target_top - target_bottom) / 2 + self.config.rim_clearance)
         carry_lift = min(self.lift_max, carry_lift)
+        if params.get("flip") and self.config.flip_in_air:
+            # Carrying a most-tilted grasp below the tilted-carry floor with a short reach has no USD IK.
+            carry_lift = min(self.lift_max, max(carry_lift, self.config.tilted_carry_floor))
         anchor = target if (on_floor or blind) else self._anchor(es, support)
         # Tilted most, the wrist tips a container farthest; anything else is taken with the least tilt,
         # or tilted most where the least does not also hold a dock that lands short or long.
@@ -794,26 +885,113 @@ class Esim:
         elif self._affords(target, "pourable"):
             pitches = [most, None]
         else:
+            # Drawer picks use ``require_tilt`` so the least pitch is still positive; most-tilt at the
+            # low close height is often outside the USD envelope (needs ~0.70 m+ at 0.50 m reach).
             pitches = [None, most] if most > 0 else [None]
         approach, grasp_offset, grasp_z = None, None, tp[2]
         first: PredictionError | None = None
         rim_z = max(tp[2], target_top - self.config.edge_grasp_depth) if self._affords(target, "container") else tp[2]
+        # Under the USD mounts a grasp near 0.60 m only reaches ~0.35 m tool-down. Drawer contents
+        # close near their true height (raising the close into the elevated floor grasps air) but
+        # come in over ``elevated_grasp_floor`` and dock past the tool-down envelope so they tilt.
+        floor = self.config.elevated_grasp_floor
+        in_drawer = support is not None and support.category.value == "drawer"
+        approach_over = None
         for xy, offset in self._grasp_points(es, target, tp):
-            z = rim_z if any(offset) else tp[2]
-            try:
-                approach = self._approach(es, anchor, xy, z, {target.id}, load=target if carried_low else None,
-                                          heading_issue=self._edge_facing(offset) if self.config.edge_grasp_first else None,
-                                          pitches=pitches,
-                                          lifts=[over or z, z, carry_lift])
-            except PredictionError as exc:
-                first = first or exc
-                continue
-            grasp_offset, grasp_z = offset, z
-            break
+            base_z = rim_z if any(offset) else tp[2]
+            if in_drawer and most > 0:
+                # Prefer the object's true height so a short bottle is not grasped in air; raise only
+                # when the chosen dock reach has no close IK (see post-approach bump below).
+                raise_steps = (0.0, 0.03, 0.06, 0.09, 0.12, 0.16)
+                close_floor = base_z
+            else:
+                low = base_z < floor + 0.04 and most > 0
+                raise_steps = ((0.12, 0.16, 0.20, 0.24) if low
+                               else ((0.0, 0.04, 0.08, 0.12) if most > 0 else (0.0,)))
+                close_floor = floor if low else 0.0
+            for raise_z in raise_steps:
+                z = min(self.lift_max, max(base_z + raise_z, close_floor))
+                if in_drawer and most > 0:
+                    # Stretch/tilt at an elevated approach height: a deep dock at the raw object
+                    # height (≈0.63 m) has no USD IK at 0.50 m. Lower to ``z`` after untilting.
+                    high = min(self.lift_max, max(z, floor, over or 0.0, 0.70))
+                    high = min(high, max(floor + 0.20, z + 0.25, 0.70))
+                    carry_for = min(carry_lift, max(floor + 0.20, z + 0.20, high))
+                    path_lifts = [high, max(carry_for, high)]
+                    dock_h = high
+                else:
+                    high = min(self.lift_max, max(over or z, z))
+                    carry_for = carry_lift
+                    path_lifts = [high, z, max(carry_for, high)]
+                    dock_h = z
+                try:
+                    approach = self._approach(es, anchor, xy, dock_h,
+                                              {target.id}, load=target if carried_low else None,
+                                              heading_issue=self._edge_facing(offset) if self.config.edge_grasp_first else None,
+                                              pitches=pitches,
+                                              lifts=path_lifts,
+                                              require_tilt=in_drawer and most > 0)
+                except PredictionError as exc:
+                    first = first or exc
+                    continue
+                if in_drawer and most > 0:
+                    reach_m = float(approach["reach"])
+                    # Prefer tool-down at the object's true height: raising the close into air
+                    # grasps nothing, and a mild tilt at the dock reach often packs joint2.
+                    # Execution creeps in after untilting when closePitch is ~0.
+                    close_z = base_z
+                    td_close = None
+                    for r in (0.40, 0.36, 0.34, 0.32, 0.30, 0.28):
+                        if r > reach_m + 1e-9:
+                            continue
+                        if self.arm.reachable(close_z, r, wrist_pitch=0.0):
+                            td_close = r
+                            break
+                    if td_close is not None:
+                        z = close_z
+                        approach["closePitch"] = 0.0
+                        # Tell execution how far tool-down can go at this close height.
+                        approach["closeReach"] = float(td_close)
+                        carry_lift = max(carry_for, high)
+                    else:
+                        close_pf = self.arm.pitch_for(z, reach_m)
+                        # Raise the close until this dock reach has a fresh IK solve (pitch_for alone
+                        # can land on a limit-packed posture ``reachable`` rejects).
+                        while z + 0.02 <= high + 1e-9:
+                            if (close_pf is not None
+                                    and self.arm.reachable(z, reach_m, wrist_pitch=float(close_pf))):
+                                break
+                            z = min(high, z + 0.02)
+                            close_pf = self.arm.pitch_for(z, reach_m)
+                        if (close_pf is None
+                                or not self.arm.reachable(z, reach_m, wrist_pitch=float(close_pf))):
+                            first = first or PredictionError(
+                                f"close cannot hold dock reach {reach_m:.2f} m up to approach {high:.2f} m")
+                            approach = None
+                            continue
+                        approach["closePitch"] = float(close_pf)
+                        approach["wristPitch"] = max(float(approach.get("wristPitch") or 0.0),
+                                                     float(close_pf))
+                        carry_lift = max(carry_for, high)
+                # Drawer closes always keep the elevated approachLift, even when close height rises
+                # near ``high``: execution needs the untilt/creep path for tool-down closes.
+                if in_drawer and most > 0:
+                    grasp_offset, grasp_z, approach_over = offset, z, high
+                else:
+                    grasp_offset, grasp_z, approach_over = offset, z, (high if high > z + 1e-9 else over)
+                break
+            if approach is not None:
+                break
         if approach is None:
             raise first
         sigma = math.hypot(self._sigma_xy(target), self._sigma_xy(self._self(es)))
+        # Default capture covers Cobot TCP settle noise. Inside a receptacle, a wide close lets
+        # the pinch sit on the container wall: ideal grasp then attaches the pourable box instead
+        # of the piece (flip picks spilled the whole dog puzzle onto the table).
         r = self.config.capture_radius
+        if (support is not None and self._affords(support, "receptacle")
+                and not self._affords(target, "pourable")):
+            r = min(r, 0.05)
         p_miss = math.exp(-(r * r) / (2 * sigma * sigma)) if sigma > 0 else 0.0
         issues = []
         if p_miss > 0.05:
@@ -847,15 +1025,17 @@ class Esim:
         plan = {**approach, "target": target.id, "lift": grasp_z, "targetP": [float(v) for v in tp],
                 "support": "floor" if on_floor else ("unknown" if blind else support.id),
                 "carryLift": carry_lift, "keepReach": carried_low,
-                "captureRadius": self.config.capture_radius,
+                "captureRadius": r,
                 "gentle": self._affords(target, "pourable")}
-        if over is not None:
-            plan["approachLift"] = over
+        if approach_over is not None:
+            plan["approachLift"] = approach_over
         if grasp_z > tp[2]:
             plan["graspDz"] = grasp_z - tp[2]  # an edge grasp closes on the rim, above the centre
         if grasp_offset is not None and any(grasp_offset):
             plan["graspOffset"] = list(grasp_offset)
             issues.append(f"{target.id} is taken by its edge, {math.hypot(*grasp_offset):.2f} m from its centre")
+        if params.get("flip") and self.config.flip_in_air:
+            plan["wristPitch"] = self.arm.geometry.wrist_pitch_max
         return self._receipt(es, "pick", params, risk, issues, plan)
 
     def _predict_place(self, es: SceneState, params: dict) -> dict:
@@ -865,18 +1045,33 @@ class Esim:
         support = es.find(params.get("on", "")) if "on" in params else None
         if support is None and "on" in params:
             raise PredictionError(f"unknown support {params.get('on')!r}")
+        if params.get("flip") and params.get("roll") is not None:
+            raise PredictionError("place cannot flip and roll at once; flip turns it upside down, roll tips it on its side")
         held_box, hb, ht = entity_box(held)
         held_h = ht - hb
         held_half = max(held_box.hx, held_box.hy)
+        place_roll = self._place_roll(params)
+        if place_roll is not None and abs(abs(place_roll) - math.pi / 2) <= 0.2:
+            # A quarter turn about the arm stands the former horizontal extent up.
+            held_h, held_half = 2.0 * held_half, held_h / 2.0
         if support is None and "at" in params:
             return self._predict_floor_place(es, held, params)
         if support is None:
             raise PredictionError(f"unknown support {params.get('on')!r}")
+        mate, aligned_offset, aligned_yaw, align_issues = self._place_hole_align(es, held, support, params)
+        place_params = dict(params)
+        mating_on = False
+        if aligned_offset is not None:
+            place_params["offset"] = list(aligned_offset)
+            place_params["clearance"] = 0.0
+            if aligned_yaw is not None and place_params.get("yaw") is None:
+                place_params["yaw"] = aligned_yaw
         if self._affords(support, "receptacle"):
             if self._affords(support, "pullable"):
                 spot, area, bottom, issues = self._drawer_spot(es, support, held, held_half)
             else:
                 spot, area, bottom, issues = self._nest_spot(es, support, held, held_half)
+            issues = align_issues + issues
             hold_dz = self._hold_dz(es, held)
             surface = bottom
             height = bottom + 0.012 + held_h / 2 + 0.02 + hold_dz
@@ -888,12 +1083,23 @@ class Esim:
             risk = 0.03 if clearance >= 2 * sigma + 0.003 else 0.4
             if risk > 0.1:
                 issues.append(f"only {clearance * 100:.1f} cm of clearance with {sigma * 100:.1f} cm uncertainty")
-        elif self._affords(support, "support-surface"):
+        elif self._affords(support, "support-surface") or self._screw_holes(support):
             over = None
+            # Screw-hole parts that are not furniture: the held piece may hang past them (wing on
+            # fuselage). Mark the plan so release only checks the centre, not footprint containment.
+            mating_on = bool(self._screw_holes(support) and not self._affords(support, "support-surface"))
             sbox, _, top = entity_box(support)
-            final_yaw = float(params["yaw"]) if params.get("yaw") is not None else held_box.yaw
-            spot, issues = self._choose_spot(es, support, sbox, held, held_box, params.get("offset"),
-                                             final_yaw, float(params.get("clearance", 0.015)))
+            final_yaw = float(place_params["yaw"]) if place_params.get("yaw") is not None else held_box.yaw
+            # Mating onto a part that is not furniture: keep the load on its footprint, not inset.
+            edge_keep = 0.0 if mating_on else None
+            # Flip-in-air releases from higher with a drop: keep ``place_clearance`` from neighbours
+            # so the piece does not land on another piece already on the table.
+            flip_place = bool(params.get("flip")) and self.config.flip_in_air
+            clear = float(place_params.get("clearance",
+                                         self.config.place_clearance if flip_place else 0.015))
+            spot, issues = self._choose_spot(es, support, sbox, held, held_box, place_params.get("offset"),
+                                             final_yaw, clear, edge_keep=edge_keep)
+            issues = align_issues + issues
             area = sbox
             surface = top
             height = top + held_h / 2 + 0.02 + self._hold_dz(es, held)
@@ -901,14 +1107,15 @@ class Esim:
             edge = self._edge_margin(sbox, spot, ex, ey)
             sigma = self._sigma_xy(support)
             risk = 0.02
-            if edge < 2 * sigma + 0.03:
+            if edge < 2 * sigma + 0.03 and self._affords(support, "support-surface"):
                 issues.append(f"placement is {edge * 100:.0f} cm from the edge with {sigma * 100:.1f} cm support uncertainty")
                 risk = 0.4
         else:
             raise PredictionError(f"{support.id} ({support.category.value}) is neither a surface nor a receptacle")
+        yaw_goal = place_params.get("yaw")
         turn = None
-        if params.get("yaw") is not None:
-            want, flip = float(params["yaw"]), bool(params.get("flip"))
+        if yaw_goal is not None:
+            want, flip = float(yaw_goal), bool(params.get("flip"))
 
             def turn(dock_yaw: float) -> str | None:
                 try:
@@ -917,29 +1124,176 @@ class Esim:
                     return str(exc)
                 return None
         flip = bool(params.get("flip"))
+        if flip and self.config.flip_in_air:
+            # A piece taken with the tool tilted most needs a higher place: query short docks at the
+            # tilted-carry floor instead of a fixed ~0.90 m guess.
+            pitch = self.arm.geometry.wrist_pitch_max
+            height = max(height, self.config.tilted_carry_floor)
+            while height < self.lift_max - 1e-9 and not all(
+                    self.arm.reachable(height, r, wrist_pitch=pitch) for r in (0.40, 0.43, 0.45)):
+                height = min(self.lift_max, height + 0.02)
 
         def wrist_turn(dock_yaw: float) -> float:
-            if params.get("yaw") is None:
+            if yaw_goal is None:
                 return 0.0
-            return self._wrist_for(es, held, float(params["yaw"]), dock_yaw, flip) - self._arm_joints(es).get("wrist_yaw", 0.0)
+            return self._wrist_for(es, held, float(yaw_goal), dock_yaw, flip) - self._arm_joints(es).get("wrist_yaw", 0.0)
 
+        tool_roll = (math.pi if flip and not self.config.flip_in_air else place_roll)
         approach, grip = self._grip_approach(es, self._anchor(es, support), held, spot, height, wrist_turn, flip, turn,
-                                             lifts=[over, height] if over is not None else None)
+                                             lifts=[over, height] if over is not None else None, tool_roll=tool_roll)
         fragility = (held.rigid.links[0].material.value or {}).get("fragility", 0.0) if held.rigid.links[0].material else 0.0
         risk = 1.0 - (1.0 - risk) * (1.0 - 0.05 * fragility)
         plan = {**approach, "object": held.id, "support": support.id, "spot": list(spot), "gripSpot": list(grip),
                 "lift": height, "supportBox": {"cx": area.cx, "cy": area.cy, "yaw": area.yaw, "hx": area.hx, "hy": area.hy},
                 "heldHalf": held_half}
+        if mate is not None:
+            plan["alignTo"] = mate.id
+        if mating_on:
+            plan["mate"] = True
         if over is not None:
             plan["approachLift"] = over
-        if params.get("yaw") is not None:
-            plan["wristYaw"] = self._wrist_for(es, held, float(params["yaw"]), approach["yaw"], bool(params.get("flip")))
+        if yaw_goal is not None:
+            plan["wristYaw"] = self._wrist_for(es, held, float(yaw_goal), approach["yaw"], bool(params.get("flip")))
         if params.get("flip"):
             plan["wristRoll"] = math.pi  # turned over about the arm axis before it is set down
             if self.config.flip_in_air:
                 plan.update(self._turn_over_plan(es, held, plan, height, surface, area))
+        elif place_roll is not None:
+            plan["wristRoll"] = place_roll  # tipped about the arm (e.g. π/2 to set it down on its side)
         plan["gentle"] = self._affords(held, "pourable")
         return self._receipt(es, "place", params, risk, issues, plan)
+
+    def _place_hole_align(self, es: SceneState, held: Entity, support: Entity,
+                          params: dict) -> tuple[Entity | None, list[float] | None, float | None, list[str]]:
+        """When the held part and a mate both have screw holes, the offset (and yaw) that seats them.
+
+        ``alignTo`` names the mate; without it, ``on`` is the mate when that part itself has holes.
+        ``alignHoles: false`` skips mating. ``hole`` picks a mate hole id (or a shared prefix).
+        The offset is always in the ``on`` support's frame so ``_choose_spot`` can use it.
+
+        :returns: ``(mate, offset_xy, yaw, issues)``; offset/yaw are None when not aligning.
+        """
+        held_holes = self._screw_holes(held)
+        if not held_holes or params.get("alignHoles") is False:
+            return None, None, None, []
+        mate_id = params.get("alignTo")
+        if mate_id is not None:
+            mate = es.find(mate_id)
+            if mate is None:
+                raise PredictionError(f"unknown alignTo {mate_id!r}")
+        elif self._screw_holes(support) and (params.get("alignHoles") is True or params.get("offset") is None):
+            mate = support
+        else:
+            return None, None, None, []
+        mate_holes = self._screw_holes(mate)
+        if not mate_holes:
+            raise PredictionError(f"{mate.id} has no screw holes to align to")
+        hole = params.get("hole")
+        if hole is not None:
+            picked = [h for h in mate_holes if h["id"] == hole or h["id"].startswith(f"{hole}_") or h["id"].startswith(str(hole))]
+            if not picked:
+                picked = [h for h in mate_holes if str(hole) in h["id"]]
+            if not picked:
+                raise PredictionError(f"{mate.id} has no screw hole matching {hole!r}")
+            mate_holes = picked
+        offset_mate, yaw, used = self._mate_offset_yaw(held, held_holes, mate, mate_holes)
+        if mate is support:
+            offset = offset_mate
+        else:
+            # Express the held centre (mate frame) as an offset on the surface under it.
+            mx, my, myaw = mate.pose.value["p"][0], mate.pose.value["p"][1], yaw_from_quat(mate.pose.value["q"])
+            wx = mx + math.cos(myaw) * offset_mate[0] - math.sin(myaw) * offset_mate[1]
+            wy = my + math.sin(myaw) * offset_mate[0] + math.cos(myaw) * offset_mate[1]
+            sbox, _, _ = entity_box(support)
+            dx, dy = wx - sbox.cx, wy - sbox.cy
+            c, s = math.cos(-sbox.yaw), math.sin(-sbox.yaw)
+            offset = [c * dx - s * dy, s * dx + c * dy]
+        ids = ", ".join(f"{a}->{b}" for a, b in used)
+        return mate, offset, yaw, [f"aligned screw holes on {mate.id}: {ids}"]
+
+    def _mate_offset_yaw(self, held: Entity, held_holes: list[dict], mate: Entity,
+                         mate_holes: list[dict]) -> tuple[list[float], float, list[tuple[str, str]]]:
+        """Held-centre offset in the mate frame and world yaw that overlays ``held_holes`` on ``mate_holes``."""
+        held_pts = np.array([[h["p"][0], h["p"][1]] for h in held_holes], dtype=float)
+        mate_pts = np.array([[h["p"][0], h["p"][1]] for h in mate_holes], dtype=float)
+        myaw = yaw_from_quat(mate.pose.value["q"])
+        if len(held_holes) == 1 or len(mate_holes) == 1:
+            # One hub onto one of several mounts: choose the mate hole nearest the held part today.
+            hi = 0 if len(held_holes) == 1 else int(np.argmin(np.linalg.norm(held_pts, axis=1)))
+            hx, hy = held.pose.value["p"][0], held.pose.value["p"][1]
+            mx, my = mate.pose.value["p"][0], mate.pose.value["p"][1]
+            dx, dy = hx - mx, hy - my
+            lx = math.cos(-myaw) * dx - math.sin(-myaw) * dy
+            ly = math.sin(-myaw) * dx + math.cos(-myaw) * dy
+            mi = int(np.argmin(np.linalg.norm(mate_pts - np.array([lx, ly]), axis=1)))
+            yaw_rel = 0.0
+            c, s = math.cos(yaw_rel), math.sin(yaw_rel)
+            offset = [float(mate_pts[mi][0] - (c * held_pts[hi][0] - s * held_pts[hi][1])),
+                      float(mate_pts[mi][1] - (s * held_pts[hi][0] + c * held_pts[hi][1]))]
+            return offset, myaw + yaw_rel, [(held_holes[hi]["id"], mate_holes[mi]["id"])]
+        # Multi-hole sets of equal size: order by angle about the centroid, then a planar Kabsch step.
+        n = min(len(held_holes), len(mate_holes))
+        if len(held_holes) != len(mate_holes):
+            # Prefer mate holes that fit this part (wing↔wing, gear↔gear, wheel↔wheel).
+            mate_holes = self._compatible_mate_holes(held, held_holes, mate_holes)
+            mate_pts = np.array([[h["p"][0], h["p"][1]] for h in mate_holes], dtype=float)
+            n = min(len(held_holes), len(mate_holes))
+        h_ord, h_ids = self._holes_polar(held_holes[:n])
+        m_ord, m_ids = self._holes_polar(mate_holes[:n])
+        if len(h_ord) != len(m_ord) or len(h_ord) == 0:
+            h_c, m_c = held_pts.mean(0), mate_pts.mean(0)
+            offset = [float(m_c[0] - h_c[0]), float(m_c[1] - h_c[1])]
+            return offset, myaw, [(held_holes[0]["id"], mate_holes[0]["id"])]
+        h_c, m_c = h_ord.mean(0), m_ord.mean(0)
+        ha, ma = h_ord - h_c, m_ord - m_c
+        cov = ma.T @ ha
+        u, _, vt = np.linalg.svd(cov)
+        r = u @ vt
+        if np.linalg.det(r) < 0:
+            u[:, -1] *= -1
+            r = u @ vt
+        yaw_rel = float(math.atan2(r[1, 0], r[0, 0]))
+        c, s = math.cos(yaw_rel), math.sin(yaw_rel)
+        offset = [float(m_c[0] - (c * h_c[0] - s * h_c[1])),
+                  float(m_c[1] - (s * h_c[0] + c * h_c[1]))]
+        return offset, myaw + yaw_rel, list(zip(h_ids, m_ids))
+
+    @staticmethod
+    def _compatible_mate_holes(held: Entity, held_holes: list[dict], mate_holes: list[dict]) -> list[dict]:
+        """Mate holes that fit the held part: category family first, else a shared id prefix."""
+        family = {"airplane_wing": "wing", "airplane_propeller": "wing", "airplane_landing_gear": "gear",
+                  "car_wheel": "wheel"}.get(held.category.value)
+        if family is not None:
+            picked = [h for h in mate_holes if h["id"].startswith(family)]
+            if picked:
+                return picked
+        held_names = " ".join(h["id"] for h in held_holes)
+        for prefix in ("wing", "gear", "wheel", "mount", "hub"):
+            if prefix in held_names:
+                picked = [h for h in mate_holes if h["id"].startswith(prefix)]
+                if picked:
+                    return picked
+        return mate_holes
+
+    @staticmethod
+    def _holes_polar(holes: list[dict]) -> tuple[np.ndarray, list[str]]:
+        """Hole XY ordered counter-clockwise about their centroid, with matching ids."""
+        pts = np.array([[h["p"][0], h["p"][1]] for h in holes], dtype=float)
+        c = pts.mean(0)
+        order = np.argsort(np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0]))
+        return pts[order], [holes[i]["id"] for i in order]
+
+    def _place_roll(self, params: dict) -> float | None:
+        """Wrist roll for place, or None to leave the tool upright. Mutually exclusive with ``flip``."""
+        if params.get("roll") is None:
+            return None
+        roll = float(params["roll"])
+        limit = self.arm.geometry.wrist_roll_max
+        if abs(roll) < 0.05:
+            raise PredictionError(f"roll {roll:.2f} rad is too small; omit roll to leave the tool upright")
+        if abs(roll) > limit:
+            raise PredictionError(f"roll {roll:.2f} rad is outside +-{limit:.2f}")
+        return roll
 
     def _turn_over_plan(self, es: SceneState, held: Entity, approach: dict, height: float, surface: float,
                         area: Box2D) -> dict:
@@ -951,7 +1305,11 @@ class Esim:
         reach = approach["reach"]
         heading = np.array([math.cos(approach["yaw"]), math.sin(approach["yaw"])])
         edge = float(min((area.corners() - np.array(approach["dock"][:2])) @ heading))
-        pitch = self._held_pitch(es)[0]
+        # Prefer the plan's carry pitch, then the max: FK of a loaded USD posture can read 0 while
+        # the piece was taken tilted most (``flip_in_air``), which would refuse a valid place.
+        pitch = float(approach.get("wristPitch") or self._held_pitch(es)[0] or 0.0)
+        if self.config.flip_in_air:
+            pitch = max(pitch, self.arm.geometry.wrist_pitch_max)
         if pitch < cfg.flip_pitch_min:
             raise PredictionError(f"{held.id} was taken with the tool tilted {pitch:.2f} rad; turning it over needs it "
                                   f"taken tilted at least {cfg.flip_pitch_min:.2f} rad: put it down and pick it again "
@@ -964,6 +1322,18 @@ class Esim:
         if low - height > cfg.flip_drop_max:
             raise PredictionError(f"turned over, {held.id} comes down only to {low - height:.2f} m above where it is "
                                   f"set down; it would drop more than {cfg.flip_drop_max:.2f} m")
+        # A dock that lands short (dock_tol is 6 cm) must still hold the lowered pose with the tool
+        # tilted; raise the release height into the USD envelope for that short reach.
+        short = max(0.10, reach - 0.06)
+        while low < turn - 1e-9 and not self.arm.reachable(low, short, wrist_yaw=yaw, wrist_pitch=pitch):
+            low = min(turn, low + 0.02)
+        # Prefer the lowest release the short-reach envelope allows (a hard 0.92 m floor left a
+        # long drop that bounced pieces onto neighbours).
+        floor = self.arm.min_lift_for(short, pitch, wrist_yaw=yaw)
+        if floor is not None:
+            low = max(low, floor + 0.02)
+        else:
+            low = max(low, self.config.tilted_carry_floor)
         return {"turnLift": turn, "lift": low}
 
     def _grip_spot(self, es: SceneState, spot: tuple[float, float], dock_yaw: float, wrist_turn: float,
@@ -986,9 +1356,14 @@ class Esim:
     def _grip_approach(self, es: SceneState, anchor: Entity, held: Entity, spot: tuple[float, float], height: float,
                        wrist_turn: Callable[[float], float], flip: bool,
                        heading_issue: Callable[[float], str | None] | None = None,
-                       lifts: Sequence[float] | None = None) -> tuple[dict, tuple[float, float]]:
+                       lifts: Sequence[float] | None = None,
+                       tool_roll: float | None = None) -> tuple[dict, tuple[float, float]]:
         """The approach that brings the held object's centre over ``spot``, and the gripper's spot
-        for it: on each side of the support, where the gripper goes for the heading docked there."""
+        for it: on each side of the support, where the gripper goes for the heading docked there.
+
+        ``tool_roll`` is the wrist roll held through the approach (``flip`` without ``flip_in_air``
+        uses π; a place ``roll`` uses that angle); without it the current roll is kept.
+        """
         def grip_at(heading: float) -> tuple[float, float]:
             try:
                 turn = wrist_turn(heading)
@@ -998,15 +1373,20 @@ class Esim:
 
         current = self._arm_joints(es)
         start_joints = {j.id: j.q.value[0] for j in self._self(es).rigid.joints if j.q.value}
+        roll = current.get("wrist_roll", 0.0) if tool_roll is None else tool_roll
 
         def wrist_at(heading: float) -> tuple[float, float]:
-            return (current.get("wrist_yaw", 0.0) + wrist_turn(heading),
-                    math.pi if flip and not self.config.flip_in_air else current.get("wrist_roll", 0.0))
+            return (current.get("wrist_yaw", 0.0) + wrist_turn(heading), roll)
 
         def path(heading: float, reach: float, near: float) -> bool:
             # Driving preserves the arm's base-relative posture; these stages begin after docking.
+            # The carrying posture may lie outside the planning range: the path starts at the nearest
+            # posture in range, and its first waypoint is still solved continuously from the encoders.
             yaw, roll = wrist_at(heading)
+            g = self.arm.geometry
             at = {"wrist_yaw": 0.0, "wrist_roll": 0.0, "wrist_pitch": 0.0, **current}
+            at["reach"] = min(max(at["reach"], g.reach_min), g.reach_max)
+            at["lift"] = min(max(at["lift"], g.lift_min), g.lift_max)
             targets = [at]
             stages = [{"reach": near}, {"wrist_yaw": yaw}, {"wrist_roll": roll},
                       {"lift": (lifts or [height])[0]}, {"reach": reach}]
@@ -1020,8 +1400,15 @@ class Esim:
                 at = end
             return self.arm.reachable_path(targets, start_joints=start_joints)
 
+        hold_pitch = self._held_pitch(es)
+        if flip and self.config.flip_in_air:
+            hold_pitch = [self.arm.geometry.wrist_pitch_max]
+        # After a tilted pick the skill untilts on exit: FK then reports ~0 while a deep place/pour
+        # dock still sits past the tool-down envelope. Try tool-down first, then ``pitch_for``.
+        elif abs(float(hold_pitch[0])) < 1e-3:
+            hold_pitch = [0.0, None]
         approach = self._approach(es, anchor, grip_at, height, {held.id}, heading_issue=heading_issue,
-                                  pitches=self._held_pitch(es), lifts=lifts, wrist=wrist_at,
+                                  pitches=hold_pitch, lifts=lifts, wrist=wrist_at,
                                   approach_path=None if flip and self.config.flip_in_air else path)
         return approach, grip_at(approach["yaw"])
 
@@ -1075,7 +1462,9 @@ class Esim:
         # skill) stays within the arm's reach. It tips over either edge alike, so unless the caller
         # chose a side the other one is tried too: from some postures one way turns the wrist
         # against its stop (joint6 on the Piper).
-        pitch = self._held_pitch(es)[0]
+        # Prefer the approach pitch (``pitch_for`` after an untilted carry) over live FK: pour docks
+        # past ~0.50 m must keep that tilt through the tip, not re-plan tool-down.
+        pitch = float(approach.get("wristPitch") or self._held_pitch(es)[0] or 0.0)
         yaw = self._arm_joints(es).get("wrist_yaw", 0.0)
 
         def tips(r: float) -> bool:
@@ -1113,19 +1502,37 @@ class Esim:
         plan = {**approach, "object": held.id, "support": support.id, "spot": list(spot), "gripSpot": list(grip),
                 "lift": height, "roll": roll, "pivot": pivot, "pourS": self.config.pour_hold_s, "rise": rise,
                 "gentle": True}
+        # Deep pour docks must keep the planned tilt through tip and exit (tool-down tops out ~0.50 m).
+        if abs(pitch) >= 1e-3:
+            plan["wristPitch"] = float(pitch)
         return self._receipt(es, "pour", params, 0.1, issues, plan)
 
     def _predict_floor_place(self, es: SceneState, held: Entity, params: dict) -> dict:
         """Put the held object down on the floor with its centre at ``at``: stand behind the spot
         facing it, drive straight in from a pre-pose, lower the object to just above the floor and
         release. ``yaw`` (radians) sets the object's final heading; otherwise the robot tries
-        several headings, starting with the direction it is coming from."""
+        several headings, starting with the direction it is coming from. ``flip`` requests a
+        half roll before release; ``roll`` requests its explicit angle. Rotation and lowering
+        must form a reachable path from the current encoders, otherwise prediction fails."""
         cfg = self.config
         try:
             tx, ty = (float(v) for v in params["at"][:2])
         except (TypeError, ValueError) as exc:
             raise PredictionError(f"at must be [x, y] in metres: {exc}") from None
         rel = self._held_relative(es)
+        carrying = rel
+        flip = bool(params.get("flip"))
+        if flip:
+            # A half roll reflects an off-centre grasp about the current wrist's forward axis.
+            # Dock for the resulting centre and heading, while navigation still carries the old pose.
+            lx, ly, dyaw, hx, hy = rel
+            joints = self._arm_joints(es)
+            angle = joints.get("wrist_yaw", 0.0)
+            tool_x = self.tool_offset + joints["reach"]
+            ox, oy = lx - tool_x, ly - self.lateral
+            c, s = math.cos(2 * angle), math.sin(2 * angle)
+            rel = (tool_x + c * ox + s * oy, self.lateral + s * ox - c * oy,
+                   2 * angle - dyaw, hx, hy)
         lx, ly, dyaw, _, _ = rel
         rx, ry, ryaw = self._robot_xy_yaw(es)
         if "yaw" in params:
@@ -1137,29 +1544,40 @@ class Esim:
         _, held_bottom, _ = entity_box(held)
         if lift_now is None:
             raise PredictionError("the lift position is unknown")
-        lift = lift_now - (held_bottom - cfg.floor_release_gap)
+        place_roll = math.pi if flip else self._place_roll(params)
+        if place_roll is not None and abs(abs(place_roll) - math.pi / 2) <= 0.2:
+            # Sideways on the floor: the former footprint stands up, so the release lift rises.
+            held_box_now, _, held_top = entity_box(held)
+            side = max(held_box_now.hx, held_box_now.hy)
+            lift = lift_now - (held_bottom - cfg.floor_release_gap) + (side - (held_top - held_bottom) / 2)
+        else:
+            lift = lift_now - (held_bottom - cfg.floor_release_gap)
         if not (self.lift_min <= lift <= self.lift_max):
             raise PredictionError(f"lowering {held.id} to the floor needs lift {lift:.2f} m, outside the lift range")
         obstacles = self._floor_obstacles(es, {held.id})
         held_box, _, _ = entity_box(held)
         here_yaw = held_box.yaw if "yaw" not in params else float(params["yaw"])
-        if math.hypot(tx - held_box.cx, ty - held_box.cy) <= 0.05 and abs(_wrap(here_yaw - held_box.yaw)) <= 0.1:
+        if not flip and math.hypot(tx - held_box.cx, ty - held_box.cy) <= 0.05 and abs(_wrap(here_yaw - held_box.yaw)) <= 0.1:
             here, trapped = self._put_down_here(es, held, obstacles)
             if trapped:
                 raise PredictionError(f"cannot put {held.id} down where it is: {trapped}; set it on a surface "
                                       "within reach with place on=<surface id>, or carry it elsewhere")
             plan = {"path": [[rx, ry]], "yaw": ryaw, "lift": lift, "object": held.id,
                     "floor": [held_box.cx, held_box.cy], "pathLength": 0.0, **here}
+            plan.update(self._floor_rotation(es, plan, place_roll))
             return self._receipt(es, "place", params, 0.02, [], plan)
         rel, reach = self._release_reach(es, held, rel)
         lx = rel[0]
-        sweep = self._sweep(rel)
+        nav_load = carrying if flip else rel
+        sweep = max(self._sweep(rel), self._sweep(nav_load))
         grid = build_grid(obstacles, sweep + cfg.nav_margin, [(rx, ry), (tx, ty)])
         reasons = []
         for h in headings:
             c, s = math.cos(h), math.sin(h)
             dock = (tx - (c * lx - s * ly), ty - (s * lx + c * ly))
             blocked = self._footprint_blocked(obstacles, dock, h, rel)
+            if blocked is None and flip:
+                blocked = self._footprint_blocked(obstacles, dock, h, carrying)
             if blocked:
                 reasons.append(f"heading {math.degrees(h):.0f} deg: {held.id} or the robot would hit {blocked}")
                 continue
@@ -1167,7 +1585,7 @@ class Esim:
             if trapped:
                 reasons.append(f"heading {math.degrees(h):.0f} deg: {trapped}")
                 continue
-            predock = self._retreat(obstacles, dock, (-c, -s), h, rel, cfg.predock_backoff)
+            predock = self._retreat(obstacles, dock, (-c, -s), h, nav_load, cfg.predock_backoff)
             if predock is None:
                 reasons.append(f"heading {math.degrees(h):.0f} deg: no straight approach with room to turn while "
                                f"carrying {held.id}")
@@ -1180,10 +1598,35 @@ class Esim:
                     "lift": lift, "object": held.id, "floor": [tx, ty], "pathLength": path_length(path)}
             if reach is not None:
                 plan["reach"] = reach
+            plan.update(self._floor_rotation(es, plan, place_roll))
             return self._receipt(es, "place", params, 0.03, [], plan)
         hint = self._boxed_in(es, obstacles, rel)
         raise PredictionError(f"cannot put {held.id} down at ({tx:.2f}, {ty:.2f}): " + "; ".join(reasons[:4])
                               + (f"; {hint}" if hint else ""))
+
+    def _floor_rotation(self, es: SceneState, plan: dict, roll: float | None) -> dict:
+        """Validate floor placement's extension, rotation and lowering in execution order.
+
+        No requested rotation returns no extra fields. A requested rotation returns ``wristRoll``
+        only after the sampled path is reachable from measured joints, or raises ``PredictionError``.
+        """
+        if roll is None:
+            return {}
+        current = self._arm_joints(es)
+        at = {"wrist_yaw": 0.0, "wrist_roll": 0.0, "wrist_pitch": 0.0, **current}
+        targets = [at]
+        for change in ({"reach": plan.get("reach", at["reach"])}, {"wrist_roll": roll}, {"lift": plan["lift"]}):
+            end = {**at, **change}
+            steps = max(1, *(math.ceil(abs(end[k] - at[k]) /
+                                      (self.config.lift_check_step if k in ("reach", "lift")
+                                       else self.config.wrist_check_step)) for k in change))
+            targets.extend({k: at[k] + (end[k] - at[k]) * i / steps for k in at} for i in range(1, steps + 1))
+            at = end
+        measured = {j.id: j.q.value[0] for j in self._self(es).rigid.joints if j.q.value}
+        if not self.arm.reachable_path(targets, start_joints=measured):
+            raise PredictionError(f"cannot rotate the held object to roll {roll:.2f} rad and lower it to the floor "
+                                  "from the current arm posture; place it on a reachable support instead")
+        return {"wristRoll": roll}
 
     def _nest_spot(self, es: SceneState, bowl: Entity, held: Entity, held_half: float):
         """Nest a stackable object in the centre of a larger receptacle that holds nothing yet."""
@@ -1235,8 +1678,28 @@ class Esim:
             raise PredictionError("the gripper must be empty to use a handle")
         _, bottom, top = entity_box(drawer)
         box = self._front(es, drawer)
-        n = (math.cos(box.yaw), math.sin(box.yaw))
-        handle = [box.cx + n[0] * (box.hx - 0.015), box.cy + n[1] * (box.hx - 0.015), (bottom + top) / 2]
+        n = tuple(params["axis"]) if params.get("axis") else (math.cos(box.yaw), math.sin(box.yaw))
+        # A look along the open drawer can shift the estimated box. The handle just pulled, moved
+        # by that pull, is the one to push back.
+        if params.get("handle"):
+            handle = [float(v) for v in params["handle"]]
+        else:
+            handle = [box.cx + n[0] * (box.hx - 0.015), box.cy + n[1] * (box.hx - 0.015), (bottom + top) / 2]
+            # The drawer box wanders along the furniture. The handle is centred on the piece, and
+            # it is not proud of that piece's front: a swollen drawer puts the hand on empty air.
+            host = self._drawer_furniture(es, drawer)
+            if host is not None:
+                hbox = self._front(es, host)
+                hn = (math.cos(hbox.yaw), math.sin(hbox.yaw))
+                if n[0] * hn[0] + n[1] * hn[1] > 0.5:
+                    lateral = (-n[1], n[0])
+                    side = hbox.cx * lateral[0] + hbox.cy * lateral[1]
+                    along = handle[0] * n[0] + handle[1] * n[1]
+                    face = hbox.cx * hn[0] + hbox.cy * hn[1] + hbox.hx + 0.02
+                    if along > face + 0.03:
+                        along = face
+                    handle[0] = n[0] * along + lateral[0] * side
+                    handle[1] = n[1] * along + lateral[1] * side
         opening = self._opening(es, drawer)
         if skill == "open":
             if opening > 0.2:
@@ -1244,9 +1707,16 @@ class Esim:
             distance = min(max(float(params.get("distance", cfg.drawer_pull)), 0.05), cfg.drawer_pull_max)
             sign = 1.0
         else:
-            if opening < 0.05:
+            # The look into an open drawer rebuilds the box, and the opening left on the track can
+            # shrink to a few centimetres while the drawer is still out. The distance just pulled
+            # is the one that puts it back.
+            requested = params.get("distance")
+            if opening < 0.05 and requested is None:
                 raise PredictionError(f"{drawer.id} is already closed")
-            distance = min(opening + 0.02, cfg.drawer_pull_max + 0.04)
+            if requested is None:
+                distance = min(opening + 0.02, cfg.drawer_pull_max + 0.04)
+            else:
+                distance = min(max(float(requested), 0.05), cfg.drawer_pull_max + 0.04)
             sign = -1.0
         standoff = self.tool_offset + cfg.handle_reach
         yaw = math.atan2(-n[1], -n[0])
@@ -1257,9 +1727,29 @@ class Esim:
         predock = (dock[0] + n[0] * cfg.predock_backoff, dock[1] + n[1] * cfg.predock_backoff)
         if not (self.lift_min <= handle[2] <= self.lift_max):
             raise PredictionError(f"handle height {handle[2]:.2f} m is outside the lift range")
-        obstacles = self._floor_obstacles(es, set())
+        # Contents ride the drawer. A bottle at the open mouth is where the robot stands
+        # at the end of the close, and is not a fixed obstacle.
+        exclude = {drawer.id}
+        dp = drawer.pose.value["p"]
+        for ent in es.entities:
+            if ent.id in exclude or ent.role in ("environment", "robot"):
+                continue
+            if ent.category.value in ("cabinet", "sideboard", "counter", "table", "wall", "drawer"):
+                continue
+            box, bottom, top = entity_box(ent)
+            if 2 * max(box.hx, box.hy) > 0.35:
+                continue
+            if abs((bottom + top) / 2 - dp[2]) > 0.25:
+                continue
+            if math.hypot(box.cx - dp[0], box.cy - dp[1]) <= 0.75:
+                exclude.add(ent.id)
+        obstacles = self._floor_obstacles(es, exclude)
+        # A wall boxed thicker than the panel fills the floor in front of the cabinet, and the
+        # close is then refused while the base is still in open floor. The path keeps the wall.
+        wall_ids = {ent.id for ent in es.entities if ent.category.value == "wall"}
+        stance = [box for box in obstacles if box.id not in wall_ids]
         for name, xy in (("dock", dock), ("end", end), ("viewing", clear)):
-            blocked = self._footprint_blocked(obstacles, xy, yaw)
+            blocked = self._footprint_blocked(stance, xy, yaw)
             if blocked:
                 raise PredictionError(f"{name} pose in front of {drawer.id} collides with {blocked}")
         blocked = self._turn_blocked(obstacles, predock)
@@ -1272,12 +1762,31 @@ class Esim:
             raise PredictionError(f"no collision-free path to the front of {drawer.id}")
         sigma = math.hypot(self._sigma_xy(drawer), self._sigma_xy(self._self(es)))
         r = cfg.capture_radius
-        p_miss = math.exp(-(r * r) / (2 * sigma * sigma)) if sigma > 0 else 0.0
+        p_miss = self._handle_miss(sigma)
         issues = [f"handle position uncertainty {sigma * 100:.1f} cm gives {p_miss:.0%} miss probability"] if p_miss > 0.05 else []
         plan = {"path": [list(q) for q in path], "predock": list(predock), "dock": list(dock), "yaw": yaw,
                 "end": list(end), "viewing": list(clear), "handle": handle, "distance": distance, "direction": sign,
-                "axis": list(n), "drawer": drawer.id, "captureRadius": r, "pathLength": path_length(path)}
+                "axis": list(n), "drawer": drawer.id, "captureRadius": r, "pathLength": path_length(path),
+                "handleProbesAlong": list(cfg.handle_probes_along_m), "handleProbesSide": list(cfg.handle_probes_side_m)}
         return self._receipt(es, skill, params, max(0.03, p_miss), issues, plan)
+
+    def _handle_miss(self, sigma: float) -> float:
+        """Probability that a handle whose position has standard deviation ``sigma`` (m, each
+        horizontal axis) lies outside what the drawer skill reaches for.
+
+        The skill closes the gripper at the planned handle and, when that holds nothing, again at
+        each ``handle_probes_along_m`` step along the arm and each ``handle_probes_side_m`` step
+        of the base across it; every closing takes a handle within ``capture_radius``."""
+        cfg = self.config
+        if sigma <= 0:
+            return 0.0
+
+        def within(lo: float, hi: float) -> float:
+            return 0.5 * (math.erf(hi / (sigma * math.sqrt(2))) - math.erf(lo / (sigma * math.sqrt(2))))
+
+        r = cfg.capture_radius
+        along, across = (0.0, *cfg.handle_probes_along_m), (0.0, *cfg.handle_probes_side_m)
+        return 1.0 - within(min(along) - r, max(along) + r) * within(min(across) - r, max(across) + r)
 
     @staticmethod
     def _turned_half(held_box: Box2D, yaw: float, axis_yaw: float) -> tuple[float, float]:
@@ -1325,8 +1834,17 @@ class Esim:
             return sbox.hx - abs(lx) >= keep_x - 1e-9 and sbox.hy - abs(ly) >= keep_y - 1e-9
 
         others = []
+        on_support = set()
         for rel in es.relations:
             if rel.type == "supported-by" and rel.b.get("entity") == support.id and rel.a["entity"] != held.id:
+                ent = es.find(rel.a["entity"])
+                if ent is not None:
+                    others.append(entity_box(ent)[0])
+                    on_support.add(ent.id)
+        # Contents of a receptacle already on ``support`` (puzzle pieces in a box on the table)
+        # also block a flip-in-air drop: the XY spot can sit clear of the box rim and still fall in.
+        for rel in es.relations:
+            if rel.type == "supported-by" and rel.b.get("entity") in on_support and rel.a["entity"] != held.id:
                 ent = es.find(rel.a["entity"])
                 if ent is not None:
                     others.append(entity_box(ent)[0])
@@ -1346,7 +1864,19 @@ class Esim:
             hx = max(held_box.hx - 2 * sigma, 0.01) + clearance / 2
             hy = max(held_box.hy - 2 * sigma, 0.01) + clearance / 2
             heading = held_box.yaw if yaw is None else yaw
-            grown = [Box2D(o.id, o.cx, o.cy, o.yaw, o.hx + clearance / 2, o.hy + clearance / 2) for o in others]
+            grown = []
+            for o in others:
+                pad = clearance / 2
+                ent = es.find(o.id)
+                # Flip-in-air drops from turnLift: XY that only grazes a neighbour still lands on it
+                # after the fall. Keep a full clearance from every blocker (pieces in a box on the
+                # table, the box rim, and anything already on the support), not only receptacles.
+                if clearance >= cfg.place_clearance - 1e-9:
+                    pad = max(pad, clearance)
+                    if (ent is not None
+                            and (self._affords(ent, "receptacle") or self._affords(ent, "container"))):
+                        pad = max(pad, clearance + 0.06)
+                grown.append(Box2D(o.id, o.cx, o.cy, o.yaw, o.hx + pad, o.hy + pad))
 
             def blocker(xy: tuple[float, float]) -> str | None:
                 placed = Box2D(held.id, xy[0], xy[1], heading, hx, hy)
@@ -1355,17 +1885,29 @@ class Esim:
             occupant = blocker(spot)
             if occupant is None:
                 return spot, []
-            step, reach = cfg.spot_shift_step, cfg.spot_shift_max
+            step, reach = cfg.spot_shift_step, max(cfg.spot_shift_max, clearance * 2)
             ticks = np.arange(-reach, reach + 1e-9, step)
             shifts = sorted(((float(dx), float(dy)) for dx in ticks for dy in ticks if math.hypot(dx, dy) <= reach),
                             key=lambda d: math.hypot(*d))
             for dx, dy in shifts:
                 moved = (spot[0] + dx, spot[1] + dy)
-                if inside(moved) and blocker(moved) is None:
-                    return moved, [f"requested spot is occupied by {occupant}; using the free spot nearest it, "
-                                   f"{math.hypot(dx, dy) * 100:.0f} cm away at ({moved[0]:.3f}, {moved[1]:.3f})"]
-            raise PredictionError(f"requested spot is occupied by {occupant} and no free spot lies within "
-                                  f"{reach:.2f} m of it")
+                if not (inside(moved) and blocker(moved) is None):
+                    continue
+                # Flip-in-air clearance shifts that hug the rim pass feasible but fail the risk
+                # gate ("0 cm from the edge"). Skip rim spots and keep searching, or fall through.
+                if (clearance >= cfg.place_clearance - 1e-9
+                        and self._edge_margin(sbox, moved, ex, ey) < cfg.place_edge_margin):
+                    continue
+                return moved, [f"requested spot is occupied by {occupant}; using the free spot nearest it, "
+                               f"{math.hypot(dx, dy) * 100:.0f} cm away at ({moved[0]:.3f}, {moved[1]:.3f})"]
+            # Crowded tables (puzzle pieces still in a box): fall through to the free-spot search
+            # instead of refusing the place — the requested offset becomes a soft preference only.
+            offset_fallback = (
+                f"requested spot is occupied by {occupant} and no free spot lies within {reach:.2f} m; "
+                f"using a free spot on {support.id}")
+            # continue into the automatic free-spot search below
+        else:
+            offset_fallback = None
         rx, ry, _ = self._robot_xy_yaw(es)
         # A support narrower than the margin on a side (a bowl onto a plate, a cup onto a saucer)
         # still takes the load wholly on it: there the spot only keeps the load's own projection.
@@ -1377,12 +1919,25 @@ class Esim:
         lx0, ly0, _, _, _ = self._held_relative(es) or (0.0, 0.0, 0.0, 0.0, 0.0)
         hang = math.hypot(lx0 - self.tool_offset - self._arm_joints(es).get("reach", 0.0), ly0 - self.lateral)
         deepest = self.reach_max + self.tool_offset - self.half_x - cfg.dock_gap + hang
+        # Match the flip-in-air grown pads when searching free spots so a fallback after a crowded
+        # offset does not land inside the box mouth or on a neighbour the offset path already refused.
+        free_pad = clearance if clearance >= cfg.place_clearance - 1e-9 else max(cfg.place_clearance, 0.02)
         best, best_cost = None, math.inf
         for lx in _spots(sbox.hx, margin_x):
             for ly in _spots(sbox.hy, margin_y):
                 spot = world(float(lx), float(ly))
-                if any(math.hypot(spot[0] - o.cx, spot[1] - o.cy)
-                       < max(cfg.place_clearance, max(held_box.hx, held_box.hy) + max(o.hx, o.hy) + 0.02) for o in others):
+                blocked = False
+                for o in others:
+                    pad = free_pad
+                    ent = es.find(o.id)
+                    if (clearance >= cfg.place_clearance - 1e-9 and ent is not None
+                            and (self._affords(ent, "receptacle") or self._affords(ent, "container"))):
+                        pad = max(pad, free_pad + 0.06)
+                    if math.hypot(spot[0] - o.cx, spot[1] - o.cy) < (
+                            max(held_box.hx, held_box.hy) + max(o.hx, o.hy) + pad):
+                        blocked = True
+                        break
+                if blocked:
                     continue
                 edge = min(sbox.hx - abs(lx), sbox.hy - abs(ly))
                 # Far from the edges is safer, but only as deep as the arm reaches.
@@ -1391,8 +1946,8 @@ class Esim:
                 if cost < best_cost:
                     best, best_cost = spot, cost
         if best is None:
-            raise PredictionError(f"no free spot on {support.id}")
-        return best, []
+            raise PredictionError(offset_fallback or f"no free spot on {support.id}")
+        return best, ([offset_fallback] if offset_fallback else [])
 
 
 def _spots(half: float, margin: float, step: float = 0.05) -> np.ndarray:
