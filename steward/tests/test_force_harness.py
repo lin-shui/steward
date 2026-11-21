@@ -1,0 +1,136 @@
+"""Force primitives: contact sensing, translation, guards and the airplane assembly episode."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from steward.ego.force import GuardTrip, Harness, Limits, contact_wrench, steady, summarize
+from steward.ego.force.workshop import BASE, GEAR, WING
+from steward.net import HttpError, call
+from steward.scene.fasteners import FastenConfig
+from steward.scene.schema import pose
+from steward.world.sim import WorldSim
+
+SCRIPTS = Path(__file__).parents[1] / 'scripts'
+SCREW = 'w:plane-screw-2'
+TABLE = 'w:table-plane'
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+demo = _load('fasten_demo')
+episode = _load('fasten_forceharness')
+
+
+@pytest.fixture()
+def sim():
+    world = WorldSim(demo.toy_scene(), fasten=FastenConfig(mode='driver'), appearance='textured',
+                     speed=math.inf)
+    try:
+        for _ in range(200):
+            world.step()
+        yield world
+    finally:
+        world.stop()
+
+
+def _freestanding(world, entity, at, steps=60):
+    world._set_root_pose(world.template.entity(entity), pose(at))
+    for _ in range(steps):
+        world.step()
+
+
+def test_a_part_at_rest_reports_the_weight_the_surface_carries(sim):
+    sample = contact_wrench(sim, SCREW)
+    assert sample.contacts >= 1
+    assert sample.magnitude == pytest.approx(0.008 * 9.81, rel=0.25)
+    assert sample.force[2] > 0.0, 'the table pushes the screw up'
+
+
+def test_press_stops_on_contact_and_reports_what_it_commanded(sim):
+    _freestanding(sim, SCREW, [-1.6, -0.7, 0.7505])
+    harness = Harness(sim, Limits(max_force_n=10.0))
+    result = harness.press(SCREW, [0, 0, -1], 0.4, seconds=3.0, hold_s=0.25)
+    assert 'contact' in result.events
+    assert abs(result.quantity('travel').mean) < 0.02
+    assert result.quantity('commanded_force').mean == pytest.approx(0.4, abs=0.2)
+    assert result.quantity('contact_force').mean > 0.3
+    assert harness.calls and harness.calls[0]['return']['primitive'] == 'press'
+
+
+def test_a_guard_stops_a_press_that_would_exceed_the_limit(sim):
+    _freestanding(sim, SCREW, [-1.6, -0.7, 0.7505])
+    harness = Harness(sim, Limits(max_force_n=0.05))
+    with pytest.raises(GuardTrip):
+        harness.press(SCREW, [0, 0, -1], 3.0, seconds=3.0, hold_s=0.25)
+
+
+def test_translation_reports_mean_spread_and_the_steady_tail():
+    quantity = summarize([1.0, 2.0, 3.0], 'N')
+    assert (quantity.mean, quantity.samples, quantity.unit) == (2.0, 3, 'N')
+    assert quantity.sigma == pytest.approx(1.0)
+    samples = [5.0, 4.0] + [1.0] * 10
+    assert steady(samples, 0.1) == [1.0] * 10
+    assert steady([0.0, 5.0] * 6, 0.1) == []
+
+
+def test_the_workshop_assembles_and_the_force_pass_reports_what_it_measured(tmp_path):
+    code = episode.main(['--no-render', '--out', str(tmp_path)])
+    summary = json.loads((tmp_path / 'summary.json').read_text())
+    assert code == 0
+    for case in ('force', 'open-loop'):
+        assert summary[case]['screwsEngaged'] == 4
+        assert summary[case]['goalSatisfied'] == summary[case]['goalTotal'] == 2
+    assert summary['force']['masses']['mass_after_wing'] == pytest.approx(0.136, abs=0.003)
+    assert summary['force']['masses']['mass_after_gear'] == pytest.approx(0.182, abs=0.003)
+    entries = [json.loads(line) for line in (tmp_path / 'transcript-force.jsonl').read_text().splitlines()]
+    primitives = [entry['return']['primitive'] for entry in entries]
+    assert primitives == ['press', 'drive', 'drive', 'weigh', 'press', 'drive', 'drive', 'weigh']
+    presses = [entry['return'] for entry in entries if entry['return']['primitive'] == 'press']
+    assert all('contact' in press['events'] for press in presses)
+    assert all(press['quantities']['contact_force']['mean'] > 0.3 for press in presses)
+    drives = [entry['return'] for entry in entries if entry['return']['primitive'] == 'drive']
+    assert all('engaged' in drive['events'] for drive in drives)
+    assert all(drive['quantities']['insertion']['mean'] > 0.01 for drive in drives)
+    assert sorted(path.name for path in tmp_path.glob('transcript-*.jsonl')) == [
+        'transcript-force.jsonl', 'transcript-open-loop.jsonl']
+    assert (tmp_path / 'traces-force.json').stat().st_size > 0
+
+
+def test_the_workshop_service_serves_the_force_routes():
+    from steward.ego.force.workshop import ForceWorkshop, serve
+
+    workshop = ForceWorkshop(demo.toy_scene())
+    server = serve(workshop).start()
+    try:
+        state = call('GET', f'{server.url}/ego/state')
+        assert state['parts'][BASE]['position'][2] > 0.7
+        with pytest.raises(HttpError):
+            call('POST', f'{server.url}/ego/force', {'action': 'press', 'entity': WING})
+        seated = call('POST', f'{server.url}/ego/workshop', {'action': 'seat', 'part': WING})
+        assert seated['action'] == 'seat' and seated['above'][2] > state['parts'][WING]['position'][2]
+        pressed = call('POST', f'{server.url}/ego/force',
+                       {'action': 'press', 'entity': WING, 'forceN': 0.8})
+        assert 'contact' in pressed['events']
+        weighed = call('POST', f'{server.url}/ego/force', {'action': 'weigh', 'entities': [BASE, WING]})
+        assert weighed['quantities']['supported_mass']['mean'] == pytest.approx(0.12, abs=0.01)
+        with pytest.raises(HttpError):
+            call('POST', f'{server.url}/ego/workshop', {'action': 'flip'})
+        with pytest.raises(HttpError):
+            call('POST', f'{server.url}/ego/force', {'action': 'press', 'entity': GEAR})
+    finally:
+        server.stop()
+        workshop.close()
