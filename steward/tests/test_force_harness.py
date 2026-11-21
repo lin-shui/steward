@@ -134,3 +134,21 @@ def test_the_workshop_service_serves_the_force_routes():
     finally:
         server.stop()
         workshop.close()
+
+
+def test_a_held_tool_keeps_its_contacts_only_when_the_world_allows_it():
+    """A tool that cannot touch a fastener cannot press it, so the flag has to be explicit."""
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    for flag, colliding in ((False, False), (True, True)):
+        world = WorldSim(demo.toy_scene(), fasten=FastenConfig(mode='driver'), speed=math.inf,
+                         tool_contacts=flag)
+        try:
+            demo.hold(world, demo.TOOL, world._entity_pose(demo.TOOL))
+            geoms = [gid for gid in range(world.model.ngeom)
+                     if world._body_entity.get(int(world.model.geom_bodyid[gid])) == demo.TOOL]
+            assert geoms
+            assert all(world.model.geom_contype[gid] != 0 for gid in geoms) is colliding
+        finally:
+            world.stop()

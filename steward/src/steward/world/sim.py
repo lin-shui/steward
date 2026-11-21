@@ -137,6 +137,12 @@ def _under(obb, point: np.ndarray) -> bool:
     return abs(local[0]) <= obb.size[0] / 2 and abs(local[1]) <= obb.size[1] / 2
 
 
+def _is_tool(ent) -> bool:
+    """A free object with a ``powered-driver`` affordance: a tool that drives fasteners."""
+    return any(isinstance(a.value, dict) and "powered-driver" in a.value
+               for link in ent.rigid.links for a in link.affordances)
+
+
 def _is_pourable(ent) -> bool:
     """A free object whose root link is ``pourable``: a container carried and tipped with its contents."""
     return ent.rigid.root.value == "free" and any(a.value == "pourable" for a in ent.rigid.links[0].affordances)
@@ -220,7 +226,7 @@ class WorldSim:
     def __init__(self, scene: dict, *, timestep: float = 0.002, speed: float = 1.0, seed: int = 0,
                  perception: PerceptionConfig | None = None, grasp: GraspConfig | None = None,
                  overview_camera: dict | None = None, freeze_idle: bool = False, appearance: str = "flat",
-                 fasten: FastenConfig | None = None):
+                 fasten: FastenConfig | None = None, tool_contacts: bool = False):
         self._initial_scene = copy.deepcopy(scene)
         self.timestep = timestep
         self.speed = speed
@@ -234,6 +240,8 @@ class WorldSim:
         self.perception = perception or PerceptionConfig()
         self.grasp = grasp or GraspConfig()
         self.fasten = fasten if fasten is not None else FastenConfig.from_env()
+        # A tool must keep colliding while a gripper carries it, or it could never press a fastener.
+        self.tool_contacts = tool_contacts
         self._seed = seed
         self._overview = overview_camera
         self.appearance = appearance
@@ -865,8 +873,12 @@ class WorldSim:
 
     def _suspend_contacts(self, rs: _RobotState, g: _GripState) -> None:
         """A carried object moves with the gripper and stops colliding, so it never snags on what it
-        is lifted from; a pourable container keeps colliding, so what lies in it stays in it."""
+        is lifted from; a pourable container keeps colliding, so what lies in it stays in it. With
+        ``tool_contacts`` a carried powered driver keeps colliding too: a tool that cannot touch the
+        fastener cannot push it, so force-controlled driving needs the contact."""
         if g.attached is None or _is_pourable(self.template.entity(g.attached)):
+            return
+        if self.tool_contacts and _is_tool(self.template.entity(g.attached)):
             return
         carried = self._fastening.component(g.attached)
         for gid in range(self.model.ngeom):
