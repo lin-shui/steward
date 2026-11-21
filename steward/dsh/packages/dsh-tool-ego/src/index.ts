@@ -453,6 +453,45 @@ export function egoTools(ego: EgoService): ToolDefinition[] {
       },
     }),
     defineTool({
+      name: 'ego_workshop',
+      description: 'Report the force workshop or move the assembly without applying force. `state` lists every part, '
+        + 'which screws are engaged and the mass the table carries for the airframe plus attached parts. `seat` puts a '
+        + 'loose part 15 mm above its seat, ready for ego_force press. `flip` rolls the welded assembly belly up and sets '
+        + 'it back on the table; `upright` rolls it back. Fixtures move parts; only ego_force applies force and only it '
+        + 'reports contact, insertion and mass.',
+      parameters: {
+        action: { type: 'string', enum: ['state', 'seat', 'flip', 'upright'], required: true,
+          description: 'Report the workshop, put a part above its seat, or roll the assembly.' },
+        part: { type: 'string', description: 'seat: part id to lift above its seat, for example w:plane-wing.' },
+      },
+      output: { schema: JSON_OUTPUT, render: (_a, v) => text(v) },
+      async execute(args, exec) {
+        return json(await ego.workshop({ action: args.action, part: args.part }, exec.signal))
+      },
+    }),
+    defineTool({
+      name: 'ego_force',
+      description: 'Put force on a part and read back physical quantities instead of trusting geometry. `press` pushes a '
+        + 'part down until it measures contact, then holds the requested force and returns contact force with its spread, '
+        + 'travel and the events that ended it. `drive` presses a screw along its own axis with the driver on its head '
+        + 'until it engages, returning insertion depth, axial force, lateral load and `engaged`. `weigh` returns the mass '
+        + 'the table carries for the given entities, so a part that is really attached shows up as added mass. Guards cap '
+        + 'force and travel; every call stops on contact, engagement, travel or timeout and reports which.',
+      parameters: {
+        action: { type: 'string', enum: ['press', 'drive', 'weigh'], required: true,
+          description: 'Press a part, drive a screw, or weigh an assembly.' },
+        entity: { type: 'string', description: 'press: part id; drive: screw id.' },
+        entities: { type: 'array', items: { type: 'string' },
+          description: 'weigh: the assembly members, for example ["w:plane-fuselage","w:plane-wing"].' },
+        forceN: { type: 'number', description: 'press/drive: force to hold after contact, newtons (default 1).' },
+      },
+      output: { schema: JSON_OUTPUT, render: (_a, v) => text(v) },
+      async execute(args, exec) {
+        return json(await ego.force({ action: args.action, entity: args.entity, entities: args.entities,
+          forceN: args.forceN }, exec.signal))
+      },
+    }),
+    defineTool({
       name: 'report_problem',
       description: 'Alert the operator that you hit a situation you cannot resolve by yourself: an unexpected '
         + 'error, a skill that keeps failing, or a task that cannot be done from here. Before calling, review your own '

@@ -31,6 +31,8 @@ function fakeEgo(receipts = {}) {
     wait: async (id, timeoutS) => { calls.push(['wait', id, timeoutS]); return job('succeeded') },
     stop: async () => ({ stopped: null }),
     reportProblem: async (report) => { calls.push(['report', report]); return { id: 1, ...report } },
+    force: async (request) => { calls.push(['force', request]); return { primitive: request.action, events: ['contact'], quantities: {} } },
+    workshop: async (request) => { calls.push(['workshop', request]); return { action: request.action, screws: {} } },
     inspect: async (entity, px) => { calls.push(['inspect', entity, px]); return { entity, px, rows: [], coverage: 0 } },
     screwHoles: async (entity) => { calls.push(['screwHoles', entity]); return { entity, holesFaceUp: true, holes: [] } },
     matchFace: async (entities, reference, px) => { calls.push(['matchFace', entities, reference, px]); return { reference, results: [] } },
@@ -52,7 +54,8 @@ test('ego tools expose the robot vocabulary without World State concepts', () =>
   const names = egoTools(fakeEgo()).map(t => t.name)
   assert.deepEqual(names, ['ego_state', 'ego_query', 'ego_observe', 'ego_capture_cameras', 'ego_rgb_recording_start',
     'ego_rgb_recording_status', 'ego_rgb_recording_stop', 'ego_camera_calibration', 'ego_gripper_pose', 'ego_explore', 'ego_predict', 'ego_screw_holes', 'ego_inspect',
-    'ego_match_face', 'ego_annotate', 'ego_forget', 'ego_candidates', 'skill_run', 'skill_status', 'body_stop', 'report_problem'])
+    'ego_match_face', 'ego_annotate', 'ego_forget', 'ego_candidates', 'skill_run', 'skill_status', 'body_stop',
+    'ego_workshop', 'ego_force', 'report_problem'])
   for (const t of egoTools(fakeEgo())) assert.doesNotMatch(t.description, /ground truth|world state/i)
 })
 
@@ -63,6 +66,23 @@ test('ego_predict forwards only the given parameters and hides the raw path', as
   assert.equal(result.receipt, 'rcpt-1')
   assert.equal(result.plan.path, undefined)
   assert.equal(result.plan.reach, 0.3)
+})
+
+test('ego_force forwards the primitive and the force it should hold', async () => {
+  const ego = fakeEgo()
+  const result = await tool(egoTools(ego), 'ego_force').execute(
+    { action: 'press', entity: 'w:plane-gear', forceN: 1.2 }, exec('ego_force'))
+  assert.deepEqual(ego.calls[0], ['force', { action: 'press', entity: 'w:plane-gear', entities: undefined, forceN: 1.2 }])
+  assert.equal(result.primitive, 'press')
+})
+
+test('ego_workshop reports the workshop and seats parts without applying force', async () => {
+  const ego = fakeEgo()
+  const workshop = tool(egoTools(ego), 'ego_workshop')
+  await workshop.execute({ action: 'state' }, exec('ego_workshop'))
+  await workshop.execute({ action: 'seat', part: 'w:plane-wing' }, exec('ego_workshop'))
+  assert.deepEqual(ego.calls, [['workshop', { action: 'state', part: undefined }],
+    ['workshop', { action: 'seat', part: 'w:plane-wing' }]])
 })
 
 test('skill_run waits for completion by default', async () => {

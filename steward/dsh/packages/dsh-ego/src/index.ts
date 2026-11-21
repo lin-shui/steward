@@ -37,6 +37,26 @@ export interface JsonObject {
 /** Skills the Ego Runtime can predict and run. */
 export type EgoSkill = 'regrasp_upright' | 'assemble_onto' | 'fasten_onto' | 'seat_screw' | 'drive_screw' | 'flip_assembly' | 'insert_screw_into_hole' | 'navigate' | 'pick' | 'place' | 'pour' | 'open' | 'close'
 
+/** One force primitive of the workshop hand. */
+export interface ForceRequest {
+  /** `press` pushes a part to contact and holds a force; `drive` presses a screw until it engages; `weigh` reads the carried mass. */
+  action: 'press' | 'drive' | 'weigh'
+  /** press: the part; drive: the screw; weigh: unused. */
+  entity?: string
+  /** weigh: assembly member ids whose supports are summed. */
+  entities?: string[]
+  /** press/drive: force to hold after contact, newtons. */
+  forceN?: number
+}
+
+/** One workshop fixture action that does not apply force by itself. */
+export interface WorkshopRequest {
+  /** `state` reports the workshop; `seat` moves a part above its seat; `flip`/`upright` roll the assembly. */
+  action: 'state' | 'seat' | 'flip' | 'upright'
+  /** seat: the part to put above its seat, for example `w:plane-wing`. */
+  part?: string
+}
+
 /** The top face of an Ego-State object as the robot camera that sees most of it shows it now. */
 export interface InspectResult {
   entity: string
@@ -424,6 +444,22 @@ export abstract class EgoService extends Service {
    * @returns the recorded alert.
    */
   abstract reportProblem(report: ProblemReport, signal?: AbortSignal): Promise<JsonObject>
+
+  /**
+   * Run one force primitive and return the physical quantities it measured.
+   * @param request - which primitive, on what, and the force to hold.
+   * @param signal - caller cancellation.
+   * @returns events, quantities with mean/spread/samples/unit, guards applied and elapsed seconds.
+   */
+  abstract force(request: ForceRequest, signal?: AbortSignal): Promise<JsonObject>
+
+  /**
+   * Report the workshop or move the assembly between assembly poses without applying force.
+   * @param request - the fixture action and, for `seat`, the part.
+   * @param signal - caller cancellation.
+   * @returns workshop state, or the part pose after the move.
+   */
+  abstract workshop(request: WorkshopRequest, signal?: AbortSignal): Promise<JsonObject>
 
   /**
    * Save synchronized images from the robot's existing cameras.

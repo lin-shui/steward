@@ -6,7 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { EgoError, EgoService } from '@steward/dsh-ego'
-import type { Annotation, Forgetting, Candidate, CandidateQuery, EgoQuery, FailureReport, Reflection, EgoSkill, FaceMatchResult, InspectResult, JsonObject, PredictionReceipt, ProblemReport, SkillJob, RecordingId } from '@steward/dsh-ego'
+import type { Annotation, Forgetting, Candidate, CandidateQuery, EgoQuery, FailureReport, Reflection, EgoSkill, FaceMatchResult, ForceRequest, InspectResult, JsonObject, PredictionReceipt, ProblemReport, SkillJob, RecordingId, WorkshopRequest } from '@steward/dsh-ego'
 import { saveCameraCapture } from './camera-capture.ts'
 import { parseCameraCalibration, parseGripperPose } from './sensor-packet.ts'
 import { baseUrl, HttpJsonError, requestJson } from '@steward/http-json'
@@ -168,6 +168,14 @@ export class EgoRuntimeClient extends EgoService {
 
   reportProblem(report: ProblemReport, signal?: AbortSignal): Promise<JsonObject> {
     return this.call('POST', '/ego/alert', { ...report, source: 'agent', level: 'blocked' }, signal)
+  }
+
+  force(request: ForceRequest, signal?: AbortSignal): Promise<JsonObject> {
+    return this.call('POST', '/ego/force', request, signal)
+  }
+
+  workshop(request: WorkshopRequest, signal?: AbortSignal): Promise<JsonObject> {
+    return this.call('POST', '/ego/workshop', request, signal)
   }
 }
 
