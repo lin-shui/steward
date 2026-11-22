@@ -181,10 +181,9 @@ def _palm_geometry(collide: bool = False) -> dict[str, list[dict]]:
         primitive("box", [0.138, 0.048, 0.044], pose([0.0, 0.0, 0.041]), GRIPPER_RGBA),
         primitive("box", [0.138, 0.024, 0.008], pose([0.0, 0.0, 0.067]), STEEL),
     ]
-    geometry = {"visual": visual}
-    if collide:
-        geometry["collision"] = [primitive("box", [0.138, 0.048, 0.044], pose([0.0, 0.0, 0.041]), GRIPPER_RGBA)]
-    return geometry
+    # The palm stays visual-only even with ``collide``: a colliding palm would stop the hand from
+    # reaching anything lying on a bench, while the fingers are what a press needs.
+    return {"visual": visual}
 
 
 def _finger_geometry(name: str, collide: bool = False) -> dict[str, list[dict]]:
