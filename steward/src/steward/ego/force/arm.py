@@ -1,0 +1,205 @@
+"""Force primitives through a real arm, on top of the same guards and translation.
+
+The arm's joint servos take positions, not forces. A press is therefore a *compliance* loop: the
+arm's joint stiffness is lowered for the duration (the servo then behaves like the paper's
+``-F = K(p* - p)``), the commanded pinch point runs ahead of the contact by ``lead``, and ``lead``
+integrates the measured fingertip force toward the requested one. The primitive stops itself on
+contact, on a held force, on travel, on a timeout or on a guard, and reports the load it measured.
+
+Force is read from the contacts on the two finger links and the palm, so it is the force the hand
+applies. The arm only has those contacts when the body is built with ``gripper_collision``.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import mujoco
+import numpy as np
+
+from steward.ego.cobot_skills import _tool_down
+from steward.ego.force import guards, translation
+
+CONTACT_FLOOR_N = translation.CONTACT_FLOOR_N
+TOOL_TILT_CAP = 0.5
+
+
+@dataclass
+class ArmHand:
+    """Drives one arm's hand under force control; restores the servos when a press ends."""
+
+    sim: object
+    skills: object
+    arm: str = 'L'
+    compliance: float = 0.03
+    tick_s: float = 0.02
+    limits: guards.Limits = field(default_factory=guards.Limits)
+    last: dict = field(init=False, default_factory=dict)
+    _restore: list = field(init=False, default_factory=list)
+
+    def __post_init__(self) -> None:
+        self._joints = self.skills.ik.joint_names(self.arm)
+        self._robot = next(entity for entity, names in self.sim.build.names.items()
+                           if f'{self.arm}_link6' in names.bodies)
+        links = (f'{self.arm}_link6', f'{self.arm}_link7', f'{self.arm}_link8')
+        self._bodies = [mujoco.mj_name2id(self.sim.model, mujoco.mjtObj.mjOBJ_BODY,
+                                          f'{self._robot}/{name}') for name in links]
+        actuators = self.sim.build.names[self._robot].actuators
+        self._actuators = [mujoco.mj_name2id(self.sim.model, mujoco.mjtObj.mjOBJ_ACTUATOR, actuators[n])
+                           for n in self._joints]
+
+    # ------------------------------------------------------------------ reading
+    def tcp(self) -> list[float]:
+        """Pinch point of the arm, from its own encoders."""
+        self.skills._sync(self.arm)
+        return self.skills.tcp(self.arm)
+
+    def tip(self) -> np.ndarray:
+        """Lowest point of the two fingers, world metres."""
+        return np.asarray([self.sim.data.xpos[body] for body in self._bodies[1:]], float).min(axis=0)
+
+    def tip_force(self) -> float:
+        """Total normal contact force on the palm and both fingers, newtons."""
+        total = 0.0
+        result = np.zeros(6, dtype=np.float64)
+        for index in range(self.sim.data.ncon):
+            contact = self.sim.data.contact[index]
+            first = int(self.sim.model.geom_bodyid[contact.geom1])
+            second = int(self.sim.model.geom_bodyid[contact.geom2])
+            if first in self._bodies or second in self._bodies:
+                mujoco.mj_contactForce(self.sim.model, self.sim.data, index, result)
+                total += max(0.0, float(result[0]))
+        return total
+
+    # ---------------------------------------------------------------- commanding
+    def move(self, tcp, *, settle_s: float = 0.6, step: float = 0.02) -> None:
+        """Walk the pinch point to ``tcp`` in ``step``-metre increments, waiting for each one."""
+        here = np.asarray(self.tcp(), float)
+        goal = np.asarray(tcp, float)
+        count = max(1, int(float(np.linalg.norm(goal - here)) / step))
+        for index in range(1, count + 1):
+            self._command(here + (goal - here) * index / count)
+            self._wait(settle_s)
+
+    def approach(self, at, height: float = 0.12) -> list[float]:
+        """Move to ``height`` above a world point; ``press`` closes the rest under force control."""
+        target = np.asarray(at, float)
+        self.move([target[0], target[1], target[2] + height], step=0.04)
+        return self.tcp()
+
+    def press(self, force_n: float, *, travel_m: float = 0.05, seconds: float = 10.0,
+              speed: float = 0.03, hold_s: float = 0.3, name: str | None = None) -> dict:
+        """Press straight down until the hand measures ``force_n``, hold it, then stop.
+
+        :param force_n: force to hold after first contact, newtons.
+        :param travel_m: furthest the pinch point may run ahead of where the press started.
+        :param seconds: abort with ``timeout`` after this many simulated seconds.
+        :param speed: free-space descent speed before contact, metres per second.
+        :param hold_s: seconds to hold the target force after first contact.
+        :param name: trace name; defaults to ``arm-<L|R>``.
+        :returns: ``primitive``, ``events``, ``quantities`` (contact force and travel), ``flags``.
+        """
+        target = float(force_n)
+        if target <= 0:
+            raise ValueError('press force must be positive')
+        start = np.asarray(self.tcp(), float)
+        started = float(self.sim.time)
+        self._set_compliance(True)
+        lead = 0.0
+        loads: list[float] = []
+        trace = {'t': [], 'load': [], 'lead': []}
+        events: list[str] = []
+        touched_at: float | None = None
+        settled_at: float | None = None
+        try:
+            while self.sim.time - started < seconds:
+                load = self.tip_force()
+                guards.check(self.limits, [0.0, 0.0, load], [0.0, 0.0, 0.0])
+                if touched_at is None:
+                    lead += speed * self.tick_s
+                    if load > CONTACT_FLOOR_N:
+                        touched_at = self.sim.time
+                        events.append('contact')
+                        # Give back the approach step: the hand was still moving at ``speed``.
+                        lead = max(0.0, lead - 0.002)
+                else:
+                    # The arm is stiff even in compliance, so the force error moves the lead in
+                    # tenths of a millimetre per tick; a coarse step would overshoot the target.
+                    # A deadband keeps the integrator from creeping past a target it has reached.
+                    error = target - load
+                    step_m = 0.0 if abs(error) < 0.1 else float(np.clip(8e-4 * error, -2e-3, 2e-3))
+                    lead = float(np.clip(lead + step_m, 0.0, travel_m))
+                if lead > travel_m:
+                    events.append('travel_limit')
+                    break
+                self._command(start + np.array([0.0, 0.0, -lead]))
+                self._step()
+                loads.append(load)
+                trace['t'].append(round(float(self.sim.time), 3))
+                trace['load'].append(round(load, 3))
+                trace['lead'].append(round(lead, 4))
+                if touched_at is not None:
+                    if abs(target - load) < 0.35:
+                        settled_at = settled_at if settled_at is not None else self.sim.time
+                        if self.sim.time - settled_at >= hold_s:
+                            break
+                    else:
+                        settled_at = None
+            else:
+                events.append('timeout')
+            steady = translation.steady(loads, 0.4) or loads[-8:]
+            result = {'primitive': 'press', 'events': events,
+                      'quantities': {'contact_force': translation.summarize(steady, 'N').to_dict(),
+                                     'travel': translation.summarize([lead], 'm').to_dict()},
+                      'flags': translation.contact_flags(loads, events),
+                      'seconds': round(float(self.sim.time) - started, 3)}
+            self.last = {'name': name or f'arm-{self.arm}', 'trace': trace, 'result': result}
+            return result
+        finally:
+            self._command(start)
+            self._step()
+            self._set_compliance(False)
+
+    # ---------------------------------------------------------------- internals
+    def _command(self, tcp) -> None:
+        """Command the joints that put the pinch point at ``tcp`` with the tool down.
+
+        ``ik.solve_tool`` takes the *link6* pose, so the pinch point is converted the same way the
+        skill layer does; passing a pinch point straight in lands the hand offset along the tool.
+        """
+        self.skills._sync(self.arm)
+        target = self.skills._link6_target(list(np.asarray(tcp, float)), _tool_down())
+        joints, _ = self.skills.ik.solve_tool(self.arm, target['p'], target['q'],
+                                              max_tilt=TOOL_TILT_CAP,
+                                              q_init=self.skills.ik.current(self.arm))
+        self.skills._command({'joints': dict(zip(self._joints, joints, strict=True))})
+
+    def _step(self) -> None:
+        for _ in range(max(1, math.ceil(self.tick_s / self.sim.timestep))):
+            self.sim.step()
+
+    def _wait(self, seconds: float, tolerance: float = 0.05) -> None:
+        """Step until every joint is within ``tolerance`` of its target or ``seconds`` pass."""
+        deadline = float(self.sim.time) + seconds
+        target = np.asarray([self.sim.data.ctrl[actuator] for actuator in self._actuators], float)
+        while float(self.sim.time) < deadline:
+            self._step()
+            current = self.sim.sensors(self._robot)['joints']
+            if np.max(np.abs(np.asarray([current[name] for name in self._joints], float)
+                             - target)) < tolerance:
+                return
+
+    def _set_compliance(self, on: bool) -> None:
+        if on:
+            self._restore = []
+            for actuator in self._actuators:
+                kp = float(self.sim.model.actuator_gainprm[actuator, 0])
+                self._restore.append((actuator, kp))
+                self.sim.model.actuator_gainprm[actuator, 0] = kp * self.compliance
+                self.sim.model.actuator_biasprm[actuator, 1] = -kp * self.compliance
+        else:
+            for actuator, kp in self._restore:
+                self.sim.model.actuator_gainprm[actuator, 0] = kp
+                self.sim.model.actuator_biasprm[actuator, 1] = -kp
+            self._restore = []

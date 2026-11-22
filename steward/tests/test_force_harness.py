@@ -152,3 +152,40 @@ def test_a_held_tool_keeps_its_contacts_only_when_the_world_allows_it():
             assert all(world.model.geom_contype[gid] != 0 for gid in geoms) is colliding
         finally:
             world.stop()
+
+
+def test_the_arm_holds_a_requested_force_on_a_bench():
+    """The real arm closes the force loop only because the gripper now has collision geometry."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(300):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        hand.approach([0.42 + ARM_MOUNT_X, 0.18, bench_top + 0.02], height=0.10)
+        result = hand.press(1.5, seconds=14.0, travel_m=0.20, hold_s=0.8)
+        assert 'contact' in result['events'], result['events']
+        force = result['quantities']['contact_force']['mean']
+        assert 0.8 < force < 2.6, f'held {force:.2f} N for a 1.5 N request'
+        assert result['quantities']['travel']['mean'] > 0.02
+        assert hand.last['trace']['load']
+    finally:
+        world.stop()

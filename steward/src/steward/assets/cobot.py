@@ -170,16 +170,24 @@ def _link_geometry(spec: tuple, rgba: list[float], collision: bool = True) -> di
     return {key: [primitive("capsule", [radius, length], at, rgba)]}
 
 
-def _palm_geometry() -> dict[str, list[dict]]:
-    """Wrist flange, palm housing and transverse guide in the link6 frame (metres)."""
-    return {"visual": [
+def _palm_geometry(collide: bool = False) -> dict[str, list[dict]]:
+    """Wrist flange, palm housing and transverse guide in the link6 frame (metres).
+
+    ``collide`` adds the palm box to the collision set: a hand that presses something has to
+    touch it, which the visual-only gripper deliberately does not.
+    """
+    visual = [
         primitive("cylinder", [0.027, 0.025], pose([0.0, 0.0, 0.0125]), ROBOT_ARM),
         primitive("box", [0.138, 0.048, 0.044], pose([0.0, 0.0, 0.041]), GRIPPER_RGBA),
         primitive("box", [0.138, 0.024, 0.008], pose([0.0, 0.0, 0.067]), STEEL),
-    ]}
+    ]
+    geometry = {"visual": visual}
+    if collide:
+        geometry["collision"] = [primitive("box", [0.138, 0.048, 0.044], pose([0.0, 0.0, 0.041]), GRIPPER_RGBA)]
+    return geometry
 
 
-def _finger_geometry(name: str) -> dict[str, list[dict]]:
+def _finger_geometry(name: str, collide: bool = False) -> dict[str, list[dict]]:
     """Slider, axial finger and inward pad in the mirrored URDF link7/link8 frames.
 
     Local +/-y points back toward the palm; local -z points away from the pinch
@@ -187,17 +195,23 @@ def _finger_geometry(name: str) -> dict[str, list[dict]]:
     between the pads, 5 mm behind their tips. Dimensions are in metres.
     """
     toward_palm = -1.0 if name == "link7" else 1.0
-    return {"visual": [
+    visual = [
         primitive("box", [0.028, 0.014, 0.022],
                   pose([0.0, toward_palm * 0.064, -0.011]), GRIPPER_RGBA),
         primitive("box", [0.024, 0.064, 0.010],
                   pose([0.0, toward_palm * 0.027, -0.008]), STEEL),
         primitive("box", [0.020, 0.026, 0.003],
                   pose([0.0, toward_palm * 0.008, -0.0015]), GRIPPER_RGBA),
-    ]}
+    ]
+    geometry = {"visual": visual}
+    if collide:
+        geometry["collision"] = [primitive("box", [0.028, 0.014, 0.022],
+                                          pose([0.0, toward_palm * 0.064, -0.011]), GRIPPER_RGBA)]
+    return geometry
 
 
-def _piper_arm(prefix: str, mount_p: list[float]) -> tuple[list[Link], list[Joint]]:
+def _piper_arm(prefix: str, mount_p: list[float], gripper_collision: bool = False,
+               ) -> tuple[list[Link], list[Joint]]:
     """One Piper arm (arm_base..link6 + two fingers), link/joint ids prefixed ``L_``/``R_``."""
     links: list[Link] = []
     joints: list[Joint] = []
@@ -208,7 +222,8 @@ def _piper_arm(prefix: str, mount_p: list[float]) -> tuple[list[Link], list[Join
         affordances = [exact("grasp-point"), exact({"tcp-offset": {"p": TCP_OFFSET, "q": [1.0, 0.0, 0.0, 0.0]}})] \
             if name == "link6" else None
         # The gripper is visual-only; grasping uses the link6 TCP and ideal attachment.
-        geometry = _palm_geometry() if name == "link6" else _link_geometry(spec, ROBOT_ARM)
+        geometry = (_palm_geometry(gripper_collision) if name == "link6"
+                    else _link_geometry(spec, ROBOT_ARM))
         sensors = [_wrist_camera_sensor(prefix)] if name == "link6" else []
         link = Link(id=lid, name=f"{prefix} {name}", geometry=geometry,
                     inertial=exact({"mass": spec[2]}), affordances=affordances or [],
@@ -229,7 +244,7 @@ def _piper_arm(prefix: str, mount_p: list[float]) -> tuple[list[Link], list[Join
             continue
         lid = f"{prefix}_{name}"
         links.append(Link(id=lid, name=f"{prefix} finger {name[-1]}",
-                          geometry=_finger_geometry(name),
+                          geometry=_finger_geometry(name, gripper_collision),
                           inertial=exact({"mass": spec[2]})))
     for j in _PIPER_FINGERS:
         joints.append(Joint(
@@ -242,7 +257,8 @@ def _piper_arm(prefix: str, mount_p: list[float]) -> tuple[list[Link], list[Join
     return links, joints
 
 
-def cobot_magic(separation: float = ARM_SEPARATION, mount_height: float = ARM_MOUNT_HEIGHT) -> Entity:
+def cobot_magic(separation: float = ARM_SEPARATION, mount_height: float = ARM_MOUNT_HEIGHT,
+                gripper_collision: bool = False) -> Entity:
     """Cobot Magic twin: mobile chassis, lifting torso, two Piper arms with wrist cameras, and a
     fixed mast head (:func:`~steward.assets.generators.head_link`) standing in for the factory
     top/main view between the follower arms.
@@ -295,7 +311,8 @@ def cobot_magic(separation: float = ARM_SEPARATION, mount_height: float = ARM_MO
         # A lead screw holds its height; a soft position spring sags 7 cm under the torso's weight.
         actuator={"kind": "position", "limits": {"effort": 4000.0, "velocity": 0.3}, "gains": {"kp": 120000.0}})]
     for prefix, side in (("L", 1.0), ("R", -1.0)):
-        arm_links, arm_joints = _piper_arm(prefix, [ARM_MOUNT_OFFSET[0], side * separation / 2.0, ARM_MOUNT_OFFSET[2]])
+        arm_links, arm_joints = _piper_arm(prefix, [ARM_MOUNT_OFFSET[0], side * separation / 2.0, ARM_MOUNT_OFFSET[2]],
+                                          gripper_collision)
         links.extend(arm_links)
         joints.extend(arm_joints)
     return Entity(
