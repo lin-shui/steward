@@ -351,3 +351,42 @@ def test_the_hand_releases_a_part_without_dragging_it_sideways():
         assert abs(float(after[2]) - bench_top) < 0.003
     finally:
         world.stop()
+
+
+def test_the_hand_grasps_the_named_part_and_says_what_it_took():
+    """A closing gripper takes the nearest object; the verified pick refuses the wrong one."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_wing, building, dining_table, toy_screw
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    wing = airplane_wing().to_dict()
+    wing['id'] = 'w:plane-wing'
+    wing['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    screw = toy_screw().to_dict()
+    screw['id'] = 'w:plane-screw-0'
+    screw['pose']['value']['p'] = [0.28 + ARM_MOUNT_X, 0.10, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, wing, screw]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        result = hand.pick_entity('w:plane-wing')
+        assert result['holding'] and result['attached'] == 'w:plane-wing', result
+        assert world._entity_pose('w:plane-wing')['p'][2] > bench_top + 0.05
+    finally:
+        world.stop()

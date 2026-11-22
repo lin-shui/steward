@@ -194,6 +194,35 @@ class ArmHand:
         return {'primitive': 'pick', 'holding': holding,
                 'events': ['grasped'] if holding else ['missed']}
 
+    def pick_entity(self, entity: str, *, grip: str | None = None, height: float = 0.05,
+                    lift: float = 0.15, attempts: int = 3) -> dict:
+        """Grasp one named entity and verify the hand actually took it.
+
+        The world attaches whatever is nearest when a gripper closes, which picks the wrong object
+        in a scene full of parts; this checks ``attached`` against ``entity`` and retries at a
+        different stand-off. The descent may stop short on a colliding hand, which is fine: the
+        grasp is decided by proximity, not by reaching the commanded point.
+        """
+        grip = grip or f'{self.arm}_link6'
+        target = np.asarray(self.sim._entity_pose(entity)['p'], float)
+        attached = None
+        # Come down over the part itself: a diagonal descent from elsewhere crosses whatever stands
+        # between (the airframe), and a colliding hand stops on it before reaching the part.
+        self.go_direct([target[0], target[1], target[2] + 0.18])
+        for attempt in range(attempts):
+            stand_off = height + 0.02 * attempt
+            self.move([target[0], target[1], target[2] + stand_off], step=0.02)
+            self.grip(False)
+            self.grip(True)
+            attached = self.sim.robots[self._robot].grippers[grip].attached
+            if attached == entity:
+                break
+        if attached != entity:
+            return {'primitive': 'pick', 'holding': False, 'events': ['missed'],
+                    'attached': attached, 'expected': entity}
+        self.move([target[0], target[1], target[2] + height + lift], step=0.02)
+        return {'primitive': 'pick', 'holding': True, 'events': ['grasped'], 'attached': attached}
+
     def place(self, at, *, grip: str | None = None, force_n: float = 0.7, height: float = 0.10,
               seconds: float = 20.0) -> dict:
         """Carry the held part above ``at``, lower it until it touches, release and retreat.
