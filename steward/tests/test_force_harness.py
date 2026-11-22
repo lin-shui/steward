@@ -307,3 +307,47 @@ def test_the_arm_puts_a_held_tool_on_a_screw_head():
         assert STATE_KEY in world.template.entity('w:plane-screw-0').state_vars, 'the gate engages'
     finally:
         world.stop()
+
+
+def test_the_hand_releases_a_part_without_dragging_it_sideways():
+    """Opening the pads is clean on an open bench, so a sideways miss comes from what it lands on."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_wing, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    wing = airplane_wing().to_dict()
+    wing['id'] = 'w:plane-wing'
+    wing['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, wing]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        picked = hand.pick([0.42 + ARM_MOUNT_X, 0.18, bench_top + 0.005])
+        assert picked['holding']
+        hand.move([0.42 + ARM_MOUNT_X, 0.02, bench_top + 0.06], step=0.02)
+        before = np.asarray(world._entity_pose('w:plane-wing')['p'], float)
+        hand.grip(False)
+        for _ in range(60):
+            world.step()
+        after = np.asarray(world._entity_pose('w:plane-wing')['p'], float)
+        sideways = float(np.linalg.norm((after - before)[:2]))
+        assert sideways < 0.005, f'release dragged the part {sideways * 1000:.1f} mm sideways'
+        assert abs(float(after[2]) - bench_top) < 0.003
+    finally:
+        world.stop()
