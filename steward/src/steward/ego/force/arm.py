@@ -82,6 +82,16 @@ class ArmHand:
             self._command(here + (goal - here) * index / count)
             self._wait(settle_s)
 
+    def go_direct(self, tcp, *, settle_s: float = 0.6) -> list[float]:
+        """Command a pinch-point target in one solve and settle there.
+
+        A single solve from the measured posture avoids the branch changes a multi-waypoint walk
+        can force on a long, high move; the achieved point is returned for the caller to check.
+        """
+        self._command(tcp)
+        self._wait(settle_s)
+        return self.tcp()
+
     def approach(self, at, height: float = 0.12) -> list[float]:
         """Move to ``height`` above a world point; ``press`` closes the rest under force control."""
         target = np.asarray(at, float)
