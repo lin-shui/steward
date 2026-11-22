@@ -189,3 +189,43 @@ def test_the_arm_holds_a_requested_force_on_a_bench():
         assert hand.last['trace']['load']
     finally:
         world.stop()
+
+
+def test_the_arm_carries_a_part_and_puts_it_where_it_was_asked():
+    """A kinematic grasp means the carry is positional: the *part* is placed, not the hand."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_wing, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    wing = airplane_wing().to_dict()
+    wing['id'] = 'w:plane-wing'
+    wing['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, wing]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        picked = hand.pick([0.42 + ARM_MOUNT_X, 0.18, bench_top + 0.005])
+        assert picked['holding'], picked['events']
+        target = [0.42 + ARM_MOUNT_X, 0.02, bench_top + 0.005]
+        placed = hand.place_entity('w:plane-wing', target)
+        root = placed['roots']
+        assert abs(root[0] - target[0]) < 0.02 and abs(root[1] - target[1]) < 0.02, placed
+        assert abs(root[2] - target[2]) < 0.02, placed
+    finally:
+        world.stop()

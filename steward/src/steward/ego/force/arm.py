@@ -19,7 +19,7 @@ import mujoco
 import numpy as np
 
 from steward.ego.cobot_skills import _tool_down
-from steward.ego.force import guards, translation
+from steward.ego.force import guards, translation, wrench
 
 CONTACT_FLOOR_N = translation.CONTACT_FLOOR_N
 TOOL_TILT_CAP = 0.5
@@ -89,7 +89,8 @@ class ArmHand:
         return self.tcp()
 
     def press(self, force_n: float, *, travel_m: float = 0.05, seconds: float = 10.0,
-              speed: float = 0.03, hold_s: float = 0.3, name: str | None = None) -> dict:
+              speed: float = 0.03, hold_s: float = 0.3, retreat: bool = True,
+              sense: str | None = None, name: str | None = None) -> dict:
         """Press straight down until the hand measures ``force_n``, hold it, then stop.
 
         :param force_n: force to hold after first contact, newtons.
@@ -97,6 +98,10 @@ class ArmHand:
         :param seconds: abort with ``timeout`` after this many simulated seconds.
         :param speed: free-space descent speed before contact, metres per second.
         :param hold_s: seconds to hold the target force after first contact.
+        :param retreat: lift the hand back to where the press started when it ends; false leaves it
+            at the pressed pose so a grasp or release can happen there.
+        :param sense: measure the contact wrench on this entity instead of the hand's own contacts,
+            so a held part reports the surface it lands on.
         :param name: trace name; defaults to ``arm-<L|R>``.
         :returns: ``primitive``, ``events``, ``quantities`` (contact force and travel), ``flags``.
         """
@@ -114,7 +119,7 @@ class ArmHand:
         settled_at: float | None = None
         try:
             while self.sim.time - started < seconds:
-                load = self.tip_force()
+                load = wrench.contact_wrench(self.sim, sense).magnitude if sense else self.tip_force()
                 guards.check(self.limits, [0.0, 0.0, load], [0.0, 0.0, 0.0])
                 if touched_at is None:
                     lead += speed * self.tick_s
@@ -157,9 +162,70 @@ class ArmHand:
             self.last = {'name': name or f'arm-{self.arm}', 'trace': trace, 'result': result}
             return result
         finally:
-            self._command(start)
-            self._step()
+            if retreat:
+                self._command(start)
+                self._step()
             self._set_compliance(False)
+
+    def pick(self, at, *, grip: str | None = None, height: float = 0.05,
+             lift: float = 0.15) -> dict:
+        """Reach to ``height`` above a part, close on it and lift.
+
+        No contact is needed to grasp here: the world attaches a held object when the pinch point
+        comes within reach of it, so the hand stops above the part instead of pressing on it. The
+        force loop is used where touching matters, in :meth:`place_entity` and :meth:`press`.
+        """
+        grip = grip or f'{self.arm}_link6'
+        target = np.asarray(at, float)
+        self.move([target[0], target[1], target[2] + height], step=0.02)
+        self._grip(grip, True)
+        holding = bool(self.sim.sensors(self._robot)['grippers'].get(grip, {}).get('holding'))
+        self.move([target[0], target[1], target[2] + height + lift], step=0.02)
+        return {'primitive': 'pick', 'holding': holding,
+                'events': ['grasped'] if holding else ['missed']}
+
+    def place(self, at, *, grip: str | None = None, force_n: float = 0.7, height: float = 0.10,
+              seconds: float = 20.0) -> dict:
+        """Carry the held part above ``at``, lower it until it touches, release and retreat.
+
+        The part only feels the surface with ``hold_contacts`` on the world; without it the hand
+        stops at its own finger contact and the part is released in mid-air.
+        """
+        grip = grip or f'{self.arm}_link6'
+        self.move([at[0], at[1], at[2] + height], step=0.03)
+        press = self.press(force_n, seconds=seconds, travel_m=height + 0.03, hold_s=0.2,
+                           speed=0.02, retreat=False)
+        self._grip(grip, False)
+        self.move([at[0], at[1], at[2] + height], step=0.02)
+        return {'primitive': 'place', 'press': press, 'events': press['events'] + ['released']}
+
+    def place_entity(self, entity: str, at, *, grip: str | None = None, hover: float = 0.02,
+                     height: float = 0.10) -> dict:
+        """Carry a held part so its own root lands at ``at`` and release it there.
+
+        The carry target is the pinch point minus the part's measured offset, so the part, not the
+        hand, lands where the caller asked. The release is positional on purpose: a held part keeps
+        the gripper's pose every step, so a contact could not stop it — pressing is what the force
+        loop is for, and it runs on the part after it has been put down.
+        """
+        grip = grip or f'{self.arm}_link6'
+        goal = np.asarray(at, float)
+        self.move([goal[0], goal[1], goal[2] + height], step=0.03)
+        for _ in range(3):
+            offset = (np.asarray(self.sim._entity_pose(entity)['p'], float)
+                      - np.asarray(self.tcp(), float))
+            error = goal + [0.0, 0.0, hover] - np.asarray(self.sim._entity_pose(entity)['p'], float)
+            if float(np.linalg.norm(error[:2])) < 0.003:
+                break
+            here = np.asarray(self.tcp(), float)
+            self._command([here[0] + error[0], here[1] + error[1], here[2]])
+            self._step()
+        target = np.asarray(self.sim._entity_pose(entity)['p'], float) - offset
+        self.move([target[0], target[1], goal[2] + hover - offset[2]], step=0.01, settle_s=0.3)
+        self._grip(grip, False)
+        self.move([goal[0], goal[1], goal[2] + height], step=0.02)
+        return {'primitive': 'place', 'events': ['released'],
+                'roots': [round(float(value), 4) for value in self.sim._entity_pose(entity)['p']]}
 
     # ---------------------------------------------------------------- internals
     def _command(self, tcp) -> None:
@@ -174,6 +240,16 @@ class ArmHand:
                                               max_tilt=TOOL_TILT_CAP,
                                               q_init=self.skills.ik.current(self.arm))
         self.skills._command({'joints': dict(zip(self._joints, joints, strict=True))})
+
+    def grip(self, close: bool = True, grip: str | None = None) -> None:
+        """Close or open the hand; a closed hand presses with one narrow contact, not two pads."""
+        self._grip(grip or f'{self.arm}_link6', close)
+
+    def _grip(self, grip: str, close: bool) -> None:
+        """Close or open one gripper and let the fingers settle."""
+        self.sim.command(self._robot, {'gripper': {grip: 'close' if close else 'open'}})
+        for _ in range(max(1, math.ceil(0.5 / self.tick_s))):
+            self._step()
 
     def _step(self) -> None:
         for _ in range(max(1, math.ceil(self.tick_s / self.sim.timestep))):
