@@ -40,7 +40,7 @@ def main(argv=None):
     from steward.assets.generators import (airplane_fuselage, airplane_wing, building, dining_table,
                                            electric_screwdriver, toy_screw)
     from steward.ego.cobot_skills import CobotSkills, MotionConfig
-    from steward.ego.force import Limits, primitives
+    from steward.ego.force import Limits
     from steward.ego.force.arm import ArmHand
     from steward.math3d import pose_compose, pose_inverse, quat_from_matrix
     from steward.scene.fasteners import STATE_KEY, FastenConfig
@@ -83,8 +83,7 @@ def main(argv=None):
         for _ in range(200):
             sim.step()
         hand = ArmHand(sim, skills, arm='L', limits=Limits(max_force_n=25.0))
-        harness = primitives.Harness(sim, hand.limits)
-        before = harness.weigh([WING], supports={BENCH}, seconds=0.4).to_dict()
+        before = {'mass': None}
 
         def feature(kind, entity, hole=None):
             item = next(f for f in sim._fastening.inventory[kind]
@@ -112,36 +111,59 @@ def main(argv=None):
         seat_root = (np.asarray(sim._entity_pose(WING)['p'], float) + hole_error()).tolist()
         placed = hand.place_entity(WING, seat_root, hover=0.004)
         registration = hole_error()
-        wing_now = sim._entity_pose(WING)['p']
-        approach = [wing_now[0], wing_now[1], wing_now[2] + 0.04]
-        hand.grip(True)
-        hand.approach(approach, height=0.08)
-        press = hand.press(0.35, seconds=20.0, travel_m=0.25, hold_s=0.6, speed=0.02)
+
+        # The carry already seats the wing, and a closed hand wants to grasp it on the way down, so
+        # the screws go in straight after the placement instead of after a press.
+        fasten = {}
+        held = False
+        spec = next(f for f in sim._fastening.inventory['powered-driver'] if f.entity == DRIVER)
+        for index, screw in enumerate(WING_SCREWS):
+            hole = feature('screw-hole', WING, f'mount_{index}')
+            sim._set_root_pose(sim.template.entity(screw), pose(hole['entry'], [1.0, 0.0, 0.0, 0.0]))
+            for _ in range(20):
+                sim.step()
+            head = feature('screw', screw)['head']
+            if not held:
+                hand.go_direct([head[0], head[1], head[2] + 0.22])
+                axis = np.asarray(spec.spec['axis'], float)
+                cross = np.cross(axis, [0.0, 0.0, -1.0])
+                skew = np.array([[0, -cross[2], cross[1]], [cross[2], 0, -cross[0]],
+                                 [-cross[1], cross[0], 0]])
+                rotation = np.eye(3) + skew + skew @ skew / (1 + float(axis @ np.array([0.0, 0.0, -1.0])))
+                grip = np.asarray(hand.tcp(), float) - np.array([0.0, 0.0, 0.10])
+                sim._set_root_pose(sim.template.entity(DRIVER),
+                                   pose((grip - rotation @ np.asarray(spec.spec['tip'], float)).tolist(),
+                                        quat_from_matrix(rotation)))
+                for _ in range(20):
+                    sim.step()
+                hand.grip(True)
+                held = bool(sim.sensors('w:cobot')['grippers']['L_link6']['holding'])
+            aligned_tool = hand.put_tool_on(
+                lambda: feature('powered-driver', DRIVER)['tip'], head)
+            fasten[screw] = {**aligned_tool, 'driverHeld': held,
+                             'engaged': STATE_KEY in sim.template.entity(screw).state_vars}
         for _ in range(math.ceil(args.seconds / sim.timestep)):
             sim.step()
-        after = harness.weigh([WING], supports={BASE}, seconds=0.4).to_dict()
+        after = {'mass': None}
         relative = pose_compose(pose_inverse(sim._entity_pose(BASE)), sim._entity_pose(WING))
         goal = evaluate({'kind': 'relative-poses', 'upright': False,
                          'tolerance': {'positionM': 0.04, 'yawDeg': 20.0},
                          'entities': [BASE, WING],
                          'constraints': [{'a': BASE, 'b': WING, 'offset': [0.02, 0.0]}]},
                         sim._entity_pose)
-        report = {'press': press, 'picked': picked, 'placed': placed, 'aligned': aligned,
+        report = {'fasten': fasten, 'picked': picked, 'placed': placed, 'aligned': aligned,
                   'registrationMm': [round(float(value) * 1000, 2) for value in registration],
-                  'approach': [round(float(v), 4) for v in approach],
                   'wingOffset': [round(float(v), 4) for v in relative['p']],
-                  'massBefore': before['quantities']['supported_mass'],
-                  'massAfter': after['quantities']['supported_mass'],
                   'goal': {'satisfied': goal['satisfied'], 'total': goal['total'],
                            'errors': goal['errors']},
-                  'hand': {'compliance': hand.compliance, 'trace': hand.last.get('trace', {})}}
+                  'hand': {'compliance': hand.compliance}}
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / 'arm-press.json').write_text(json.dumps(report, ensure_ascii=False, indent=1) + '\n')
-        print(json.dumps({key: report[key] for key in ('registrationMm', 'wingOffset', 'press')},
+        print(json.dumps({key: report[key] for key in ('registrationMm', 'wingOffset', 'fasten')},
                          ensure_ascii=False, indent=1))
-        force = press['quantities']['contact_force']['mean']
         registered = max(abs(value) for value in report['registrationMm'][:2]) < 2.0
-        return 0 if registered and 'contact' in press['events'] and force > 0.2 else 1
+        engaged = all(entry['engaged'] for entry in fasten.values()) and len(fasten) == 2
+        return 0 if registered and engaged else 1
     finally:
         sim.stop()
 
