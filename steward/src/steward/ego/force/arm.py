@@ -227,6 +227,41 @@ class ArmHand:
         return {'primitive': 'place', 'events': ['released'],
                 'roots': [round(float(value), 4) for value in self.sim._entity_pose(entity)['p']]}
 
+    def put_tool_on(self, tip_now, head, *, gap: float = 0.008, hold_s: float = 1.0,
+                    step: float = 0.005) -> dict:
+        """Bring a held tool's tip to ``gap`` above a fastener head and hold it there.
+
+        The arm has no torque sensing and this world's fastener model is geometric, so driving is
+        an alignment task: the tool's tip has to sit on the head, inside the gate, and the
+        fastener engages there. The method reports the residual tip-to-head distance it achieved
+        and never claims a force it cannot measure.
+
+        :param tip_now: callable returning the tool tip's world position (metres).
+        :param head: world position the tip should sit ``gap`` above.
+        :param gap: stand-off above the head, metres; must stay inside the fastener's gate.
+        :param hold_s: seconds to hold the aligned pose.
+        :param step: waypoint spacing of the alignment move, metres.
+        :returns: ``primitive``, ``events`` and the residual ``tip_error`` in millimetres.
+        """
+        target = np.asarray(head, float) + np.array([0.0, 0.0, float(gap)])
+        for _ in range(4):
+            error = target - np.asarray(tip_now(), float)
+            if float(np.linalg.norm(error)) < 0.002:
+                break
+            here = np.asarray(self.tcp(), float)
+            self._command(here + error)
+            self._wait(0.4)
+        for _ in range(max(1, math.ceil(hold_s / self.tick_s))):
+            self._step()
+        residual = float(np.linalg.norm(np.asarray(tip_now(), float) - target)) * 1000.0
+        events = ['aligned'] if residual < 10.0 else ['misaligned']
+        result = {'primitive': 'put_tool_on', 'events': events,
+                  'tip_error_mm': round(residual, 2),
+                  'quantities': {'tip_error': {'mean': round(residual, 2), 'sigma': 0.0,
+                                               'samples': 1, 'unit': 'mm'}}}
+        self.last = {'name': 'put_tool_on', 'trace': {}, 'result': result}
+        return result
+
     # ---------------------------------------------------------------- internals
     def _command(self, tcp) -> None:
         """Command the joints that put the pinch point at ``tcp`` with the tool down.

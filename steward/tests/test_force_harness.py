@@ -229,3 +229,81 @@ def test_the_arm_carries_a_part_and_puts_it_where_it_was_asked():
         assert abs(root[2] - target[2]) < 0.02, placed
     finally:
         world.stop()
+
+
+def test_the_arm_puts_a_held_tool_on_a_screw_head():
+    """Option without torque sensing: driving is alignment, and the gate is what engages."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import (building, dining_table, electric_screwdriver,
+                                           airplane_fuselage, airplane_wing, toy_screw)
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.math3d import pose_compose, quat_from_matrix
+    from steward.scene.fasteners import FastenConfig
+    from steward.scene.schema import pose
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage().to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    wing = airplane_wing().to_dict()
+    wing['id'] = 'w:plane-wing'
+    wing['pose']['value'] = pose_compose({'p': [0.42 + ARM_MOUNT_X, 0.18, bench_top], 'q': [1, 0, 0, 0]},
+                                         pose([0.02, 0.0, 0.041]))
+    screw = toy_screw().to_dict()
+    screw['id'] = 'w:plane-screw-0'
+    screw['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top + 0.2]
+    driver = electric_screwdriver().to_dict()
+    driver['id'] = 'w:screwdriver'
+    driver['pose']['value']['p'] = [0.30 + ARM_MOUNT_X, -0.20, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage, wing, screw, driver]},
+                     fasten=FastenConfig(mode='driver'), speed=math.inf, tool_contacts=True)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+
+        def feature(kind, entity, hole=None):
+            item = next(f for f in world._fastening.inventory[kind]
+                        if f.entity == entity and (hole is None or f.spec['id'] == hole))
+            return item.at(world._fastening.pose(item))
+
+        hole = feature('screw-hole', 'w:plane-wing', 'mount_0')
+        world._set_root_pose(world.template.entity('w:plane-screw-0'),
+                             pose(hole['entry'], [1.0, 0.0, 0.0, 0.0]))
+        for _ in range(30):
+            world.step()
+        spec = next(f for f in world._fastening.inventory['powered-driver']
+                    if f.entity == 'w:screwdriver')
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        axis = np.asarray(spec.spec['axis'], float)
+        cross = np.cross(axis, [0.0, 0.0, -1.0])
+        skew = np.array([[0, -cross[2], cross[1]], [cross[2], 0, -cross[0]], [-cross[1], cross[0], 0]])
+        rotation = np.eye(3) + skew + skew @ skew / (1 + float(axis @ np.array([0.0, 0.0, -1.0])))
+        hand.move([0.42 + ARM_MOUNT_X, 0.10, bench_top + 0.18], step=0.03)
+        grip = np.asarray(hand.tcp(), float) - np.array([0.0, 0.0, 0.10])
+        world._set_root_pose(world.template.entity('w:screwdriver'),
+                             pose((grip - rotation @ np.asarray(spec.spec['tip'], float)).tolist(),
+                                  quat_from_matrix(rotation)))
+        for _ in range(20):
+            world.step()
+        hand.grip(True)
+        assert world.sensors('w:cobot')['grippers']['L_link6']['holding']
+        head = feature('screw', 'w:plane-screw-0')['head']
+        result = hand.put_tool_on(lambda: feature('powered-driver', 'w:screwdriver')['tip'], head)
+        assert result['events'] == ['aligned'], result
+        assert result['tip_error_mm'] < 10.0, result
+        from steward.scene.fasteners import STATE_KEY
+        assert STATE_KEY in world.template.entity('w:plane-screw-0').state_vars, 'the gate engages'
+    finally:
+        world.stop()
