@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Seat the toy wing on the airframe with the real arm and measure the result.
+
+The arm's hand is built with collision geometry (``cobot_magic(gripper_collision=True)``) and the
+press runs through :class:`~steward.ego.force.arm.ArmHand`: the arm goes compliant, the commanded
+pinch point leads the contact and the measured fingertip force drives the lead. The script reports
+the force it held, the travel it used, the mass the bench carries before and after, and the
+airframe-relative pose of the wing.
+
+Run from this checkout::
+
+    PYTHONPATH=src .venv/bin/python scripts/arm_airplane.py --out var/forceharness/arm
+
+Placing the wing on the airframe is a fixture move here: the arm's *position* skills stall on the
+bench as soon as the fingers touch it, so transport still needs a force-aware pick (the press does
+not).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+BENCH_TOP = 0.92
+BASE, WING = 'w:plane-fuselage', 'w:plane-wing'
+BENCH = 'w:bench'
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out', type=Path, default=Path('var/forceharness/arm'))
+    parser.add_argument('--seconds', type=float, default=5.0, help='settling window after the press')
+    args = parser.parse_args(argv)
+
+    import numpy as np
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_fuselage, airplane_wing, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits, primitives
+    from steward.ego.force.arm import ArmHand
+    from steward.math3d import pose_compose, pose_inverse
+    from steward.scene.fasteners import FastenConfig
+    from steward.scene.schema import pose
+    from steward.world.goals import evaluate
+    from steward.world.sim import WorldSim
+
+    def scene() -> dict:
+        room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+        room['id'] = 'w:room'
+        robot = cobot_magic(gripper_collision=True).to_dict()
+        robot['id'] = 'w:cobot'
+        bench = dining_table(width=1.2, depth=0.9, height=BENCH_TOP).to_dict()
+        bench['id'] = BENCH
+        bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+        fuselage = airplane_fuselage().to_dict()
+        fuselage['id'] = BASE
+        fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, BENCH_TOP]
+        wing = airplane_wing().to_dict()
+        wing['id'] = WING
+        wing['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.02, BENCH_TOP]
+        return {'mode': 'world', 'entities': [room, robot, bench, fuselage, wing]}
+
+    sim = WorldSim(scene(), fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: sim.command('w:cobot', command),
+                             state=lambda: sim.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            sim.step()
+        hand = ArmHand(sim, skills, arm='L', limits=Limits(max_force_n=25.0))
+        harness = primitives.Harness(sim, hand.limits)
+        before = harness.weigh([BASE, WING], supports={BENCH}, seconds=0.4).to_dict()
+
+        # Fixture transport: put the wing 3 cm above its seat so the press has something to close.
+        fuselage = sim._entity_pose(BASE)
+        seat = pose_compose(fuselage, pose([0.02, 0.0, 0.041 + 0.03]))
+        sim._set_root_pose(sim.template.entity(WING), seat)
+        for _ in range(100):
+            sim.step()
+        approach = [0.42 + ARM_MOUNT_X, 0.18, BENCH_TOP + 0.041 + 0.01 + 0.03]
+        hand.approach(approach, height=0.10)
+        press = hand.press(1.2, seconds=20.0, travel_m=0.25, hold_s=0.6, speed=0.02)
+
+        for _ in range(math.ceil(args.seconds / sim.timestep)):
+            sim.step()
+        after = harness.weigh([BASE, WING], supports={BENCH}, seconds=0.4).to_dict()
+        relative = pose_compose(pose_inverse(sim._entity_pose(BASE)), sim._entity_pose(WING))
+        goal = evaluate({'kind': 'relative-poses', 'upright': False,
+                         'tolerance': {'positionM': 0.04, 'yawDeg': 20.0},
+                         'entities': [BASE, WING],
+                         'constraints': [{'a': BASE, 'b': WING, 'offset': [0.02, 0.0]}]},
+                        sim._entity_pose)
+        report = {'press': press, 'approach': [round(float(v), 4) for v in approach],
+                  'wingOffset': [round(float(v), 4) for v in relative['p']],
+                  'massBefore': before['quantities']['supported_mass'],
+                  'massAfter': after['quantities']['supported_mass'],
+                  'goal': {'satisfied': goal['satisfied'], 'total': goal['total'],
+                           'errors': goal['errors']},
+                  'hand': {'compliance': hand.compliance, 'trace': hand.last.get('trace', {})}}
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / 'arm-press.json').write_text(json.dumps(report, ensure_ascii=False, indent=1) + '\n')
+        print(json.dumps({key: report[key] for key in ('wingOffset', 'goal', 'press')},
+                         ensure_ascii=False, indent=1))
+        force = press['quantities']['contact_force']['mean']
+        return 0 if press['events'] and 'contact' in press['events'] and force > 0.4 else 1
+    finally:
+        sim.stop()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
