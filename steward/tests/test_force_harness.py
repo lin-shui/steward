@@ -745,3 +745,52 @@ def test_one_base_pose_serves_both_arms_at_their_own_work_points():
         assert {entry['arm'] for entry in plan.postures} == {'L', 'R'}
     finally:
         world.stop()
+
+
+def test_a_dual_plan_is_verified_by_holding_it_not_by_its_ik():
+    """The cheap sweep ranks base poses; only driving each one says whether both hands can hold."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_fuselage, airplane_landing_gear, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.ego.force.dual import Task, candidates, verify_dual
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage(mass=5.0).to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    gear = airplane_landing_gear().to_dict()
+    gear['id'] = 'w:plane-gear'
+    gear['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.30, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage, gear]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf, tool_contacts=True)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand_l = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        hand_r = ArmHand(world, skills, arm='R', limits=Limits(max_force_n=25.0))
+        tasks = [Task('R', [0.79, 0.30, 0.99], 'hold the gear'),
+                 Task('L', [0.80, 0.302, 1.02], 'the screw head')]
+        ranked = candidates(skills, tasks, keep=3, xs=(-0.50, -0.40), ys=(0.06, 0.18))
+        assert len(ranked) == 3 and ranked[0].worst_m <= ranked[-1].worst_m
+        result = verify_dual(skills, {'L': hand_l, 'R': hand_r}, tasks, keep=1, settle_s=1.5,
+                             xs=(-0.50,), ys=(0.06,))
+        assert result['tried'] and 'R' in result['tried'][0]['landingM']
+        # On this robot every tested pose leaves a hand unable to hold its command; the verdict
+        # has to say so rather than report the IK's optimistic millimetres.
+        assert result['ok'] is False
+        assert result['tried'][0]['holding'] is False
+    finally:
+        world.stop()

@@ -170,6 +170,63 @@ def _command(skills, hand, joints) -> None:
     hand.skills._command({'joints': dict(zip(hand._joints, joints, strict=True))})  # noqa: SLF001
 
 
+def candidates(skills, tasks: Sequence[Task], *, tolerance: float = 0.03, tool=None, keep: int = 5,
+               xs: Sequence[float] = (-0.45, -0.40, -0.35, -0.30),
+               ys: Sequence[float] = (0.0, 0.05, 0.10, 0.15, 0.20),
+               yaws: Sequence[float] = (0.0,)) -> list[Plan]:
+    """The best ``keep`` base poses by IK, cheapest first, for a caller that can verify them."""
+    if not tasks:
+        raise ValueError('plan_dual needs at least one task')
+    anchor = np.asarray(tasks[0].point, float)
+    ik = skills.ik
+    tool = tool if tool is not None else _tool_down()
+    seeds = {task.arm: [ik.current(task.arm), ik.neutral(task.arm)] for task in tasks}
+    found: list[Plan] = []
+    for dx in xs:
+        for dy in ys:
+            base = (float(anchor[0]) + float(dx), float(anchor[1]) + float(dy), 0.0)
+            for yaw in yaws:
+                ik.set_base(base[0], base[1], float(yaw))
+                postures = []
+                for task in tasks:
+                    solved = _solve(skills, task.arm, task.point, tool, seeds[task.arm])
+                    error = float('inf') if solved is None else solved['errorM']
+                    postures.append({'arm': task.arm, 'name': task.name,
+                                     'point': [float(value) for value in task.point],
+                                     'errorM': error, 'feasible': error <= tolerance,
+                                     'tiltRad': 0.0 if solved is None else solved['tiltRad'],
+                                     'landed': None if solved is None else solved['landed'],
+                                     'joints': None if solved is None else solved['joints']})
+                found.append(Plan(base=base, postures=postures,
+                                  worst_m=max(entry['errorM'] for entry in postures)))
+    ik.set_base(0.0, 0.0, 0.0)
+    found.sort(key=lambda plan: plan.worst_m)
+    return found[:keep]
+
+
+def verify_dual(skills, hands: dict, tasks: Sequence[Task], *, tolerance: float = 0.02,
+                keep: int = 5, settle_s: float = 2.0, **sweep) -> dict:
+    """Try candidate base poses for real and keep the first one both arms can hold.
+
+    The IK sweep is cheap but blind; a posture can be geometrically reachable and still
+    un-holdable, in which case the hand lands centimetres out. Each candidate is therefore driven
+    and measured, and the first whose joints track and whose points are met wins.
+    """
+    tried = []
+    for plan in candidates(skills, tasks, tolerance=tolerance, keep=keep, **sweep):
+        landed = apply_dual(skills, hands, plan, settle_s=settle_s)
+        record = {'base': [round(float(value), 4) for value in plan.base],
+                  'plannedM': round(float(plan.worst_m), 4),
+                  'landingM': {arm: round(float(landed[arm]['errorM']), 4)
+                               for arm in landed if isinstance(landed[arm], dict)},
+                  'holding': bool(landed.get('holding'))}
+        tried.append(record)
+        met = all(landed[arm]['errorM'] <= tolerance for arm in landed if isinstance(landed[arm], dict))
+        if landed.get('holding') and met:
+            return {'plan': plan, 'landed': landed, 'ok': True, 'tried': tried}
+    return {'plan': None, 'landed': None, 'ok': False, 'tried': tried}
+
+
 def plan_dual(skills, tasks: Sequence[Task], *, tolerance: float = 0.03, tool=None,
               xs: Sequence[float] = (-0.45, -0.40, -0.35, -0.30),
               ys: Sequence[float] = (0.0, 0.05, 0.10, 0.15, 0.20),
