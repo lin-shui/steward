@@ -794,3 +794,25 @@ def test_a_dual_plan_is_verified_by_holding_it_not_by_its_ik():
         assert result['tried'][0]['holding'] is False
     finally:
         world.stop()
+
+
+def test_a_sequence_stops_at_the_first_step_whose_condition_fails():
+    """Steps name what they need and what they promise, so a run stops where it went wrong."""
+    from steward.ego.force.sequence import Sequence, Step
+
+    ran = []
+
+    def make(name, ready=True, done=True):
+        def run():
+            ran.append(name)
+            return {'name': name}
+        return Step(name=name, run=run, ready=lambda: ready, done=lambda facts: done)
+
+    out = Sequence(name='fasten', steps=[make('insert'), make('drive', done=False),
+                                         make('second')]).run()
+    assert out['ok'] is False and out['stopped_at']['step'] == 'drive'
+    assert ran == ['insert', 'drive'], ran
+
+    out = Sequence(name='fasten', steps=[make('insert'), make('drive')]).run()
+    assert out['ok'] is True and len(out['record']) == 2
+    assert all(entry['ok'] for entry in out['record'])

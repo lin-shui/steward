@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Assemble the airplane with the arm feeding the fasteners by hand.
+"""Assemble the airplane with the arm feeding the fasteners by hand (experimental).
+
+Each stage runs as a checked step sequence: a step declares the hand state it needs and the end
+state it promises, so a run stops at the first violation and names it. Today it reports: both wing
+screws insert, the driver is taken, and the first drive does not engage — after which the sequence
+catches the real consequence, that the driver is still in the hand when the next insert starts.
 
 Unlike ``arm_airplane.py``, nothing here is teleported into place: the arm picks each screw off
 the bench, stands it along its hole, lowers the tip into the bore and lets go; it picks the driver,
@@ -72,6 +77,7 @@ def main(argv=None):
                                            building, dining_table, electric_screwdriver, toy_screw)
     from steward.ego.cobot_skills import CobotSkills, MotionConfig
     from steward.ego.force import Limits, perceive_sam
+    from steward.ego.force.sequence import Sequence, Step
     from steward.ego.force.arm import ArmHand
     from steward.math3d import pose_compose, pose_inverse, quat_from_matrix
     from steward.scene.fasteners import STATE_KEY, FastenConfig, driving, mating
@@ -269,90 +275,86 @@ def main(argv=None):
                     continue
             hand.go_direct([float(tcp[0]), float(tcp[1]), 1.04])
 
-        def take_driver(head) -> bool:
+        def hand_attached():
+            return sim.robots['w:cobot'].grippers['L_link6'].attached
+
+        def take_driver() -> dict:
+            """Pick the driver, turn it bit-down and re-grip it nearer its bit."""
             stand_at(sim._entity_pose(DRIVER)['p'], reset=True)
             picked = hand.pick_entity(DRIVER, lift=0.10)
             if not picked['holding']:
-                return False
+                return {'driver': False}
             hand.align_axis(DRIVER, feature('powered-driver', DRIVER)['axis'], [0.0, 0.0, -1.0])
-            held['driver'] = sim.robots['w:cobot'].grippers['L_link6'].attached == DRIVER
-            if held['driver']:
-                # The driver's bit hangs about 16 cm below the pinch point, so a hand 10 cm above
-                # the head leaves the bit on the part; a higher hover is out of reach, which is why
-                # this stage still pushes a free part and the gear does not mate.
-                carry_high()
-                stand_at(head)
-                hand.go_direct([float(head[0]), float(head[1]), float(head[2]) + 0.10])
-            return held['driver']
+            hand.slide_in_hand(DRIVER, [0.0, 0.0, 0.12])
+            held['driver'] = hand_attached() == DRIVER
+            return {'driver': held['driver']}
 
         def insert_screw(screw, hole) -> dict:
+            """Pick a screw, stand it along the hole's axis, carry it over the hole and drop it in."""
             stand_at(sim._entity_pose(screw)['p'], reset=True)
             picked = hand.pick_entity(screw, lift=0.08, height=0.02)
             if not picked['holding']:
-                return {'seated': False, 'picked': picked}
+                return {'seated': False}
             entry = np.asarray(hole['entry'], float)
             axis = np.asarray(hole['axis'], float)
             hand.align_axis(screw, feature('screw', screw)['axis'], axis.tolist())
-            # Up first, then over the hole, then straight down: a diagonal approach sweeps through
-            # a part that is only resting on the airframe and shoves it.
             carry_high()
             stand_at(entry)
             hand.go_direct([float(entry[0]), float(entry[1]), float(entry[2]) + 0.10])
             tip = np.asarray(feature('screw', screw)['tip'], float)
             above = entry + np.array([0.0, 0.0, 0.05])
             hand.move((np.asarray(hand.tcp(), float) + (above - tip)).tolist(), step=0.01)
-            # Lower the tip into the bore before letting go: a screw dropped from 5 cm lands a
-            # centimetre off, and the gate needs its tip within 3 mm of the entry.
             target = entry - axis * 0.002
             for _ in range(20):
                 tip = np.asarray(feature('screw', screw)['tip'], float)
                 remaining = target - tip
                 if float(np.linalg.norm(remaining)) < 0.001:
                     break
-                step = np.clip(remaining, -0.004, 0.004)
-                hand.move((np.asarray(hand.tcp(), float) + step).tolist(), step=0.004)
+                hand.move((np.asarray(hand.tcp(), float) + np.clip(remaining, -0.004, 0.004)).tolist(),
+                          step=0.004)
             hand.grip(False)
             for _ in range(60):
                 sim.step()
             settled = np.asarray(feature('screw', screw)['tip'], float)
-            return {'seated': True, 'picked': picked,
-                    'tipToEntryMm': round(float(np.linalg.norm(settled - entry)) * 1000, 2),
-                    'axisDot': round(float(np.asarray(feature('screw', screw)['axis']) @ axis), 3)}
+            return {'seated': float(np.linalg.norm(settled - entry)) < 0.004}
 
         def fasten(part, screws):
-            out = {}
-            # Screws first, driver last: the gripper holds one thing at a time, so releasing a
-            # screw while the driver is held would drop the driver with it.
-            inserted = {}
+            steps = []
             for index, screw in enumerate(screws):
                 hole = feature('screw-hole', part, f'mount_{index}')
-                inserted[screw] = insert_screw(screw, hole)
-            first = feature('screw-hole', part, 'mount_0')
-            first_axis = np.asarray(first['axis'], float)
-            head0 = (np.asarray(first['entry'], float) + first_axis * 0.022).tolist()
-            if not held['driver']:
-                take_driver(head0)
+                steps.append(Step(name=f'insert {screw}',
+                                  run=lambda s=screw, h=hole: insert_screw(s, h),
+                                  ready=lambda: hand_attached() is None,
+                                  done=lambda facts: bool(facts.get('seated'))))
+            steps.append(Step(name='take driver', run=take_driver,
+                              ready=lambda: hand_attached() is None,
+                              done=lambda facts: bool(facts.get('driver'))))
             for index, screw in enumerate(screws):
                 hole = feature('screw-hole', part, f'mount_{index}')
                 axis = np.asarray(hole['axis'], float)
                 head = np.asarray(hole['entry'], float) + axis * 0.022
-                # The driver's bit hangs about 16 cm below the pinch point, so a hand 10 cm above
-                # the head leaves the bit on the part; a higher hover is out of reach, which is why
-                # this stage still pushes a free part and the gear does not mate.
-                carry_high()
-                stand_at(head)
-                hand.go_direct([float(head[0]), float(head[1]), float(head[2]) + 0.10])
-                aligned = hand.put_tool_on(
-                    lambda: feature('powered-driver', DRIVER)['tip'], head.tolist())
-                for _ in range(150):
-                    sim.step()
-                    if STATE_KEY in sim.template.entity(screw).state_vars:
-                        break
-                after = None if args.trust else gate(part, screw, index)
-                out[screw] = {**aligned, 'driverHeld': held['driver'], 'inserted': inserted[screw],
-                              'engaged': STATE_KEY in sim.template.entity(screw).state_vars,
-                              'gateAfter': after}
-                print('GATE', screw, json.dumps(after, ensure_ascii=False), flush=True)
+
+                def drive(s=screw, h=head):
+                    placed = hand.put_bit_on(
+                        lambda: feature('powered-driver', DRIVER)['tip'], h,
+                        bases=[(0.43, 0.28, 0.0), (0.23, 0.18, 0.0)])
+                    for _ in range(150):
+                        sim.step()
+                        if STATE_KEY in sim.template.entity(s).state_vars:
+                            break
+                    return {'placed': placed, 'gate': None if args.trust else gate(part, s, index),
+                            'engaged': STATE_KEY in sim.template.entity(s).state_vars}
+
+                steps.append(Step(name=f'drive {screw}', run=drive,
+                                  ready=lambda: hand_attached() == DRIVER,
+                                  done=lambda facts: bool(facts.get('engaged'))))
+            outcome = Sequence(name=f'fasten {part}', steps=steps).run()
+            out = {screw: {'engaged': STATE_KEY in sim.template.entity(screw).state_vars}
+                   for screw in screws}
+            out['sequence'] = outcome
+            for entry in outcome['record']:
+                print('STEP', entry['step'], 'ok' if entry['ok'] else f"stopped {entry.get('stopped')}",
+                      flush=True)
             return out
 
         def bounds(entity: str) -> tuple[float, float]:
