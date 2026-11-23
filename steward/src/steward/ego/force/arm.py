@@ -195,38 +195,41 @@ class ArmHand:
 
     def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, ferry_m: float = 0.12,
                    bases=()) -> dict:
-        """Bring the bit to a screw head: ferry it there clear, then lower it onto the head.
+        """Carry the bit to a screw head at a clear height, then lower it straight down.
 
-        The bit hangs a measured distance below the pinch point, so the hand aims for the head
-        raised by that hang. A base where the *ferry* height is reachable carries the bit across the
-        bench without touching anything, and a base where the head itself is reachable then lowers
-        it; the chassis moves between those two, which is exactly what a mobile base is for.
+        Two stages, because a tool hanging below the hand cannot both clear the parts and touch
+        them: the *ferry* stage puts the bit ``ferry_m`` above the head at a base where that height
+        is reachable, the traverse happens there, and only then does the chassis settle at a base
+        where the head itself is reachable and the hand lower the bit with no sideways motion left.
         """
         wanted = np.asarray(head, float)
-        pinch = np.asarray(self.tcp(), float)
-        hang = float(pinch[2] - np.asarray(tip_of(), float)[2])
+        hang = float(np.asarray(self.tcp(), float)[2] - np.asarray(tip_of(), float)[2])
         ferry = (wanted + np.array([0.0, 0.0, hang + ferry_m])).tolist()
         target = (wanted + np.array([0.0, 0.0, hang + gap_m])).tolist()
         attempts = []
         for base in (None, *bases):
             if base is not None:
-                # Lift the bit clear before the chassis moves: a base move carries the whole arm
-                # with it, and a bit at head height would be dragged through the bench.
-                try:
-                    self.go_planned(ferry, tolerance=0.02, iterations=4)
-                except IkError:
-                    pass
+                if self.plan_tool(target, tolerance=0.02)['joints'] is None:
+                    attempts.append({'base': base, 'stage': 'unreachable'})
+                    continue
                 self.base_to(float(base[0]), float(base[1]), float(base[2]))
             try:
-                self.go_planned(ferry, tolerance=0.02, iterations=5)
+                self.go_planned(ferry, tolerance=0.02, iterations=4)
             except IkError:
-                attempts.append({'base': base, 'stage': 'ferry', 'errorM': float('inf')})
+                attempts.append({'base': base, 'stage': 'ferry'})
                 continue
-            try:
-                self.go_planned(target, tolerance=0.012, iterations=6)
-            except IkError:
-                attempts.append({'base': base, 'stage': 'head', 'errorM': float('inf')})
-                continue
+            # Lateral centring still happens at the ferry height; the last move is vertical only.
+            tip = np.asarray(tip_of(), float)
+            above = wanted + np.array([0.0, 0.0, hang + gap_m])
+            lateral = above - tip
+            if float(np.linalg.norm(lateral[:2])) > 0.002:
+                tcp = np.asarray(self.tcp(), float)
+                self.move((tcp + np.array([lateral[0], lateral[1], 0.0])).tolist(), step=0.004)
+            tip = np.asarray(tip_of(), float)
+            drop = float(tip[2] - (wanted[2] + gap_m))
+            if drop > 0.0:
+                tcp = np.asarray(self.tcp(), float)
+                self.move((tcp + np.array([0.0, 0.0, -min(drop, 0.10)])).tolist(), step=0.003)
             tip = np.asarray(tip_of(), float)
             error = float(np.linalg.norm(tip - wanted))
             attempts.append({'base': base, 'stage': 'head', 'errorM': round(error, 4)})
