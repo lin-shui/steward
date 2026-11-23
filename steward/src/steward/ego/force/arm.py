@@ -84,6 +84,22 @@ class ArmHand:
             self._command(here + (goal - here) * index / count)
             self._wait(settle_s)
 
+    def base_to(self, x: float, y: float, yaw: float = 0.0, *, settle_s: float = 2.0) -> dict:
+        """Drive the mobile base so the arm works near its comfortable centre.
+
+        The arms reach a narrow band ahead of the torso; moving the base is cheaper and more
+        reliable than contorting the arm into a posture the solver may refuse.
+        """
+        self.sim.command(self._robot, {'base': [float(x), float(y), float(yaw)]})
+        deadline = float(self.sim.time) + settle_s
+        while float(self.sim.time) < deadline:
+            self._step()
+            odometry = self.sim.sensors(self._robot)['odometry']
+            if (abs(odometry['x'] - x) < 0.01 and abs(odometry['y'] - y) < 0.01
+                    and abs(odometry['yaw'] - yaw) < 0.02):
+                break
+        return self.sim.sensors(self._robot)['odometry']
+
     def go_direct(self, tcp, *, settle_s: float = 0.6) -> list[float]:
         """Command a pinch-point target in one solve and settle there.
 
@@ -243,6 +259,45 @@ class ArmHand:
         self.sim._follow_attached()
         for _ in range(10):
             self._step()
+
+    def rotate_held(self, entity: str, rotation: np.ndarray, grip: str | None = None) -> None:
+        """Rotate a held part by a world rotation matrix, around the pinch point."""
+        grip = grip or f'{self.arm}_link6'
+        centre = np.asarray(self.tcp(), float)
+        current = self.sim._entity_pose(entity)
+        offset = np.asarray(current['p'], float) - centre
+        turned = {'p': (centre + rotation @ offset).tolist(),
+                  'q': quat_from_matrix(rotation @ matrix_from_quat(current['q']))}
+        rs = self.sim.robots[self._robot]
+        rs.grippers[grip].rel = pose_compose(
+            pose_inverse(self.sim.gripper_pose(self._robot, grip)), turned)
+        self.sim._follow_attached()
+        for _ in range(10):
+            self._step()
+
+    def align_axis(self, entity: str, current, target, grip: str | None = None) -> float:
+        """Turn a held part until ``current`` points along ``target``; returns the angle turned."""
+        source = np.asarray(current, float)
+        source = source / float(np.linalg.norm(source))
+        goal = np.asarray(target, float)
+        goal = goal / float(np.linalg.norm(goal))
+        cross = np.cross(source, goal)
+        sine = float(np.linalg.norm(cross))
+        cosine = float(source @ goal)
+        angle = float(math.atan2(sine, cosine))
+        if angle < 1e-4:
+            return 0.0
+        if sine < 1e-6:
+            helper = np.array([1.0, 0.0, 0.0]) if abs(source[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+            axis = np.cross(source, helper)
+            axis = axis / float(np.linalg.norm(axis))
+        else:
+            axis = cross / sine
+        skew = np.array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]],
+                         [-axis[1], axis[0], 0.0]])
+        rotation = np.eye(3) + math.sin(angle) * skew + (1 - math.cos(angle)) * (skew @ skew)
+        self.rotate_held(entity, rotation, grip)
+        return angle
 
     def seat_in_hand(self, entity: str, grip: str | None = None) -> dict:
         """Put the grasped part between the pads and close them onto its width.

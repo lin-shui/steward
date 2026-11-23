@@ -390,3 +390,37 @@ def test_the_hand_grasps_the_named_part_and_says_what_it_took():
         assert world._entity_pose('w:plane-wing')['p'][2] > bench_top + 0.05
     finally:
         world.stop()
+
+
+def test_the_base_drives_so_the_arm_works_ahead_of_the_torso():
+    """Navigation is the cheap fix for reach: move the base, not the arm's posture."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=0.92).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(100):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        before = np.asarray(hand.tcp(), float)
+        odometry = hand.base_to(0.20, 0.25)
+        assert abs(odometry['x'] - 0.20) < 0.02 and abs(odometry['y'] - 0.25) < 0.02, odometry
+        after = np.asarray(hand.tcp(), float)
+        assert float(np.linalg.norm(after[:2] - before[:2])) > 0.15, 'the arm moved with the base'
+    finally:
+        world.stop()
