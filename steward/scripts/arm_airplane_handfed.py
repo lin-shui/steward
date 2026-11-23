@@ -277,6 +277,9 @@ def main(argv=None):
             hand.align_axis(DRIVER, feature('powered-driver', DRIVER)['axis'], [0.0, 0.0, -1.0])
             held['driver'] = sim.robots['w:cobot'].grippers['L_link6'].attached == DRIVER
             if held['driver']:
+                # The driver's bit hangs about 16 cm below the pinch point, so a hand 10 cm above
+                # the head leaves the bit on the part; a higher hover is out of reach, which is why
+                # this stage still pushes a free part and the gear does not mate.
                 carry_high()
                 stand_at(head)
                 hand.go_direct([float(head[0]), float(head[1]), float(head[2]) + 0.10])
@@ -290,7 +293,11 @@ def main(argv=None):
             entry = np.asarray(hole['entry'], float)
             axis = np.asarray(hole['axis'], float)
             hand.align_axis(screw, feature('screw', screw)['axis'], axis.tolist())
+            # Up first, then over the hole, then straight down: a diagonal approach sweeps through
+            # a part that is only resting on the airframe and shoves it.
+            carry_high()
             stand_at(entry)
+            hand.go_direct([float(entry[0]), float(entry[1]), float(entry[2]) + 0.10])
             tip = np.asarray(feature('screw', screw)['tip'], float)
             above = entry + np.array([0.0, 0.0, 0.05])
             hand.move((np.asarray(hand.tcp(), float) + (above - tip)).tolist(), step=0.01)
@@ -329,6 +336,9 @@ def main(argv=None):
                 hole = feature('screw-hole', part, f'mount_{index}')
                 axis = np.asarray(hole['axis'], float)
                 head = np.asarray(hole['entry'], float) + axis * 0.022
+                # The driver's bit hangs about 16 cm below the pinch point, so a hand 10 cm above
+                # the head leaves the bit on the part; a higher hover is out of reach, which is why
+                # this stage still pushes a free part and the gear does not mate.
                 carry_high()
                 stand_at(head)
                 hand.go_direct([float(head[0]), float(head[1]), float(head[2]) + 0.10])
