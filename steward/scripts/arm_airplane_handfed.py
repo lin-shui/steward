@@ -278,14 +278,17 @@ def main(argv=None):
         def hand_attached():
             return sim.robots['w:cobot'].grippers['L_link6'].attached
 
-        def take_driver() -> dict:
-            """Pick the driver, turn it bit-down and re-grip it nearer its bit."""
+        def take_driver(head) -> dict:
+            """Pick the driver, turn it bit-down, re-grip it nearer its bit and drive to the work."""
             stand_at(sim._entity_pose(DRIVER)['p'], reset=True)
             picked = hand.pick_entity(DRIVER, lift=0.10)
             if not picked['holding']:
                 return {'driver': False}
             hand.align_axis(DRIVER, feature('powered-driver', DRIVER)['axis'], [0.0, 0.0, -1.0])
             hand.slide_in_hand(DRIVER, [0.0, 0.0, 0.12])
+            # Picking happens at the driver's own spot; the drive step needs the work area under
+            # the arm, so the chassis moves there while the bit is still clear.
+            stand_at(head)
             held['driver'] = hand_attached() == DRIVER
             return {'driver': held['driver']}
 
@@ -326,7 +329,11 @@ def main(argv=None):
                                   run=lambda s=screw, h=hole: insert_screw(s, h),
                                   ready=lambda: hand_attached() is None,
                                   done=lambda facts: bool(facts.get('seated'))))
-            steps.append(Step(name='take driver', run=take_driver,
+            first_index = 0
+            first_hole = feature('screw-hole', part, f'mount_{first_index}')
+            first_head = (np.asarray(first_hole['entry'], float)
+                          + np.asarray(first_hole['axis'], float) * 0.022).tolist()
+            steps.append(Step(name='take driver', run=lambda: take_driver(first_head),
                               ready=lambda: hand_attached() is None,
                               done=lambda facts: bool(facts.get('driver'))))
             for index, screw in enumerate(screws):

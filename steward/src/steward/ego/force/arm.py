@@ -232,6 +232,15 @@ class ArmHand:
                 self.move((tcp + np.array([0.0, 0.0, -min(drop, 0.10)])).tolist(), step=0.003)
             tip = np.asarray(tip_of(), float)
             error = float(np.linalg.norm(tip - wanted))
+            if 0.015 < error <= 0.03:
+                # Still above the head but inside a nudge: close the last centimetres straight down
+                # rather than starting the two-stage approach again.
+                deficit = float(tip[2] - wanted[2] - gap_m)
+                if deficit > 0.0:
+                    tcp = np.asarray(self.tcp(), float)
+                    self.move((tcp + np.array([0.0, 0.0, -min(deficit, 0.02)])).tolist(), step=0.002)
+                tip = np.asarray(tip_of(), float)
+                error = float(np.linalg.norm(tip - wanted))
             attempts.append({'base': base, 'stage': 'head', 'errorM': round(error, 4)})
             if error <= 0.015:
                 return {'events': ['placed'], 'tip_error_mm': round(error * 1000, 2),
