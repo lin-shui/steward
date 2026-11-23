@@ -557,3 +557,42 @@ def test_the_planner_finds_a_posture_that_lands_near_the_target():
         assert plan['errorM'] < 0.02, f'planned pinch lands {plan["errorM"] * 1000:.0f} mm off'
     finally:
         world.stop()
+
+
+def test_a_searching_press_finds_contact_it_was_not_aimed_at():
+    """Force sensing replaces pinpoint alignment: sweep a ring, stop where the fingers feel it."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_fuselage, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage(mass=5.0).to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf, tool_contacts=True)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        hand.grip(True)
+        # aim beside the fuselage's top: the ring around it has to find the part
+        result = hand.press_search([0.42 + ARM_MOUNT_X + 0.02, 0.18 + 0.03, bench_top + 0.04],
+                                   force_n=0.8, radius=0.03, levels=8, step_m=0.012)
+        assert result['contact'], result
+        assert result['heldN'] > 0.0
+    finally:
+        world.stop()

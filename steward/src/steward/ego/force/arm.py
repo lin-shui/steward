@@ -197,6 +197,40 @@ class ArmHand:
         self.move([target[0], target[1], target[2] + height], step=0.04)
         return self.tcp()
 
+    def press_search(self, at, *, force_n: float = 1.5, radius: float = 0.035, levels: int = 5,
+                     step_m: float = 0.012, dwell_s: float = 0.25) -> dict:
+        """Find contact around ``at`` and hold it: descend a level, sweep a ring, measure.
+
+        A hand that has to land within a centimetre of a 3 cm part cannot do it open-loop; instead
+        it goes where it can, sweeps a small ring at each height and stops where the fingers measure
+        force. That turns "get within 5 mm" into "touch it", which is what force sensing is for.
+        """
+        centre = np.asarray(at, float)
+        try:
+            self.approach(centre, height=0.10)
+        except IkError:
+            pass  # the ring below still gets a chance; a refused approach is not the end
+        ring = [(0.0, 0.0), (radius, 0.0), (-radius, 0.0), (0.0, radius), (0.0, -radius),
+                (radius * 0.7, radius * 0.7), (-radius * 0.7, radius * 0.7),
+                (radius * 0.7, -radius * 0.7), (-radius * 0.7, -radius * 0.7)]
+        probes = []
+        for level in range(levels):
+            height = centre[2] + 0.03 - step_m * level
+            for dx, dy in ring:
+                try:
+                    self.go_direct([centre[0] + dx, centre[1] + dy, height], settle_s=dwell_s)
+                except IkError:
+                    continue
+                force = float(self.tip_force())
+                probes.append({'point': [round(centre[0] + dx, 4), round(centre[1] + dy, 4),
+                                         round(height, 4)], 'forceN': round(force, 3)})
+                if force >= force_n:
+                    for _ in range(max(1, math.ceil(0.4 / self.tick_s))):
+                        self._step()
+                    return {'contact': True, 'heldN': round(float(self.tip_force()), 3),
+                            'at': probes[-1]['point'], 'probes': probes[-4:]}
+        return {'contact': False, 'heldN': 0.0, 'at': None, 'probes': probes[-4:]}
+
     def press(self, force_n: float, *, travel_m: float = 0.05, seconds: float = 10.0,
               speed: float = 0.03, hold_s: float = 0.3, retreat: bool = True,
               sense: str | None = None, name: str | None = None) -> dict:
