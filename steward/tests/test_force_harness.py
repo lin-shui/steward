@@ -704,3 +704,44 @@ def test_a_guided_screw_insertion_does_not_push_a_free_part():
         assert float(np.linalg.norm(tip - entry)) < 0.004
     finally:
         world.stop()
+
+
+def test_one_base_pose_serves_both_arms_at_their_own_work_points():
+    """Two hands share a chassis: the base has to keep both work points inside their arm's band."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_fuselage, airplane_landing_gear, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force.dual import Task, plan_dual
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage(mass=5.0).to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    gear = airplane_landing_gear().to_dict()
+    gear['id'] = 'w:plane-gear'
+    gear['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.30, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage, gear]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(100):
+            world.step()
+        plan = plan_dual(skills, [Task('R', [0.79, 0.30, 0.99], 'hold the gear'),
+                                  Task('L', [0.80, 0.302, 1.02], 'the screw head')],
+                         tolerance=0.03, xs=(-0.50, -0.45, -0.40, -0.35),
+                         ys=(0.0, 0.06, 0.12, 0.18, 0.24))
+        assert plan is not None and plan.feasible, None if plan is None else plan.to_dict()
+        assert plan.worst_m < 0.02, f'worst arm plans {plan.worst_m * 1000:.0f} mm off'
+        assert {entry['arm'] for entry in plan.postures} == {'L', 'R'}
+    finally:
+        world.stop()
