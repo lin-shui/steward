@@ -30,11 +30,33 @@ SPOTS = {WING: (0.42, 0.02), GEAR: (0.42, 0.30), 'w:plane-screw-0': (0.34, 0.42)
          'w:plane-screw-3': (0.46, 0.42), DRIVER: (0.34, 0.36)}
 
 
+def encode(out: Path, frames: Path, fps: int) -> None:
+    """Turn the recorded frames into an MP4 (and a smaller GIF) beside the report."""
+    import subprocess
+    from PIL import Image
+
+    files = sorted(frames.glob('frame-*.jpg'))
+    if not files:
+        return
+    subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', str(fps),
+                    '-i', str(frames / 'frame-%05d.jpg'), '-c:v', 'libx264',
+                    '-pix_fmt', 'yuv420p', '-crf', '20', str(out / 'assembly.mp4')], check=False)
+    picked = files[::2]
+    images = [Image.open(path).convert('RGB').resize((480, 360)) for path in picked]
+    if images:
+        images[0].save(out / 'assembly.gif', save_all=True, append_images=images[1:],
+                       duration=int(2000 / fps), loop=0, optimize=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=Path('var/forceharness/arm'))
     parser.add_argument('--seconds', type=float, default=3.0, help='settling window before the goal check')
     parser.add_argument('--trust', action='store_true', help='skip the gate diagnostics')
+    parser.add_argument('--video', action='store_true', help='record the assembly to MP4 and GIF')
+    parser.add_argument('--video-fps', type=int, default=12, help='playback rate of the recording')
+    parser.add_argument('--frame-every', type=float, default=0.10,
+                        help='simulated seconds between recorded frames')
     args = parser.parse_args(argv)
 
     import numpy as np
@@ -79,6 +101,25 @@ def main(argv=None):
         return {'mode': 'world', 'entities': entities}
 
     sim = WorldSim(scene(), fasten=FastenConfig(mode='driver'), speed=math.inf, tool_contacts=True)
+    frames = None
+    if args.video:
+        frames = args.out / 'frames'
+        frames.mkdir(parents=True, exist_ok=True)
+        for stale in frames.glob('frame-*.jpg'):
+            stale.unlink()
+        camera = {'lookat': [0.80, 0.16, 1.02], 'distance': 0.90, 'azimuth': 200, 'elevation': -28}
+        every = max(1, int(round(args.frame_every / sim.timestep)))
+        counter = {'steps': 0, 'frames': 0}
+
+        def record() -> None:
+            counter['steps'] += 1
+            if counter['steps'] % every:
+                return
+            counter['frames'] += 1
+            (frames / f"frame-{counter['frames']:05d}.jpg").write_bytes(
+                sim.render(camera, width=800, height=600, fmt='jpeg'))
+
+        sim.subscribe_steps(record)
     try:
         skills = CobotSkills(command=lambda command: sim.command('w:cobot', command),
                              state=lambda: sim.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
@@ -280,6 +321,8 @@ def main(argv=None):
                             for eid in (WING, GEAR)}
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / 'arm-assembly.json').write_text(json.dumps(facts, ensure_ascii=False, indent=1) + '\n')
+        if frames is not None:
+            encode(args.out, frames, args.video_fps)
         print(json.dumps({key: facts[key] for key in ('screws', 'goal', 'offsets')},
                          ensure_ascii=False, indent=1))
         return 0 if all(engaged.values()) and facts['goal']['satisfied'] else 1
