@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from steward.math3d import pose_compose
+from steward.math3d import matrix_from_quat, pose_compose
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,28 @@ class Sighting:
                 "size": [round(float(value), 4) for value in self.size],
                 "sigmaM": round(self.sigma_m, 4), "camera": self.camera,
                 "confidence": self.confidence, "holes": self.holes}
+
+
+ENTRY_PROBE_M = 0.0025
+"""How far a hole's entry stands out of its marker, the same convention the fastener inventory uses."""
+
+
+def holes_world(sighting: Sighting, *, depth: float | None = None) -> list[dict]:
+    """Screw holes of a sighted part in world coordinates: id, entry point and axis.
+
+    The detector reports each hole in the part's own frame; rotating it by the sighted pose is how
+    a robot turns "I saw the part here" into "its holes are there".
+    """
+    rotation = matrix_from_quat(sighting.world["q"])
+    origin = np.asarray(sighting.world["p"], float)
+    out = []
+    for hole in sighting.holes:
+        local = np.asarray(hole["p"], float)
+        normal = np.asarray(hole.get("n") or [0.0, 0.0, 1.0], float)
+        entry = origin + rotation @ (local + normal * ENTRY_PROBE_M)
+        out.append({"id": str(hole["id"]), "entry": entry.tolist(),
+                    "axis": (rotation @ normal).tolist(), "depth": depth})
+    return out
 
 
 def locate(sim, robot: str, category: str, *, colour: str | None = None,

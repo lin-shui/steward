@@ -435,6 +435,7 @@ def test_the_robot_locates_a_part_from_its_cameras_not_world_state():
     """The perception channel: a noisy camera reading with a spread, never the true pose."""
     from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
     from steward.assets.generators import airplane_wing, building, dining_table
+    from steward.ego.force.perceive import holes_world as perceive_holes
     from steward.ego.force.perceive import locate
     from steward.scene.fasteners import FastenConfig
     from steward.world.sim import WorldSim
@@ -462,5 +463,9 @@ def test_the_robot_locates_a_part_from_its_cameras_not_world_state():
         truth = np.asarray(world._entity_pose('w:plane-wing')['p'], float)
         error = float(np.linalg.norm(np.asarray(sighting.world['p'], float) - truth))
         assert error < 0.04, f'perceived the wing {error * 1000:.1f} mm from its true pose'
+        holes = {hole['id']: hole for hole in perceive_holes(sighting, depth=0.0105)}
+        assert set(holes) == {'mount_0', 'mount_1'}
+        truth_hole = np.asarray(world._entity_pose('w:plane-wing')['p'], float)
+        assert abs(holes['mount_0']['entry'][2] - truth_hole[2]) < 0.05
     finally:
         world.stop()
