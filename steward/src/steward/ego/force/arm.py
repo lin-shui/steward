@@ -457,6 +457,19 @@ class ArmHand:
         return {'primitive': 'pick', 'holding': True, 'events': ['grasped'], 'attached': attached,
                 **seated}
 
+    def slide_in_hand(self, entity: str, offset, grip: str | None = None) -> None:
+        """Move a held part by a world offset without turning it (re-grip along its length)."""
+        grip = grip or f'{self.arm}_link6'
+        current = self.sim._entity_pose(entity)
+        moved = {'p': (np.asarray(current['p'], float) + np.asarray(offset, float)).tolist(),
+                 'q': current['q']}
+        rs = self.sim.robots[self._robot]
+        rs.grippers[grip].rel = pose_compose(
+            pose_inverse(self.sim.gripper_pose(self._robot, grip)), moved)
+        self.sim._follow_attached()
+        for _ in range(10):
+            self._step()
+
     def turn_in_hand(self, entity: str, delta: float, grip: str | None = None) -> None:
         """Turn a held part by ``delta`` radians about world up, around the pinch point."""
         grip = grip or f'{self.arm}_link6'
