@@ -230,17 +230,22 @@ class ArmHand:
             if drop > 0.0:
                 tcp = np.asarray(self.tcp(), float)
                 self.move((tcp + np.array([0.0, 0.0, -min(drop, 0.10)])).tolist(), step=0.003)
-            tip = np.asarray(tip_of(), float)
-            error = float(np.linalg.norm(tip - wanted))
-            if 0.015 < error <= 0.03:
-                # Still above the head but inside a nudge: close the last centimetres straight down
-                # rather than starting the two-stage approach again.
-                deficit = float(tip[2] - wanted[2] - gap_m)
-                if deficit > 0.0:
-                    tcp = np.asarray(self.tcp(), float)
-                    self.move((tcp + np.array([0.0, 0.0, -min(deficit, 0.02)])).tolist(), step=0.002)
+            # Close the last centimetres in small measured steps: the wrist is near its limit here,
+            # so one large correction overshoots or is refused, while a few 3 mm moves converge.
+            for _ in range(8):
                 tip = np.asarray(tip_of(), float)
                 error = float(np.linalg.norm(tip - wanted))
+                if error <= 0.010:
+                    break
+                deficit = float(tip[2] - (wanted[2] + gap_m))
+                tcp = np.asarray(self.tcp(), float)
+                if deficit > 0.0:
+                    self.move((tcp + np.array([0.0, 0.0, -min(deficit, 0.004)])).tolist(), step=0.002)
+                    continue
+                lateral = (wanted - tip)
+                lateral[2] = 0.0
+                if float(np.linalg.norm(lateral)) > 0.002:
+                    self.move((tcp + np.clip(lateral, -0.003, 0.003)).tolist(), step=0.002)
             attempts.append({'base': base, 'stage': 'head', 'errorM': round(error, 4)})
             if error <= 0.015:
                 return {'events': ['placed'], 'tip_error_mm': round(error * 1000, 2),
