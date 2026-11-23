@@ -193,39 +193,49 @@ class ArmHand:
         self._wait(settle_s)
         return self.tcp()
 
-    def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, clear_m: float = 0.05,
-                   rounds: int = 4, step_m: float = 0.003) -> dict:
-        """Put the tool's bit above a point by correcting in tip space, and only while clear of it.
+    def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, ferry_m: float = 0.12,
+                   bases=()) -> dict:
+        """Bring the bit to a screw head: ferry it there clear, then lower it onto the head.
 
-        The bit hangs about 10 cm below the pinch point and its position depends on the whole
-        posture, so aiming the wrist at a screw head lands the bit somewhere else. The correction is
-        made at ``clear_m`` above the head — where a lateral move cannot brush the part — and the
-        last move onto the head is straight down.
+        The bit hangs a measured distance below the pinch point, so the hand aims for the head
+        raised by that hang. A base where the *ferry* height is reachable carries the bit across the
+        bench without touching anything, and a base where the head itself is reachable then lowers
+        it; the chassis moves between those two, which is exactly what a mobile base is for.
         """
         wanted = np.asarray(head, float)
-        # The tool hangs below the hand, so the ferry to the part happens at the arm's ceiling; a
-        # lateral move at bench height drags the bit through whatever is standing there.
-        self.carry(0.10)
-        history: list[float] = []
-        for _ in range(rounds):
+        pinch = np.asarray(self.tcp(), float)
+        hang = float(pinch[2] - np.asarray(tip_of(), float)[2])
+        ferry = (wanted + np.array([0.0, 0.0, hang + ferry_m])).tolist()
+        target = (wanted + np.array([0.0, 0.0, hang + gap_m])).tolist()
+        attempts = []
+        for base in (None, *bases):
+            if base is not None:
+                # Lift the bit clear before the chassis moves: a base move carries the whole arm
+                # with it, and a bit at head height would be dragged through the bench.
+                try:
+                    self.go_planned(ferry, tolerance=0.02, iterations=4)
+                except IkError:
+                    pass
+                self.base_to(float(base[0]), float(base[1]), float(base[2]))
+            try:
+                self.go_planned(ferry, tolerance=0.02, iterations=5)
+            except IkError:
+                attempts.append({'base': base, 'stage': 'ferry', 'errorM': float('inf')})
+                continue
+            try:
+                self.go_planned(target, tolerance=0.012, iterations=6)
+            except IkError:
+                attempts.append({'base': base, 'stage': 'head', 'errorM': float('inf')})
+                continue
             tip = np.asarray(tip_of(), float)
-            error = (wanted + np.array([0.0, 0.0, clear_m])) - tip
-            if float(np.linalg.norm(error)) > 0.002:
-                tcp = np.asarray(self.tcp(), float)
-                self.move((tcp + np.clip(error, -0.03, 0.03)).tolist(), step=step_m)
-            tip = np.asarray(tip_of(), float)
-            drop = float(tip[2] - (wanted[2] + gap_m))
-            if drop > 0.0:
-                tcp = np.asarray(self.tcp(), float)
-                self.move((tcp + np.array([0.0, 0.0, -min(drop, 0.10)])).tolist(), step=step_m)
-            tip = np.asarray(tip_of(), float)
-            history.append(round(float(np.linalg.norm(tip - wanted)), 4))
-            if history[-1] <= 0.012:
-                break
-        tip = np.asarray(tip_of(), float)
-        return {'events': ['placed'] if history[-1] <= 0.012 else ['missed'],
-                'tip_error_mm': round(float(np.linalg.norm(tip - wanted)) * 1000, 2),
-                'history': history}
+            error = float(np.linalg.norm(tip - wanted))
+            attempts.append({'base': base, 'stage': 'head', 'errorM': round(error, 4)})
+            if error <= 0.015:
+                return {'events': ['placed'], 'tip_error_mm': round(error * 1000, 2),
+                        'hangM': round(hang, 4), 'attempts': attempts}
+        return {'events': ['missed'], 'tip_error_mm': round(
+            float(np.linalg.norm(np.asarray(tip_of(), float) - wanted)) * 1000, 2),
+            'attempts': attempts}
 
     def carry(self, height_m: float = 0.10) -> None:
         """Lift the pinch point by ``height_m`` while staying inside the arm's reach."""
