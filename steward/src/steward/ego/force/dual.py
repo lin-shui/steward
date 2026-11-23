@@ -107,11 +107,60 @@ def apply_dual(skills, hands: dict, plan: Plan, *, settle_s: float = 0.8) -> dic
         landed[entry['arm']] = {
             'tcp': tcp.tolist(),
             'errorM': float(np.linalg.norm(tcp - np.asarray(entry['point'], float))),
-            # A joint that stays this far from its command is a posture the motors cannot hold:
-            # the IK called it reachable, the torque limits say otherwise.
+            # A joint that stays this far from its command is a posture the arm cannot hold: the
+            # IK called it reachable, the servo disagrees, and the hand lands centimetres out.
             'jointErrorRad': float(np.max(np.abs(measured - planned))),
         }
+    landed['holding'] = all(entry['jointErrorRad'] <= 0.1 for arm, entry in landed.items()
+                            if isinstance(entry, dict))
     return landed
+
+
+def torque_margin(skills, arm: str, joints: Sequence[float]) -> float:
+    """How much of its actuator limit the arm needs to hold ``joints`` against gravity, 0 to 1+.
+
+    The IK answers "can the geometry get there"; it says nothing about whether the motors can hold
+    the posture. This asks the dynamics: the gravity-bias torque at those joints against each
+    actuator's force limit, taking the worst joint. A margin near or above 1 is a posture the arm
+    cannot hold — exactly the case where a planned millimetre landing becomes a 10 cm miss.
+
+    The robot asset compensates gravity on its links, so ``qfrc_bias`` is zero here and this reads
+    0.0 for every posture; the measured :attr:`apply_dual` joint error is the check that works on
+    this model. The static path is kept for assets that carry weight on their joints.
+    """
+    import mujoco
+
+    ik = skills.ik
+    spec = ik._arms[ik._check(arm)]  # noqa: SLF001
+    saved = np.array(ik.data.q, dtype=float)
+    try:
+        posed = np.array(saved, dtype=float)
+        for qadr, value in zip(spec['qadr'], joints, strict=True):
+            posed[qadr] = float(value)
+        ik.data.update(posed)
+        worst = 0.0
+        for dofadr in spec['dofadr']:
+            torque = abs(float(ik.data.data.qfrc_bias[dofadr]))
+            joint = int(ik.model.dof_jntid[dofadr])
+            for actuator in range(ik.model.nu):
+                if int(ik.model.actuator_trntype[actuator]) != int(mujoco.mjtTrn.mjTRN_JOINT):
+                    continue
+                if int(ik.model.actuator_trnid[actuator][0]) != joint:
+                    continue
+                if ik.model.actuator_forcelimited[actuator]:
+                    limit = float(np.max(np.abs(ik.model.actuator_forcerange[actuator])))
+                elif ik.model.actuator_ctrllimited[actuator]:
+                    # A position servo has no force limit of its own; its torque budget is the
+                    # gain times the control range it may command across.
+                    limit = float(ik.model.actuator_gainprm[actuator, 0]
+                                  * np.max(np.abs(ik.model.actuator_ctrlrange[actuator])))
+                else:
+                    continue
+                if limit > 0.0:
+                    worst = max(worst, torque / limit)
+        return worst
+    finally:
+        ik.data.update(saved)
 
 
 def _command(skills, hand, joints) -> None:
