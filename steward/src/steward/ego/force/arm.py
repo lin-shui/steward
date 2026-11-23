@@ -193,6 +193,50 @@ class ArmHand:
         self._wait(settle_s)
         return self.tcp()
 
+    def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, clear_m: float = 0.05,
+                   rounds: int = 4, step_m: float = 0.003) -> dict:
+        """Put the tool's bit above a point by correcting in tip space, and only while clear of it.
+
+        The bit hangs about 10 cm below the pinch point and its position depends on the whole
+        posture, so aiming the wrist at a screw head lands the bit somewhere else. The correction is
+        made at ``clear_m`` above the head — where a lateral move cannot brush the part — and the
+        last move onto the head is straight down.
+        """
+        wanted = np.asarray(head, float)
+        # The tool hangs below the hand, so the ferry to the part happens at the arm's ceiling; a
+        # lateral move at bench height drags the bit through whatever is standing there.
+        self.carry(0.10)
+        history: list[float] = []
+        for _ in range(rounds):
+            tip = np.asarray(tip_of(), float)
+            error = (wanted + np.array([0.0, 0.0, clear_m])) - tip
+            if float(np.linalg.norm(error)) > 0.002:
+                tcp = np.asarray(self.tcp(), float)
+                self.move((tcp + np.clip(error, -0.03, 0.03)).tolist(), step=step_m)
+            tip = np.asarray(tip_of(), float)
+            drop = float(tip[2] - (wanted[2] + gap_m))
+            if drop > 0.0:
+                tcp = np.asarray(self.tcp(), float)
+                self.move((tcp + np.array([0.0, 0.0, -min(drop, 0.10)])).tolist(), step=step_m)
+            tip = np.asarray(tip_of(), float)
+            history.append(round(float(np.linalg.norm(tip - wanted)), 4))
+            if history[-1] <= 0.012:
+                break
+        tip = np.asarray(tip_of(), float)
+        return {'events': ['placed'] if history[-1] <= 0.012 else ['missed'],
+                'tip_error_mm': round(float(np.linalg.norm(tip - wanted)) * 1000, 2),
+                'history': history}
+
+    def carry(self, height_m: float = 0.10) -> None:
+        """Lift the pinch point by ``height_m`` while staying inside the arm's reach."""
+        tcp = np.asarray(self.tcp(), float)
+        for step in range(int(round(height_m / 0.02))):
+            try:
+                self.go_direct([float(tcp[0]), float(tcp[1]), float(tcp[2]) + 0.02 * (step + 1)],
+                               settle_s=0.3)
+            except Exception:  # noqa: BLE001 - the arm's own height limit stops the lift
+                return
+
     def approach(self, at, height: float = 0.12) -> list[float]:
         """Move to ``height`` above a world point; ``press`` closes the rest under force control."""
         target = np.asarray(at, float)
