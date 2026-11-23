@@ -469,3 +469,58 @@ def test_the_robot_locates_a_part_from_its_cameras_not_world_state():
         assert abs(holes['mount_0']['entry'][2] - truth_hole[2]) < 0.05
     finally:
         world.stop()
+
+
+def _sam_ready() -> bool:
+    """Whether the configured SAM 3.1 service answers; the test self-skips when it does not."""
+    import urllib.error
+    import urllib.request
+
+    from steward.perception_services import load
+    try:
+        service = load()['sam3']
+    except Exception:  # noqa: BLE001 - a missing catalogue is a skip, not a failure
+        return False
+    for base in service.urls:
+        try:
+            with urllib.request.urlopen(base.rstrip('/') + service.health, timeout=6) as reply:
+                return b'"ready"' in reply.read()
+        except (urllib.error.URLError, OSError):
+            continue
+    return False
+
+
+@pytest.mark.skipif(not _sam_ready(), reason='SAM 3.1 service is not reachable')
+def test_sam_locates_the_wing_from_one_rgbd_frame():
+    """Real perception: the mask comes from SAM over the network, the position from masked depth."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_wing, building, dining_table
+    from steward.ego.force.perceive_sam import sight
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    wing = airplane_wing().to_dict()
+    wing['id'] = 'w:plane-wing'
+    wing['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, wing]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        for _ in range(100):
+            world.step()
+        sighting = sight(world, 'w:cobot', 'red object')
+        assert sighting is not None, 'SAM found nothing for the wing'
+        assert sighting.pixels > 500 and sighting.score > 0.3, sighting.to_dict()
+        assert sighting.sigma_m >= 0.01
+        truth = np.asarray(world._entity_pose('w:plane-wing')['p'], float)
+        error = float(np.linalg.norm(np.asarray(sighting.world['p'], float) - truth))
+        assert error < 0.04, f'SAM placed the wing {error * 1000:.1f} mm from its true pose'
+    finally:
+        world.stop()
