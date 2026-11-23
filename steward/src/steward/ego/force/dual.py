@@ -104,6 +104,13 @@ def apply_dual(skills, hands: dict, plan: Plan, *, settle_s: float = 0.8) -> dic
     return landed
 
 
+def _command(skills, hand, joints) -> None:
+    """Put one arm in a posture, if a posture was found for it."""
+    if joints is None:
+        return
+    hand.skills._command({'joints': dict(zip(hand._joints, joints, strict=True))})  # noqa: SLF001
+
+
 def plan_dual(skills, tasks: Sequence[Task], *, tolerance: float = 0.03, tool=None,
               xs: Sequence[float] = (-0.45, -0.40, -0.35, -0.30),
               ys: Sequence[float] = (0.0, 0.05, 0.10, 0.15, 0.20),

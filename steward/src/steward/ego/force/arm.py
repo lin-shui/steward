@@ -87,7 +87,7 @@ class ArmHand:
         self._wait(settle_s)
         return self.tcp()
 
-    def base_to(self, x: float, y: float, yaw: float = 0.0, *, settle_s: float = 2.0) -> dict:
+    def base_to(self, x: float, y: float, yaw: float = 0.0, *, settle_s: float = 6.0) -> dict:
         """Drive the mobile base so the arm works near its comfortable centre.
 
         The arms reach a narrow band ahead of the torso; moving the base is cheaper and more
