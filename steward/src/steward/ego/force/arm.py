@@ -220,7 +220,7 @@ class ArmHand:
                 'events': ['grasped'] if holding else ['missed']}
 
     def pick_entity(self, entity: str, *, grip: str | None = None, height: float = 0.05,
-                    lift: float = 0.15, attempts: int = 3) -> dict:
+                    lift: float = 0.15, attempts: int = 3, where=None) -> dict:
         """Grasp one named entity and verify the hand actually took it.
 
         The world attaches whatever is nearest when a gripper closes, which picks the wrong object
@@ -229,7 +229,8 @@ class ArmHand:
         grasp is decided by proximity, not by reaching the commanded point.
         """
         grip = grip or f'{self.arm}_link6'
-        target = np.asarray(self.sim._entity_pose(entity)['p'], float)
+        # ``where`` is where perception says the part is; without it World State is used.
+        target = np.asarray(where if where is not None else self.sim._entity_pose(entity)['p'], float)
         attached = None
         # Come down over the part itself: a diagonal descent from elsewhere crosses whatever stands
         # between (the airframe), and a colliding hand stops on it before reaching the part.

@@ -64,7 +64,7 @@ def main(argv=None):
     from steward.assets.generators import (airplane_fuselage, airplane_landing_gear, airplane_wing,
                                            building, dining_table, electric_screwdriver, toy_screw)
     from steward.ego.cobot_skills import CobotSkills, MotionConfig
-    from steward.ego.force import Limits
+    from steward.ego.force import Limits, perceive_sam
     from steward.ego.force.arm import ArmHand
     from steward.math3d import pose_compose, pose_inverse, quat_from_matrix
     from steward.scene.fasteners import STATE_KEY, FastenConfig, driving, mating
@@ -189,8 +189,15 @@ def main(argv=None):
             cross = upper[0] * lower[1] - upper[1] * lower[0]
             return math.atan2(float(cross), float(upper[:2] @ lower[:2]))
 
+        PROMPTS = {BASE: 'yellow object', WING: 'red object', GEAR: 'metal object'}
+        def sight(part: str):
+            """Segment the part in a fresh camera frame; None when SAM finds nothing."""
+            return perceive_sam.sight(sim, 'w:cobot', PROMPTS[part])
+
         def carry_to(part, upper_hole, lower_hole, *, hover=0.004, pair=None):
-            picked = hand.pick_entity(part)
+            seen = sight(part)
+            where = seen.world['p'] if seen is not None else sim._entity_pose(part)['p']
+            picked = hand.pick_entity(part, where=where)
             for _ in range(2):
                 if picked['holding']:
                     break
@@ -218,7 +225,16 @@ def main(argv=None):
             seat = (np.asarray(sim._entity_pose(part)['p'], float)
                     + hole_error(part, upper_hole, lower_hole)).tolist()
             placed = hand.place_entity(part, seat, hover=hover)
-            return {'picked': picked, 'placed': placed, 'aligned': errors, 'turnsDeg': turns,
+            check = sight(part)
+            if check is not None:
+                error = float(np.linalg.norm(np.asarray(check.world['p'], float)
+                                             - np.asarray(seat, float)))
+                placed['verify'] = {'errorMm': round(error * 1000, 1),
+                                    'sigmaMm': round(check.sigma_m * 1000, 1),
+                                    'within2Sigma': bool(error <= 2 * check.sigma_m),
+                                    'pixels': check.pixels, 'score': round(check.score, 3)}
+            return {'picked': picked, 'sightedAt': None if seen is None else seen.to_dict(),
+                    'placed': placed, 'aligned': errors, 'turnsDeg': turns,
                     'registrationMm': [round(float(value) * 1000, 2)
                                        for value in hole_error(part, upper_hole, lower_hole)]}
 

@@ -53,7 +53,7 @@ class SamSighting:
 
 
 def sight(sim, robot: str, prompt: str, *, camera: str = 'head_camera', threshold: float = 0.3,
-          width: int = WIDTH) -> SamSighting | None:
+          width: int = WIDTH, largest: bool = False) -> SamSighting | None:
     """Segment ``prompt`` in one fresh frame of ``camera`` and return its world position.
 
     :param sim: a running WorldSim; its RGB-D frame is the only input.
@@ -62,6 +62,8 @@ def sight(sim, robot: str, prompt: str, *, camera: str = 'head_camera', threshol
     :param camera: camera id to read.
     :param threshold: SAM's score threshold.
     :param width: width the frame is reduced to before it is sent.
+    :param largest: take the largest mask instead of the most confident one, which separates a big
+        part from the small ones sharing its material (a metal gear from steel screws).
     :returns: the sighting, or None when SAM finds nothing for that prompt.
     """
     frame = np.load(io.BytesIO(sim.rgbd(robot, camera)))
@@ -76,7 +78,10 @@ def sight(sim, robot: str, prompt: str, *, camera: str = 'head_camera', threshol
     results = Sam3Client(load()['sam3']).segment(buffer.getvalue(), [prompt], threshold)
     if not results:
         return None
-    _, score, mask = max(results, key=lambda item: item[1])
+    if largest:
+        _, score, mask = max(results, key=lambda item: int(item[2].sum()))
+    else:
+        _, score, mask = max(results, key=lambda item: item[1])
     mask_full = np.asarray(Image.fromarray(mask.astype(np.uint8) * 255)
                            .resize((full_width, height), Image.NEAREST)) > 127
     rows, columns = np.nonzero(mask_full & (depth > 0))
