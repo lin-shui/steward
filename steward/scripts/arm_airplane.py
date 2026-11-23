@@ -180,8 +180,23 @@ def main(argv=None):
                              [-cross[1], cross[0], 0]])
             return quat_from_matrix(np.eye(3) + skew + skew @ skew / (1 + cosine))
 
-        def carry_to(part, upper_hole, lower_hole, *, hover=0.004):
+        def yaw_error(part, upper_a, upper_b, lower_a, lower_b) -> float:
+            """Heading error between the part's two holes and the airframe's two holes."""
+            upper = np.asarray(feature('screw-hole', part, upper_b)['entry'], float) - \
+                np.asarray(feature('screw-hole', part, upper_a)['entry'], float)
+            lower = np.asarray(feature('screw-hole', BASE, lower_b)['entry'], float) - \
+                np.asarray(feature('screw-hole', BASE, lower_a)['entry'], float)
+            cross = upper[0] * lower[1] - upper[1] * lower[0]
+            return math.atan2(float(cross), float(upper[:2] @ lower[:2]))
+
+        def carry_to(part, upper_hole, lower_hole, *, hover=0.004, pair=None):
             picked = hand.pick_entity(part)
+            for _ in range(2):
+                if picked['holding']:
+                    break
+                spot = sim._entity_pose(part)['p']
+                hand.go_direct([spot[0], spot[1], spot[2] + 0.18])
+                picked = hand.pick_entity(part)
             if not picked['holding']:
                 raise RuntimeError(f'could not grasp {part}: {picked}')
             errors = []
@@ -192,10 +207,18 @@ def main(argv=None):
                     break
                 tcp = np.asarray(hand.tcp(), float)
                 hand.move([tcp[0] + error[0], tcp[1] + error[1], tcp[2]], step=0.005)
+            turns = []
+            if pair is not None:
+                for _ in range(2):
+                    error = yaw_error(part, 'mount_0', 'mount_1', pair[0], pair[1])
+                    turns.append(round(math.degrees(error), 2))
+                    if abs(error) < math.radians(2.0):
+                        break
+                    hand.turn_in_hand(part, error)
             seat = (np.asarray(sim._entity_pose(part)['p'], float)
                     + hole_error(part, upper_hole, lower_hole)).tolist()
             placed = hand.place_entity(part, seat, hover=hover)
-            return {'picked': picked, 'placed': placed, 'aligned': errors,
+            return {'picked': picked, 'placed': placed, 'aligned': errors, 'turnsDeg': turns,
                     'registrationMm': [round(float(value) * 1000, 2)
                                        for value in hole_error(part, upper_hole, lower_hole)]}
 
@@ -238,11 +261,15 @@ def main(argv=None):
                 hand.go_direct([float(head[0]), float(head[1]), float(head[2]) + 0.10])
                 aligned = hand.put_tool_on(
                     lambda: feature('powered-driver', DRIVER)['tip'], head.tolist())
+                # Seat the tip a couple of millimetres into the bore: the gate still accepts it
+                # (within 3 mm of the entry) and the bore keeps the screw from tilting past the
+                # gate's 12 degree axis limit while the dwell runs.
+                seated = (np.asarray(hole['entry'], float)
+                          - np.asarray(hole['axis'], float) * 0.002).tolist()
                 for _ in range(3):
                     if STATE_KEY in sim.template.entity(screw).state_vars:
                         break
-                    sim._set_root_pose(sim.template.entity(screw),
-                                       pose(hole['entry'], along(hole['axis'])))
+                    sim._set_root_pose(sim.template.entity(screw), pose(seated, along(hole['axis'])))
                     for _ in range(150):
                         sim.step()
                         if STATE_KEY in sim.template.entity(screw).state_vars:
@@ -294,11 +321,11 @@ def main(argv=None):
                 sim.step()
             return {'base': [round(float(v), 4) for v in sim._entity_pose(BASE)['p']]}
 
-        facts = {'wing': carry_to(WING, 'mount_0', 'wing_0')}
+        facts = {'wing': carry_to(WING, 'mount_0', 'wing_0', pair=('wing_0', 'wing_1'))}
         facts['wingFasten'] = fasten(WING, WING_SCREWS)
         park_driver()
         facts['flipBellyUp'] = flip()
-        facts['gear'] = carry_to(GEAR, 'mount_0', 'gear_1')
+        facts['gear'] = carry_to(GEAR, 'mount_0', 'gear_1', pair=('gear_1', 'gear_0'))
         facts['gearFasten'] = fasten(GEAR, GEAR_SCREWS)
         park_driver()
         facts['upright'] = flip()

@@ -19,7 +19,9 @@ import mujoco
 import numpy as np
 
 from steward.ego.cobot_skills import _tool_down
+from steward.math3d import matrix_from_quat, pose_compose, pose_inverse, quat_from_matrix
 from steward.ego.force import guards, translation, wrench
+from steward.world.sim import _finger_joints
 
 CONTACT_FLOOR_N = translation.CONTACT_FLOOR_N
 TOOL_TILT_CAP = 0.5
@@ -210,7 +212,7 @@ class ArmHand:
         # between (the airframe), and a colliding hand stops on it before reaching the part.
         self.go_direct([target[0], target[1], target[2] + 0.18])
         for attempt in range(attempts):
-            stand_off = height + 0.02 * attempt
+            stand_off = height + 0.015 * attempt + (0.03 if attempt % 2 else 0.0)
             self.move([target[0], target[1], target[2] + stand_off], step=0.02)
             self.grip(False)
             self.grip(True)
@@ -220,8 +222,61 @@ class ArmHand:
         if attached != entity:
             return {'primitive': 'pick', 'holding': False, 'events': ['missed'],
                     'attached': attached, 'expected': entity}
+        seated = self.seat_in_hand(entity, grip)
         self.move([target[0], target[1], target[2] + height + lift], step=0.02)
-        return {'primitive': 'pick', 'holding': True, 'events': ['grasped'], 'attached': attached}
+        return {'primitive': 'pick', 'holding': True, 'events': ['grasped'], 'attached': attached,
+                **seated}
+
+    def turn_in_hand(self, entity: str, delta: float, grip: str | None = None) -> None:
+        """Turn a held part by ``delta`` radians about world up, around the pinch point."""
+        grip = grip or f'{self.arm}_link6'
+        cosine, sine = math.cos(delta), math.sin(delta)
+        turn = np.array([[cosine, -sine, 0.0], [sine, cosine, 0.0], [0.0, 0.0, 1.0]])
+        centre = np.asarray(self.tcp(), float)
+        current = self.sim._entity_pose(entity)
+        offset = np.asarray(current['p'], float) - centre
+        turned = {'p': (centre + turn @ offset).tolist(),
+                  'q': quat_from_matrix(turn @ matrix_from_quat(current['q']))}
+        rs = self.sim.robots[self._robot]
+        rs.grippers[grip].rel = pose_compose(
+            pose_inverse(self.sim.gripper_pose(self._robot, grip)), turned)
+        self.sim._follow_attached()
+        for _ in range(10):
+            self._step()
+
+    def seat_in_hand(self, entity: str, grip: str | None = None) -> dict:
+        """Put the grasped part between the pads and close them onto its width.
+
+        A kinematic grasp keeps the offset the part had when the gripper closed, which reads as a
+        part floating under the hand. Centring its bounding box on the pinch point and closing the
+        pads to the part's narrow horizontal extent makes the picture match the attachment.
+        """
+        grip = grip or f'{self.arm}_link6'
+        obb = self.sim.entity_obb(entity)
+        centre = np.asarray(obb.center, float)
+        delta = np.asarray(self.tcp(), float) - centre
+        current = self.sim._entity_pose(entity)
+        wanted = {'p': (np.asarray(current['p'], float) + delta).tolist(), 'q': current['q']}
+        rs = self.sim.robots[self._robot]
+        rs.grippers[grip].rel = pose_compose(
+            pose_inverse(self.sim.gripper_pose(self._robot, grip)), wanted)
+        self.sim._follow_attached()
+        size = np.asarray(obb.size, float)
+        horizontal = sorted([float(size[0]), float(size[1])])
+        width = max(0.004, min(0.10, horizontal[0]))
+        fingers = _finger_joints(self.sim.template.entity(self._robot), grip)
+        actuators = self.sim.build.names[self._robot].actuators
+        for joint_id, closed, open_ in fingers:
+            actuator = actuators.get(joint_id)
+            if actuator is None:
+                continue
+            direction = 1.0 if open_ > closed else -1.0
+            self.sim._set_ctrl(actuator, closed + direction * width / 2)
+        for _ in range(30):
+            self._step()
+        return {'apertureM': round(width, 4),
+                'offsetMm': [round(float(value) * 1000, 1) for value in
+                             (np.asarray(self.sim._entity_pose(entity)['p'], float) - np.asarray(self.tcp(), float))]}
 
     def place(self, at, *, grip: str | None = None, force_n: float = 0.7, height: float = 0.10,
               seconds: float = 20.0) -> dict:
