@@ -524,3 +524,36 @@ def test_sam_locates_the_wing_from_one_rgbd_frame():
         assert error < 0.04, f'SAM placed the wing {error * 1000:.1f} mm from its true pose'
     finally:
         world.stop()
+
+
+def test_the_planner_finds_a_posture_that_lands_near_the_target():
+    """One solve leaves the hand 6 cm off a part; searching seeds and offsets does not."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=0.92).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        for _ in range(100):
+            world.step()
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        hand = ArmHand(world, skills, arm='R', limits=Limits(max_force_n=25.0))
+        hand.base_to(0.42, 0.46)
+        plan = hand.plan_tool([0.79, 0.30, 1.01], tolerance=0.01)
+        assert plan['joints'] is not None, 'no posture was found'
+        assert plan['errorM'] < 0.02, f'planned pinch lands {plan["errorM"] * 1000:.0f} mm off'
+    finally:
+        world.stop()

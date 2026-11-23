@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
+from steward.assets.cobot import TCP_OFFSET
 from steward.ego.cobot_skills import _tool_down
 from steward.math3d import matrix_from_quat, pose_compose, pose_inverse, quat_from_matrix
 from steward.ego.force import guards, translation, wrench
@@ -106,6 +107,58 @@ class ArmHand:
                     and abs(odometry['yaw'] - yaw) < 0.02):
                 break
         return self.sim.sensors(self._robot)['odometry']
+
+    def plan_tool(self, target, *, tolerance: float = 0.01, tool=None, offsets=((-0.02, -0.02), (-0.02, 0.0),
+                 (-0.02, 0.02), (0.0, -0.02), (0.0, 0.0), (0.0, 0.02), (0.02, -0.02), (0.02, 0.0),
+                 (0.02, 0.02))) -> dict:
+        """Find joints that put the pinch point within ``tolerance`` of ``target``.
+
+        One solve from whatever posture the arm happens to hold is what leaves it 6 cm off a part.
+        This searches a small grid around the target and several starting postures, and reports the
+        first solution whose pinch point actually lands there.
+        """
+        self.skills._sync(self.arm)
+        wanted = np.asarray(target, float)
+        tool = tool if tool is not None else _tool_down()
+        seeds = [self.skills.ik.current(self.arm), self.skills.ik.neutral(self.arm)]
+        seeds += [[value + delta for value in self.skills.ik.neutral(self.arm)]
+                  for delta in (0.25, -0.25)]
+        best = None
+        for dx, dy in offsets:
+            candidate = wanted + np.array([dx, dy, 0.0])
+            for seed in seeds:
+                target_link6 = self.skills._link6_target(candidate.tolist(), tool)
+                try:
+                    joints, tilt = self.skills.ik.solve_tool(
+                        self.arm, target_link6['p'], target_link6['q'],
+                        max_tilt=TOOL_TILT_CAP, q_init=seed)
+                except Exception:  # noqa: BLE001 - a refused seed is a seed to skip
+                    continue
+                # ``solve_tool`` positions link6; the pinch point is TCP_OFFSET further along the
+                # tool axis, so the check has to undo that offset or every plan reads far off.
+                landed = np.asarray(pose_compose(self.skills.ik.fk(self.arm, joints),
+                                                 {'p': list(TCP_OFFSET),
+                                                  'q': [1.0, 0.0, 0.0, 0.0]})['p'], float)
+                error = float(np.linalg.norm(landed - candidate))
+                if best is None or error < best['errorM']:
+                    best = {'joints': list(joints), 'target': candidate.tolist(),
+                            'landed': landed.tolist(), 'errorM': error,
+                            'tiltRad': float(tilt)}
+                if error <= tolerance:
+                    return best
+        return best if best is not None else {'joints': None, 'target': wanted.tolist(),
+                                              'landed': None, 'errorM': float('inf')}
+
+    def go_planned(self, target, *, tolerance: float = 0.01, settle_s: float = 0.8,
+                   tool=None) -> dict:
+        """Plan a reachable posture for ``target`` and drive the arm there."""
+        plan = self.plan_tool(target, tolerance=tolerance, tool=tool)
+        if plan['joints'] is None:
+            raise IkError(f'{self.arm} arm cannot plan a posture for {list(target)}')
+        self.skills._command({'joints': dict(zip(self.skills.ik.joint_names(self.arm),
+                                                plan['joints'], strict=True))})
+        self._wait(settle_s)
+        return {**plan, 'tcp': self.tcp()}
 
     def go_direct(self, tcp, *, settle_s: float = 0.6) -> list[float]:
         """Command a pinch-point target in one solve and settle there.
