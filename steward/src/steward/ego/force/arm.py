@@ -149,16 +149,37 @@ class ArmHand:
         return best if best is not None else {'joints': None, 'target': wanted.tolist(),
                                               'landed': None, 'errorM': float('inf')}
 
-    def go_planned(self, target, *, tolerance: float = 0.01, settle_s: float = 0.8,
-                   tool=None) -> dict:
-        """Plan a reachable posture for ``target`` and drive the arm there."""
-        plan = self.plan_tool(target, tolerance=tolerance, tool=tool)
+    def go_planned(self, target, *, tolerance: float = 0.005, settle_s: float = 0.5,
+                   iterations: int = 5, tool=None) -> dict:
+        """Plan a posture for ``target``, drive there, and close the loop on the measured point.
+
+        A commanded posture lands short of where its forward kinematics say it will: the arm is
+        compliant under force control, so the measured pinch point sits centimetres off. Each pass
+        plans for the target shifted by the residual, which cancels that static error.
+        """
+        wanted = np.asarray(target, float)
+        plan = self.plan_tool(wanted, tolerance=0.01, tool=tool)
         if plan['joints'] is None:
             raise IkError(f'{self.arm} arm cannot plan a posture for {list(target)}')
-        self.skills._command({'joints': dict(zip(self.skills.ik.joint_names(self.arm),
-                                                plan['joints'], strict=True))})
-        self._wait(settle_s)
-        return {**plan, 'tcp': self.tcp()}
+        history = []
+        achieved = None
+        for attempt in range(iterations):
+            self.skills._command({'joints': dict(zip(self.skills.ik.joint_names(self.arm),
+                                                    plan['joints'], strict=True))})
+            self._wait(settle_s)
+            achieved = np.asarray(self.tcp(), float)
+            residual = wanted - achieved
+            error = float(np.linalg.norm(residual))
+            history.append({'errorM': round(error, 5), 'attempt': attempt})
+            if error <= tolerance:
+                break
+            plan = self.plan_tool((achieved + np.clip(residual, -0.03, 0.03)).tolist(),
+                                  tolerance=tolerance / 2.0, tool=tool)
+            if plan['joints'] is None:
+                break
+        return {'plan': plan, 'tcp': (achieved.tolist() if achieved is not None else None),
+                'errorM': float(np.linalg.norm(wanted - achieved)) if achieved is not None
+                else float('inf'), 'history': history}
 
     def go_direct(self, tcp, *, settle_s: float = 0.6) -> list[float]:
         """Command a pinch-point target in one solve and settle there.
