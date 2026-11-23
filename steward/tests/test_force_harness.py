@@ -596,3 +596,42 @@ def test_a_searching_press_finds_contact_it_was_not_aimed_at():
         assert result['heldN'] > 0.0
     finally:
         world.stop()
+
+
+def test_a_press_without_force_sensing_stops_on_a_positional_stall():
+    """The Piper has no torque sensing: a descent that stops following its command is the contact."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_fuselage, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits, sensing
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage(mass=5.0).to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(300):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0),
+                       force=sensing.StallSource(window_s=0.3))
+        hand.approach([0.42 + ARM_MOUNT_X, 0.18, bench_top + 0.02], height=0.10)
+        result = hand.press(1.5, seconds=20.0, travel_m=0.25, hold_s=0.2)
+        assert result['force_source'] == 'stall'
+        assert 'contact_stall' in result['events'], result['events']
+        assert 'no force available' in result['notes'][0]
+    finally:
+        world.stop()

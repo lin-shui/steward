@@ -21,7 +21,7 @@ import numpy as np
 from steward.assets.cobot import TCP_OFFSET
 from steward.ego.cobot_skills import _tool_down
 from steward.math3d import matrix_from_quat, pose_compose, pose_inverse, quat_from_matrix
-from steward.ego.force import guards, translation, wrench
+from steward.ego.force import guards, sensing, translation, wrench
 from steward.world.sim import _finger_joints
 
 CONTACT_FLOOR_N = translation.CONTACT_FLOOR_N
@@ -38,6 +38,7 @@ class ArmHand:
     compliance: float = 0.03
     tick_s: float = 0.02
     limits: guards.Limits = field(default_factory=guards.Limits)
+    force: object = None  # a sensing.ForceSource; defaults to the simulator's contact forces
     last: dict = field(init=False, default_factory=dict)
     _restore: list = field(init=False, default_factory=list)
 
@@ -51,6 +52,8 @@ class ArmHand:
         actuators = self.sim.build.names[self._robot].actuators
         self._actuators = [mujoco.mj_name2id(self.sim.model, mujoco.mjtObj.mjOBJ_ACTUATOR, actuators[n])
                            for n in self._joints]
+        if self.force is None:
+            self.force = sensing.ContactForceSource(self.sim, set(self._bodies))
 
     # ------------------------------------------------------------------ reading
     def tcp(self) -> list[float]:
@@ -63,17 +66,9 @@ class ArmHand:
         return np.asarray([self.sim.data.xpos[body] for body in self._bodies[1:]], float).min(axis=0)
 
     def tip_force(self) -> float:
-        """Total normal contact force on the palm and both fingers, newtons."""
-        total = 0.0
-        result = np.zeros(6, dtype=np.float64)
-        for index in range(self.sim.data.ncon):
-            contact = self.sim.data.contact[index]
-            first = int(self.sim.model.geom_bodyid[contact.geom1])
-            second = int(self.sim.model.geom_bodyid[contact.geom2])
-            if first in self._bodies or second in self._bodies:
-                mujoco.mj_contactForce(self.sim.model, self.sim.data, index, result)
-                total += max(0.0, float(result[0]))
-        return total
+        """Normal contact force the source reports, newtons; zero when it cannot measure one."""
+        reading = self.force.measure()
+        return float(reading.force_n or 0.0)
 
     # ---------------------------------------------------------------- commanding
     def move(self, tcp, *, settle_s: float = 0.6, step: float = 0.02) -> None:
@@ -258,6 +253,9 @@ class ArmHand:
         target = float(force_n)
         if target <= 0:
             raise ValueError('press force must be positive')
+        if not self.force.measure().measurable:
+            return self._press_until_stall(travel_m=travel_m, seconds=seconds, speed=speed,
+                                           hold_s=hold_s, retreat=retreat, name=name)
         start = np.asarray(self.tcp(), float)
         started = float(self.sim.time)
         self._set_compliance(True)
@@ -304,10 +302,59 @@ class ArmHand:
             else:
                 events.append('timeout')
             steady = translation.steady(loads, 0.4) or loads[-8:]
-            result = {'primitive': 'press', 'events': events,
+            result = {'primitive': 'press', 'events': events, 'force_source': self.force.name,
                       'quantities': {'contact_force': translation.summarize(steady, 'N').to_dict(),
                                      'travel': translation.summarize([lead], 'm').to_dict()},
                       'flags': translation.contact_flags(loads, events),
+                      'seconds': round(float(self.sim.time) - started, 3)}
+            self.last = {'name': name or f'arm-{self.arm}', 'trace': trace, 'result': result}
+            return result
+        finally:
+            if retreat:
+                self._command(start)
+                self._step()
+            self._set_compliance(False)
+
+    def _press_until_stall(self, *, travel_m: float, seconds: float, speed: float, hold_s: float,
+                           retreat: bool, name: str | None) -> dict:
+        """Press without a force reading: descend until the hand stops following its command.
+
+        For an arm with no torque sensing this positional stall is the only contact signal there is;
+        the result says so in ``force_source`` and reports tracking error instead of newtons.
+        """
+        start = np.asarray(self.tcp(), float)
+        started = float(self.sim.time)
+        self._set_compliance(True)
+        lead = 0.0
+        errors: list[float] = []
+        trace = {'t': [], 'lead': [], 'tracking': []}
+        events: list[str] = []
+        try:
+            while self.sim.time - started < seconds:
+                lead += speed * self.tick_s
+                if lead > travel_m:
+                    events.append('travel_limit')
+                    break
+                commanded = float(start[2] - lead)
+                self._command(start + np.array([0.0, 0.0, -lead]))
+                self._step()
+                measured = float(self.tcp()[2])
+                self.force.observe(commanded, measured)
+                errors.append(abs(measured - commanded))
+                trace['t'].append(round(float(self.sim.time), 3))
+                trace['lead'].append(round(lead, 4))
+                trace['tracking'].append(round(measured - commanded, 4))
+                if self.force.blocked():
+                    events.append('contact_stall')
+                    for _ in range(max(1, math.ceil(hold_s / self.tick_s))):
+                        self._step()
+                    break
+            else:
+                events.append('timeout')
+            result = {'primitive': 'press', 'events': events, 'force_source': self.force.name,
+                      'quantities': {'tracking_error': translation.summarize(errors[-8:], 'm').to_dict(),
+                                     'travel': translation.summarize([lead], 'm').to_dict()},
+                      'notes': ['no force available: stopped on a positional stall'],
                       'seconds': round(float(self.sim.time) - started, 3)}
             self.last = {'name': name or f'arm-{self.arm}', 'trace': trace, 'result': result}
             return result
