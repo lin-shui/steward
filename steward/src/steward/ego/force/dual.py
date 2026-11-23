@@ -73,7 +73,8 @@ def _solve(skills, arm: str, point: Sequence[float], tool, seeds: list[list[floa
                                               'q': [1.0, 0.0, 0.0, 0.0]})['p'], float)
             error = float(np.linalg.norm(landed - wanted))
             if best is None or error < best['errorM']:
-                best = {'joints': list(joints), 'errorM': error, 'tiltRad': float(tilt)}
+                best = {'joints': list(joints), 'errorM': error, 'tiltRad': float(tilt),
+                        'landed': landed.tolist()}
     finally:
         ik.set_joints(arm, saved)
     return best
@@ -99,8 +100,17 @@ def apply_dual(skills, hands: dict, plan: Plan, *, settle_s: float = 0.8) -> dic
     for entry in plan.postures:
         hand = hands[entry['arm']]
         tcp = np.asarray(hand.tcp(), float)
-        landed[entry['arm']] = {'tcp': tcp.tolist(),
-                                'errorM': float(np.linalg.norm(tcp - np.asarray(entry['point'], float)))}
+        hand.skills._sync(entry['arm'])  # noqa: SLF001
+        measured = np.asarray([hand.sim.sensors(hand._robot)['joints'][name]  # noqa: SLF001
+                               for name in hand._joints], float)
+        planned = np.asarray(entry['joints'], float)
+        landed[entry['arm']] = {
+            'tcp': tcp.tolist(),
+            'errorM': float(np.linalg.norm(tcp - np.asarray(entry['point'], float))),
+            # A joint that stays this far from its command is a posture the motors cannot hold:
+            # the IK called it reachable, the torque limits say otherwise.
+            'jointErrorRad': float(np.max(np.abs(measured - planned))),
+        }
     return landed
 
 
@@ -140,6 +150,8 @@ def plan_dual(skills, tasks: Sequence[Task], *, tolerance: float = 0.03, tool=No
                     postures.append({'arm': task.arm, 'name': task.name,
                                      'point': [float(value) for value in task.point],
                                      'errorM': error, 'feasible': error <= tolerance,
+                                     'tiltRad': 0.0 if found is None else found['tiltRad'],
+                                     'landed': None if found is None else found['landed'],
                                      'joints': None if found is None else found['joints']})
                 worst = max(entry['errorM'] for entry in postures)
                 if best is None or worst < best.worst_m:
