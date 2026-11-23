@@ -418,6 +418,11 @@ def test_the_base_drives_so_the_arm_works_ahead_of_the_torso():
             world.step()
         hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
         before = np.asarray(hand.tcp(), float)
+        from steward.assets.cobot import HOME
+        hand.home()
+        joints = world.sensors('w:cobot')['joints']
+        assert max(abs(joints[name] - home) for name, home in
+                   zip(skills.ik.joint_names('L'), HOME, strict=True)) < 0.12
         odometry = hand.base_to(0.20, 0.25)
         assert abs(odometry['x'] - 0.20) < 0.02 and abs(odometry['y'] - 0.25) < 0.02, odometry
         after = np.asarray(hand.tcp(), float)

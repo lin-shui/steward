@@ -84,6 +84,13 @@ class ArmHand:
             self._command(here + (goal - here) * index / count)
             self._wait(settle_s)
 
+    def home(self, *, settle_s: float = 1.2) -> list[float]:
+        """Return the arm to its boot posture so the next solve starts from a known seed."""
+        from steward.assets.cobot import HOME
+        self.skills._command({'joints': dict(zip(self._joints, HOME, strict=True))})
+        self._wait(settle_s)
+        return self.tcp()
+
     def base_to(self, x: float, y: float, yaw: float = 0.0, *, settle_s: float = 2.0) -> dict:
         """Drive the mobile base so the arm works near its comfortable centre.
 
