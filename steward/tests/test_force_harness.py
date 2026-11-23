@@ -635,3 +635,72 @@ def test_a_press_without_force_sensing_stops_on_a_positional_stall():
         assert 'no force available' in result['notes'][0]
     finally:
         world.stop()
+
+
+def test_a_guided_screw_insertion_does_not_push_a_free_part():
+    """Lowering the tip into the bore seats a screw in a free part; dropping it from above shoves it."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import (airplane_fuselage, airplane_landing_gear, building,
+                                           dining_table, toy_screw)
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage(mass=5.0).to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    gear = airplane_landing_gear().to_dict()
+    gear['id'] = 'w:plane-gear'
+    gear['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.30, bench_top]
+    screw = toy_screw().to_dict()
+    screw['id'] = 'w:plane-screw-2'
+    screw['pose']['value']['p'] = [0.34 + ARM_MOUNT_X, 0.42, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage, gear, screw]},
+                     fasten=FastenConfig(mode='driver'), speed=math.inf, tool_contacts=True)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        hole = next(item for item in world._fastening.inventory['screw-hole']
+                    if item.entity == 'w:plane-gear' and item.spec['id'] == 'mount_0')
+        hole = hole.at(world._fastening.pose(hole))
+        entry = np.asarray(hole['entry'], float)
+        axis = np.asarray(hole['axis'], float)
+        before = np.asarray(world._entity_pose('w:plane-gear')['p'], float)
+        hand.base_to(0.34 + ARM_MOUNT_X - 0.42, 0.42)
+        hand.pick_entity('w:plane-screw-2', lift=0.08, height=0.02)
+        probe = next(item for item in world._fastening.inventory['screw']
+                     if item.entity == 'w:plane-screw-2')
+        hand.align_axis('w:plane-screw-2', probe.at(world._fastening.pose(probe))['axis'], axis.tolist())
+        hand.base_to(float(entry[0]) - 0.42, float(entry[1]))
+        tip = np.asarray(probe.at(world._fastening.pose(probe))['tip'], float)
+        hand.move((np.asarray(hand.tcp(), float) + (entry + np.array([0.0, 0.0, 0.03]) - tip)).tolist(),
+                  step=0.01)
+        for _ in range(15):
+            tip = np.asarray(probe.at(world._fastening.pose(probe))['tip'], float)
+            remaining = (entry - axis * 0.002) - tip
+            if float(np.linalg.norm(remaining)) < 0.001:
+                break
+            hand.move((np.asarray(hand.tcp(), float) + np.clip(remaining, -0.004, 0.004)).tolist(),
+                      step=0.004)
+        hand.grip(False)
+        for _ in range(60):
+            world.step()
+        after = np.asarray(world._entity_pose('w:plane-gear')['p'], float)
+        assert float(np.linalg.norm(after - before)) < 0.003, 'the free gear was pushed by the screw'
+        tip = np.asarray(probe.at(world._fastening.pose(probe))['tip'], float)
+        assert float(np.linalg.norm(tip - entry)) < 0.004
+    finally:
+        world.stop()
