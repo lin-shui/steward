@@ -113,41 +113,48 @@ class ArmHand:
                  (0.02, 0.02))) -> dict:
         """Find joints that put the pinch point within ``tolerance`` of ``target``.
 
-        One solve from whatever posture the arm happens to hold is what leaves it 6 cm off a part.
-        This searches a small grid around the target and several starting postures, and reports the
-        first solution whose pinch point actually lands there.
+        One solve from whatever posture the arm happens to hold is what leaves it centimetres off a
+        part; this searches a small grid around the target and several starting postures, checks the
+        resulting *pinch point* (``solve_tool`` positions link6, not the pinch) and reports how far
+        the plan is from the point that was asked for. ``ik.fk`` writes into the model, so the arm's
+        joints are saved and restored around every candidate.
         """
         self.skills._sync(self.arm)
         wanted = np.asarray(target, float)
         tool = tool if tool is not None else _tool_down()
-        seeds = [self.skills.ik.current(self.arm), self.skills.ik.neutral(self.arm)]
+        saved = self.skills.ik.current(self.arm)
+        seeds = [saved, self.skills.ik.neutral(self.arm)]
         seeds += [[value + delta for value in self.skills.ik.neutral(self.arm)]
                   for delta in (0.25, -0.25)]
         best = None
-        for dx, dy in offsets:
-            candidate = wanted + np.array([dx, dy, 0.0])
-            for seed in seeds:
+        try:
+            for dx, dy in offsets:
+                candidate = wanted + np.array([dx, dy, 0.0])
                 target_link6 = self.skills._link6_target(candidate.tolist(), tool)
-                try:
-                    joints, tilt = self.skills.ik.solve_tool(
-                        self.arm, target_link6['p'], target_link6['q'],
-                        max_tilt=TOOL_TILT_CAP, q_init=seed)
-                except Exception:  # noqa: BLE001 - a refused seed is a seed to skip
-                    continue
-                # ``solve_tool`` positions link6; the pinch point is TCP_OFFSET further along the
-                # tool axis, so the check has to undo that offset or every plan reads far off.
-                landed = np.asarray(pose_compose(self.skills.ik.fk(self.arm, joints),
-                                                 {'p': list(TCP_OFFSET),
-                                                  'q': [1.0, 0.0, 0.0, 0.0]})['p'], float)
-                error = float(np.linalg.norm(landed - candidate))
-                if best is None or error < best['errorM']:
-                    best = {'joints': list(joints), 'target': candidate.tolist(),
-                            'landed': landed.tolist(), 'errorM': error,
-                            'tiltRad': float(tilt)}
-                if error <= tolerance:
-                    return best
+                for seed in seeds:
+                    try:
+                        joints, tilt = self.skills.ik.solve_tool(
+                            self.arm, target_link6['p'], target_link6['q'],
+                            max_tilt=TOOL_TILT_CAP, q_init=seed)
+                    except Exception:  # noqa: BLE001 - a refused seed is a seed to skip
+                        continue
+                    landed = np.asarray(pose_compose(self.skills.ik.fk(self.arm, joints),
+                                                     {'p': list(TCP_OFFSET),
+                                                      'q': [1.0, 0.0, 0.0, 0.0]})['p'], float)
+                    self.skills.ik.set_joints(self.arm, saved)
+                    error = float(np.linalg.norm(landed - wanted))
+                    if best is None or error < best['errorM']:
+                        best = {'joints': list(joints), 'target': candidate.tolist(),
+                                'landed': landed.tolist(), 'errorM': error,
+                                'offsetM': float(np.linalg.norm(candidate - wanted)),
+                                'tiltRad': float(tilt)}
+                    if error <= tolerance:
+                        return best
+        finally:
+            self.skills.ik.set_joints(self.arm, saved)
         return best if best is not None else {'joints': None, 'target': wanted.tolist(),
-                                              'landed': None, 'errorM': float('inf')}
+                                              'landed': None, 'errorM': float('inf'),
+                                              'offsetM': 0.0}
 
     def go_planned(self, target, *, tolerance: float = 0.005, settle_s: float = 0.5,
                    iterations: int = 5, tool=None) -> dict:
