@@ -429,3 +429,38 @@ def test_the_base_drives_so_the_arm_works_ahead_of_the_torso():
         assert float(np.linalg.norm(after[:2] - before[:2])) > 0.15, 'the arm moved with the base'
     finally:
         world.stop()
+
+
+def test_the_robot_locates_a_part_from_its_cameras_not_world_state():
+    """The perception channel: a noisy camera reading with a spread, never the true pose."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_wing, building, dining_table
+    from steward.ego.force.perceive import locate
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    wing = airplane_wing().to_dict()
+    wing['id'] = 'w:plane-wing'
+    wing['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, wing]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        for _ in range(200):
+            world.step()
+        sighting = locate(world, 'w:cobot', 'airplane_wing')
+        assert sighting is not None, 'the head camera sees the wing'
+        assert sighting.holes and sighting.holes[0]['id'] == 'mount_0'
+        assert 0.005 < sighting.sigma_m < 0.05, sighting.sigma_m
+        truth = np.asarray(world._entity_pose('w:plane-wing')['p'], float)
+        error = float(np.linalg.norm(np.asarray(sighting.world['p'], float) - truth))
+        assert error < 0.04, f'perceived the wing {error * 1000:.1f} mm from its true pose'
+    finally:
+        world.stop()
