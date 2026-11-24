@@ -194,78 +194,80 @@ class ArmHand:
         return self.tcp()
 
     def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, ferry_m: float = 0.12,
-                   bases=(), watch=None) -> dict:
-        """Carry the bit to a screw head at a clear height, then lower it straight down.
+                   bases=(), watch=None, clear=None, min_clear_m: float = 0.03) -> dict:
+        """Carry the bit to a screw head along a path whose clearance is measured first.
 
-        Two stages, because a tool hanging below the hand cannot both clear the parts and touch
-        them: the *ferry* stage puts the bit ``ferry_m`` above the head at a base where that height
-        is reachable, the traverse happens there, and only then does the chassis settle at a base
-        where the head itself is reachable and the hand lower the bit with no sideways motion left.
+        The bit hangs below the pinch point, so a move that looks fine for the hand can sweep the
+        tool through the parts. Each candidate ferry height is checked with
+        :func:`steward.ego.force.clearance.clear_hand` before anything moves — the first whose
+        approach keeps ``min_clear_m`` between the hand and the parts is executed — and the final
+        descent is vertical and short.
         """
+        from steward.ego.force import clearance as clearance_module
+
         wanted = np.asarray(head, float)
         hang = float(np.asarray(self.tcp(), float)[2] - np.asarray(tip_of(), float)[2])
-        ferry = (wanted + np.array([0.0, 0.0, hang + ferry_m])).tolist()
-        target = (wanted + np.array([0.0, 0.0, hang + gap_m])).tolist()
-        attempts = []
+        attempts: list[dict] = []
+        hand_geoms, part_geoms = (None, None) if clear is None else clear
+
+        def sweep(start, end):
+            return clearance_module.clear_hand(self.sim, self._robot, self._joints, start, end,
+                                               hand_geoms, part_geoms, samples=8)
 
         def mark(label: str) -> None:
             if watch is not None:
                 watch(label, self.tcp(), np.asarray(tip_of(), float))
 
-        # Choose the base before touching anything: moving the chassis carries the whole arm, and a
-        # base move made mid-approach sweeps the hand across the bench and knocks a seated screw out
-        # (a 15 cm jump in one measured run).
-        # Stay where the robot already is when that works: a chassis move costs accuracy even when
-        # it does not knock anything (9 mm became 47 mm in a measured run). Other bases are only
-        # tried when the head is out of reach from here.
-        chosen = None
-        if self.plan_tool(target, tolerance=0.02)['joints'] is not None:
-            mark('start where it stands')
-        else:
-            for base in bases:
-                if self.plan_tool(target, tolerance=0.02)['joints'] is not None:
-                    chosen = base
-                    break
-            mark(f'start base={chosen}')
-            if chosen is not None:
+        heights = (ferry_m, ferry_m + 0.04, ferry_m - 0.03)
+        for base in (None, *bases):
+            if base is not None:
+                self.base_to(float(base[0]), float(base[1]), float(base[2]))
+            for height in heights:
+                ferry = (wanted + np.array([0.0, 0.0, hang + height])).tolist()
+                target = (wanted + np.array([0.0, 0.0, hang + gap_m])).tolist()
+                approach = self.plan_tool(ferry, tolerance=0.02)
+                if approach['joints'] is None:
+                    attempts.append({'base': base, 'height': height, 'stage': 'plan-ferry'})
+                    continue
+                if hand_geoms is not None:
+                    hop = sweep(self.skills.ik.current(self.arm), approach['joints'])
+                    if hop.clearance_m < min_clear_m:
+                        attempts.append({'base': base, 'height': height, 'stage': 'clearance',
+                                         'clearanceM': round(hop.clearance_m, 4)})
+                        continue
+                mark(f'approved base={base} height={height}')
                 try:
                     self.go_planned(ferry, tolerance=0.02, iterations=4)
                 except IkError:
-                    pass
-                self.base_to(float(chosen[0]), float(chosen[1]), float(chosen[2]))
-                mark(f'at base={chosen}')
-        try:
-            self.go_planned(ferry, tolerance=0.02, iterations=5)
-        except IkError:
-            attempts.append({'base': chosen, 'stage': 'ferry'})
-        mark('ferry done')
-        tip = np.asarray(tip_of(), float)
-        lateral = (wanted + np.array([0.0, 0.0, hang + gap_m])) - tip
-        if float(np.linalg.norm(lateral[:2])) > 0.002:
-            tcp = np.asarray(self.tcp(), float)
-            self.move((tcp + np.array([lateral[0], lateral[1], 0.0])).tolist(), step=0.004)
-        mark('lateral done')
-        for _ in range(8):
-            tip = np.asarray(tip_of(), float)
-            error = float(np.linalg.norm(tip - wanted))
-            if error <= 0.010:
-                break
-            deficit = float(tip[2] - (wanted[2] + gap_m))
-            tcp = np.asarray(self.tcp(), float)
-            if deficit > 0.0:
-                self.move((tcp + np.array([0.0, 0.0, -min(deficit, 0.004)])).tolist(), step=0.002)
-                mark('descend step')
-                continue
-            lateral = wanted - tip
-            lateral[2] = 0.0
-            if float(np.linalg.norm(lateral)) > 0.002:
-                self.move((tcp + np.clip(lateral, -0.003, 0.003)).tolist(), step=0.002)
-        tip = np.asarray(tip_of(), float)
-        error = float(np.linalg.norm(tip - wanted))
-        attempts.append({'base': chosen, 'stage': 'head', 'errorM': round(error, 4)})
-        if error <= 0.015:
-            return {'events': ['placed'], 'tip_error_mm': round(error * 1000, 2),
-                    'hangM': round(hang, 4), 'attempts': attempts}
+                    attempts.append({'base': base, 'height': height, 'stage': 'fly-ferry'})
+                    continue
+                tip = np.asarray(tip_of(), float)
+                lateral = (wanted + np.array([0.0, 0.0, hang + gap_m])) - tip
+                if float(np.linalg.norm(lateral[:2])) > 0.002:
+                    tcp = np.asarray(self.tcp(), float)
+                    self.move((tcp + np.array([lateral[0], lateral[1], 0.0])).tolist(), step=0.004)
+                for _ in range(8):
+                    tip = np.asarray(tip_of(), float)
+                    error = float(np.linalg.norm(tip - wanted))
+                    if error <= 0.010:
+                        break
+                    deficit = float(tip[2] - (wanted[2] + gap_m))
+                    tcp = np.asarray(self.tcp(), float)
+                    if deficit > 0.0:
+                        self.move((tcp + np.array([0.0, 0.0, -min(deficit, 0.004)])).tolist(),
+                                  step=0.002)
+                        continue
+                    lateral = wanted - tip
+                    lateral[2] = 0.0
+                    if float(np.linalg.norm(lateral)) > 0.002:
+                        self.move((tcp + np.clip(lateral, -0.003, 0.003)).tolist(), step=0.002)
+                tip = np.asarray(tip_of(), float)
+                error = float(np.linalg.norm(tip - wanted))
+                attempts.append({'base': base, 'height': height, 'stage': 'head',
+                                 'errorM': round(error, 4)})
+                if error <= 0.015:
+                    return {'events': ['placed'], 'tip_error_mm': round(error * 1000, 2),
+                            'hangM': round(hang, 4), 'attempts': attempts}
         return {'events': ['missed'], 'tip_error_mm': round(
             float(np.linalg.norm(np.asarray(tip_of(), float) - wanted)) * 1000, 2),
             'attempts': attempts}
