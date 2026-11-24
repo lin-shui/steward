@@ -21,11 +21,13 @@ Why this instead of planning a path: a positional move that sweeps a tool past a
 where the part is and avoid it. A guarded move that *stops on contact* does not — it may touch the
 part, and when it does the lead clamp makes that a few newtons rather than a shove.
 
-Status: the loop and the detector are ported and run, but the compliant descent of
-``move_until_contact`` does not yet register contact on this arm — the arm sags under its own
-weight when the joints are softened, so the hand reaches the part without the command leading it.
-``ArmHand.press`` covers the same ground with an integrated lead and does register contact; the
-guard's descent has to be brought onto that footing before it replaces anything.
+Status: the loop and the detector are ported and run, and the command now accumulates from the
+pose the primitive started at rather than following the measured pose — with softened joints the
+arm hangs below its command, and a measurement-relative target follows that sag instead of
+compressing the spring. A hand-driven descent over the same scene tracks its command closely
+(1.07 m to 0.995 m for 3.2 cm of command, force ~0); through :meth:`run` the same descent still
+reaches the part with no contact registered, so the loop and a hand-written loop are not yet doing
+the same thing and that difference is the next thing to find.
 """
 
 from __future__ import annotations
@@ -129,10 +131,15 @@ class Guard:
                          'target': self.target.copy()}
                 step, done = controller(state)
                 self.target = self.target + np.asarray(step, float)
-                lead = self.target - pos
-                length = float(np.linalg.norm(lead))
-                if length > lead_cap:
-                    self.target = pos + lead / length * lead_cap
+                # The command accumulates from the pose the primitive started at and is *not*
+                # pulled back to the measured pose: with softened joints the arm hangs below its
+                # command, and a measurement-relative target then simply follows the sag, never
+                # compressing the spring and never producing contact. The travelled distance is
+                # what bounds the command here; ``lead_cap`` bounds how far it may ever lead.
+                travel = self.target - start_pose
+                distance = float(np.linalg.norm(travel))
+                if distance > lead_cap + max_time * self.speed_free:
+                    self.target = start_pose + travel / distance * (lead_cap + max_time * self.speed_free)
                 commanded = self.target - pos
                 hand._command(self.target.tolist())
                 before = pos
