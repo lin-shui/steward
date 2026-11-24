@@ -218,6 +218,24 @@ class ArmHand:
             if watch is not None:
                 watch(label, self.tcp(), np.asarray(tip_of(), float))
 
+        # Lift clear before judging paths: a hand that has just finished an insertion stands a few
+        # millimetres from the work, so a sweep measured from there rejects every candidate.
+        lifted = None
+        if hand_geoms is not None:
+            for rise in (0.15, 0.10, 0.05):
+                tcp_now = np.asarray(self.tcp(), float)
+                try:
+                    self.go_planned([float(tcp_now[0]), float(tcp_now[1]),
+                                     float(tcp_now[2]) + rise], tolerance=0.02, iterations=4)
+                except IkError:
+                    continue
+                gap = clearance_module.at_pose(self.sim, self._robot, self._joints,
+                                               self.skills.ik.current(self.arm), hand_geoms, part_geoms)
+                attempts.append({'stage': 'pre-lift', 'rise': rise, 'clearanceM': round(gap, 4)})
+                if gap >= min_clear_m:
+                    lifted = self.skills.ik.current(self.arm)
+                    break
+            mark('pre-lift done')
         heights = (ferry_m, ferry_m + 0.04, ferry_m - 0.03)
         for base in (None, *bases):
             if base is not None:
@@ -230,7 +248,8 @@ class ArmHand:
                     attempts.append({'base': base, 'height': height, 'stage': 'plan-ferry'})
                     continue
                 if hand_geoms is not None:
-                    hop = sweep(self.skills.ik.current(self.arm), approach['joints'])
+                    hop = sweep(lifted if lifted is not None else self.skills.ik.current(self.arm),
+                                approach['joints'])
                     if hop.clearance_m < min_clear_m:
                         attempts.append({'base': base, 'height': height, 'stage': 'clearance',
                                          'clearanceM': round(hop.clearance_m, 4)})
