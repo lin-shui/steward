@@ -344,7 +344,7 @@ def main(argv=None):
                 def drive(s=screw, h=head):
                     placed = hand.put_bit_on(
                         lambda: feature('powered-driver', DRIVER)['tip'], h,
-                        bases=[(0.43, 0.28, 0.0), (0.23, 0.18, 0.0)])
+                        bases=[(0.34, 0.42, 0.0), (0.43, 0.28, 0.0), (0.23, 0.18, 0.0)])
                     for _ in range(150):
                         sim.step()
                         if STATE_KEY in sim.template.entity(s).state_vars:
