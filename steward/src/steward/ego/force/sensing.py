@@ -168,6 +168,10 @@ class JointWrenchSource:
         solution, *_ = np.linalg.lstsq(full.T, tau, rcond=None)
         return solution
 
+    def wrench(self) -> np.ndarray:
+        """The estimated six-vector at the pinch point: force then torque, world frame."""
+        return self._wrench()
+
     def tare(self) -> float:
         """Record the reading at rest, so the estimate reports only what changes."""
         self.bias_n = self._projected()
