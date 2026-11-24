@@ -215,15 +215,25 @@ class ArmHand:
         # Choose the base before touching anything: moving the chassis carries the whole arm, and a
         # base move made mid-approach sweeps the hand across the bench and knocks a seated screw out
         # (a 15 cm jump in one measured run).
+        # Stay where the robot already is when that works: a chassis move costs accuracy even when
+        # it does not knock anything (9 mm became 47 mm in a measured run). Other bases are only
+        # tried when the head is out of reach from here.
         chosen = None
-        for base in bases:
-            if self.plan_tool(target, tolerance=0.02)['joints'] is not None:
-                chosen = base
-                break
-        mark(f'start base={chosen}')
-        if chosen is not None:
-            self.base_to(float(chosen[0]), float(chosen[1]), float(chosen[2]))
-            mark(f'at base={chosen}')
+        if self.plan_tool(target, tolerance=0.02)['joints'] is not None:
+            mark('start where it stands')
+        else:
+            for base in bases:
+                if self.plan_tool(target, tolerance=0.02)['joints'] is not None:
+                    chosen = base
+                    break
+            mark(f'start base={chosen}')
+            if chosen is not None:
+                try:
+                    self.go_planned(ferry, tolerance=0.02, iterations=4)
+                except IkError:
+                    pass
+                self.base_to(float(chosen[0]), float(chosen[1]), float(chosen[2]))
+                mark(f'at base={chosen}')
         try:
             self.go_planned(ferry, tolerance=0.02, iterations=5)
         except IkError:
