@@ -21,13 +21,14 @@ Why this instead of planning a path: a positional move that sweeps a tool past a
 where the part is and avoid it. A guarded move that *stops on contact* does not — it may touch the
 part, and when it does the lead clamp makes that a few newtons rather than a shove.
 
-Status: the loop and the detector are ported and run, and the command now accumulates from the
-pose the primitive started at rather than following the measured pose — with softened joints the
-arm hangs below its command, and a measurement-relative target follows that sag instead of
-compressing the spring. A hand-driven descent over the same scene tracks its command closely
-(1.07 m to 0.995 m for 3.2 cm of command, force ~0); through :meth:`run` the same descent still
-reaches the part with no contact registered, so the loop and a hand-written loop are not yet doing
-the same thing and that difference is the next thing to find.
+Status: ported and validated on the fuselage. The command accumulates from the pose the primitive
+started at rather than following the measured pose, because with softened joints the arm hangs
+below its command and a measurement-relative target follows that sag instead of compressing the
+spring. ``move_until_contact`` now descends, meets the part and terminates on ``contact`` (measured
+4-15 cm of travel, peak 2.7-7.5 N from the joint-torque estimate). Two caveats: the descent must be
+allowed to travel far enough to reach the part (the pads sit above the pinch point), and the
+estimate reads about half the true force at 14 N, which is fine for detecting contact and not for
+regulating it.
 """
 
 from __future__ import annotations

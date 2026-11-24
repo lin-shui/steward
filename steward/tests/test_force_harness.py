@@ -914,3 +914,47 @@ def test_joint_torques_give_the_flange_wrench_without_a_wrist_sensor():
         assert abs(estimated - truth) < 0.5 * truth, (estimated, truth)
     finally:
         world.stop()
+
+
+def test_a_guarded_approach_ends_on_contact_not_on_a_distance():
+    """The ported ForceHarness primitive: compliant descent, lead-clamped, ends on the contact event."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_fuselage, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits, sensing
+    from steward.ego.force.arm import ArmHand
+    from steward.ego.force.guard import Guard
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage(mass=5.0).to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf, tool_contacts=True)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0),
+                       force=sensing.JointWrenchSource(world, 'w:cobot', 'L', mode='constraint'))
+        hand.grip(True)
+        hand.approach([0.42 + ARM_MOUNT_X, 0.18, bench_top + 0.12], height=0.03)
+        start = float(np.asarray(hand.tcp(), float)[2])
+        guard = Guard(hand=hand, f_contact=0.4, f_cap=20.0)
+        report = guard.move_until_contact([0.0, 0.0, -1.0], max_distance=0.20, f_threshold=0.4)
+        assert report.termination == 'contact', report.to_dict()
+        assert 0.0 < report.travel_m < 0.20
+        assert float(np.asarray(hand.tcp(), float)[2]) < start
+        assert report.peak_force_n < 20.0
+    finally:
+        world.stop()
