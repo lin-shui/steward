@@ -193,56 +193,74 @@ class ArmHand:
         self._wait(settle_s)
         return self.tcp()
 
-    def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, ferry_m: float = 0.12,
-                   clear=None, min_clear_m: float = 0.03) -> dict:
-        """Carry the bit to a screw head as a chain of measured legs, then lower it vertically.
+    def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, clear=None, min_clear_m: float = 0.03,
+                   keep=None, approach_m: float = 0.03, contact_n: float = 0.3,
+                   hold_s: float = 0.4) -> dict:
+        """Bring the bit over a screw head, then down onto it in short guarded steps.
 
-        The bit hangs below the pinch point, so the plan is made for *where the pinch has to be* at
-        each leg: well above the part, then over the head, then the last vertical drop. Each leg is
-        re-planned from the pose actually reached and its clearance is measured before it is flown,
-        which is the difference between a step-by-step aim and a planned path.
+        The tool hangs from the pinch point by a *measured vector*, not a length, and the bit's
+        position depends on the whole posture; so the approach is planned for where the pinch has to
+        be — ``head`` shifted back along that vector. The approach ends ``approach_m`` above the
+        head, and only then does a short vertical descent start, checked every step: a descent that
+        moves the seated screw means the bit is pushing the part, and the stage stops rather than
+        driving sideways.
         """
         wanted = np.asarray(head, float)
         pinch = np.asarray(self.tcp(), float)
-        hang = float(pinch[2] - np.asarray(tip_of(), float)[2])
-        lift = (pinch + np.array([0.0, 0.0, max(ferry_m, 0.10)])).tolist()
-        ferry = (wanted + np.array([0.0, 0.0, hang + ferry_m])).tolist()
-        target = (wanted + np.array([0.0, 0.0, hang + gap_m])).tolist()
-        chain = self.follow_chain([lift, ferry], clear=clear, min_clear_m=min_clear_m)
+        offset = pinch - np.asarray(tip_of(), float)  # where the pinch sits relative to the bit
+        above = wanted + offset + np.array([0.0, 0.0, approach_m])
+        lift = (pinch + np.array([0.0, 0.0, 0.12])).tolist()
+        # Both legs must stay clear: the contact is the separate guarded descent below, so the
+        # approach itself has no reason to pass close to the work.
+        # The last leg ends a few centimetres above the head, so it is allowed to come closer than
+        # the ferry: the parts are right there, and the guarded, force-driven descent follows.
+        # Up, then across at height, then down: one diagonal from the lift to just above the head
+        # passes the parts at head height and brushes whatever stands there.
+        ferry = (wanted + offset + np.array([0.0, 0.0, 0.10])).tolist()
+        chain = self.follow_chain([lift, ferry, above.tolist()], clear=clear,
+                                  min_clear_m=min_clear_m, relax_last=False, last_clear_m=0.005)
         if not chain['ok']:
             return {'events': ['missed'], 'stage': chain['stage'], 'chain': chain,
-                    'tip_error_mm': round(float(np.linalg.norm(np.asarray(tip_of(), float) - wanted))
-                                          * 1000, 2)}
-        # The final leg is vertical on purpose: lateral motion at head height is what drags the bit
-        # across the seated screw.
-        tip = np.asarray(tip_of(), float)
-        lateral = (wanted + np.array([0.0, 0.0, hang + gap_m])) - tip
-        if float(np.linalg.norm(lateral[:2])) > 0.002:
-            tcp = np.asarray(self.tcp(), float)
-            self.move((tcp + np.array([lateral[0], lateral[1], 0.0])).tolist(), step=0.004)
-        for _ in range(24):
+                    'tip_error_mm': round(float(np.linalg.norm(
+                        np.asarray(tip_of(), float) - wanted)) * 1000, 2)}
+        # The descent is driven by the measured force, not by position alone: a contact estimate is
+        # what tells the driver the bit is actually on the head (the hand itself never touches it).
+        if hasattr(self.force, 'tare'):
+            self.force.tare()
+        closed = 0.0
+        disturbed = False
+        contact = 0.0
+        for _ in range(30):
             tip = np.asarray(tip_of(), float)
             error = float(np.linalg.norm(tip - wanted))
-            if error <= 0.010:
+            if error <= gap_m + 0.002:
                 break
-            deficit = float(tip[2] - (wanted[2] + gap_m))
+            contact = float(self.force.measure().force_n or 0.0)
+            if contact >= contact_n:
+                for _ in range(max(1, math.ceil(hold_s / self.tick_s))):
+                    self._step()
+                break
+            if keep is not None and not keep():
+                disturbed = True
+                break
+            step = min(max(float(tip[2] - wanted[2] - gap_m), 0.0), 0.003)
+            if step <= 0.0:
+                break
             tcp = np.asarray(self.tcp(), float)
-            if deficit > 0.0:
-                # The re-grip leaves the bit above the pinch, so the drop can be ten centimetres;
-                # 4 mm steps with a 10-iteration cap used to stop well short of the head.
-                self.move((tcp + np.array([0.0, 0.0, -min(deficit, 0.012)])).tolist(), step=0.003)
-                continue
-            lateral = wanted - tip
-            lateral[2] = 0.0
-            if float(np.linalg.norm(lateral)) > 0.002:
-                self.move((tcp + np.clip(lateral, -0.003, 0.003)).tolist(), step=0.002)
+            self.move((tcp + np.array([0.0, 0.0, -step])).tolist(), step=0.002)
+            closed += step
         tip = np.asarray(tip_of(), float)
         error = float(np.linalg.norm(tip - wanted))
+        if disturbed:
+            return {'events': ['disturbed'], 'chain': chain, 'closedM': round(closed, 4),
+                    'tip_error_mm': round(error * 1000, 2)}
         return {'events': ['placed'] if error <= 0.015 else ['missed'], 'chain': chain,
-                'tip_error_mm': round(error * 1000, 2), 'hangM': round(hang, 4)}
+                'closedM': round(closed, 4), 'contactN': round(contact, 3),
+                'tip_error_mm': round(error * 1000, 2)}
 
     def follow_chain(self, points, *, clear=None, min_clear_m: float = 0.03,
-                     tolerance: float = 0.012, relax_last: bool = True) -> dict:
+                     tolerance: float = 0.012, relax_last: bool = True,
+                     last_clear_m: float | None = None) -> dict:
         """Drive a chain of pinch targets, re-planning each leg from the pose actually reached.
 
         A chain planned once and flown open-loop lands short: the arm is compliant, so each waypoint
@@ -266,7 +284,9 @@ class ArmHand:
                 sweep = clearance_module.clear_hand(self.sim, self._robot, self._joints, start,
                                                     plan['joints'], hand_geoms, part_geoms)
                 gap = sweep.clearance_m
-                if gap < min_clear_m and not (last and relax_last):
+                bound = min_clear_m if not last else (last_clear_m if last_clear_m is not None
+                                                      else min_clear_m)
+                if gap < bound and not (last and relax_last):
                     return {'ok': False, 'stage': 'clearance', 'leg': index,
                             'clearanceM': round(gap, 4), 'record': record}
             try:

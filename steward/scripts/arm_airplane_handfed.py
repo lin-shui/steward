@@ -76,7 +76,7 @@ def main(argv=None):
     from steward.assets.generators import (airplane_fuselage, airplane_landing_gear, airplane_wing,
                                            building, dining_table, electric_screwdriver, toy_screw)
     from steward.ego.cobot_skills import CobotSkills, MotionConfig
-    from steward.ego.force import Limits, clearance, perceive_sam
+    from steward.ego.force import Limits, clearance, perceive_sam, sensing
     from steward.ego.force.sequence import Sequence, Step
     from steward.ego.force.arm import ArmHand
     from steward.math3d import pose_compose, pose_inverse, quat_from_matrix
@@ -138,7 +138,8 @@ def main(argv=None):
                              state=lambda: sim.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
         for _ in range(200):
             sim.step()
-        hand = ArmHand(sim, skills, arm='L', limits=Limits(max_force_n=25.0))
+        hand = ArmHand(sim, skills, arm='L', limits=Limits(max_force_n=25.0),
+                       force=sensing.JointWrenchSource(sim, 'w:cobot', 'L', mode='constraint'))
         upright = sim._entity_pose(BASE)['q']
         held = {'driver': False}
 
@@ -342,15 +343,22 @@ def main(argv=None):
                 head = np.asarray(hole['entry'], float) + axis * 0.022
 
                 def drive(s=screw, h=head):
+                    def keep():
+                        seated = np.asarray(feature('screw', s)['tip'], float)
+                        # "not knocked away", not "exactly where it was": a seated screw settles a
+                        # few millimetres deeper while the bit approaches.
+                        return float(np.linalg.norm(seated - np.asarray(hole['entry'], float))) < 0.010
+
                     placed = hand.put_bit_on(
-                        lambda: feature('powered-driver', DRIVER)['tip'], h,
+                        lambda: feature('powered-driver', DRIVER)['tip'], h, keep=keep,
                         clear=(clearance.hand_geoms(sim, hand._robot, 'L', tool=DRIVER),
                                clearance.part_geoms(sim, [BASE, WING, GEAR, s])))
                     for _ in range(150):
                         sim.step()
                         if STATE_KEY in sim.template.entity(s).state_vars:
                             break
-                    return {'placed': placed, 'gate': None if args.trust else gate(part, s, index),
+                    return {'placed': placed, 'attachedAfter': hand_attached(),
+                            'gate': None if args.trust else gate(part, s, index),
                             'engaged': STATE_KEY in sim.template.entity(s).state_vars}
 
                 steps.append(Step(name=f'drive {screw}', run=drive,
