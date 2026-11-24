@@ -816,3 +816,59 @@ def test_a_sequence_stops_at_the_first_step_whose_condition_fails():
     out = Sequence(name='fasten', steps=[make('insert'), make('drive')]).run()
     assert out['ok'] is True and len(out['record']) == 2
     assert all(entry['ok'] for entry in out['record'])
+
+
+def test_a_low_path_passes_closer_to_the_parts_than_a_high_one():
+    """Clearance is measurable before the move: the hand's height decides how close it sweeps."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_wing, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import clearance
+    from steward.ego.force import Limits
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    wing = airplane_wing().to_dict()
+    wing['id'] = 'w:plane-wing'
+    wing['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, wing]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(100):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        robot_id = hand._robot
+        names = hand._joints
+        fingers = clearance.hand_geoms(world, robot_id, 'L')
+        parts = clearance.part_geoms(world, ['w:plane-wing'])
+        assert fingers and parts
+
+        def joints_for(height):
+            planned = hand.plan_tool([0.79, 0.19, height], tolerance=0.02)
+            assert planned['joints'] is not None, height
+            return planned['joints']
+
+        low = joints_for(1.06)
+        high = joints_for(1.20)
+        low_gap = clearance.at_pose(world, robot_id, names, low, fingers, parts)
+        high_gap = clearance.at_pose(world, robot_id, names, high, fingers, parts)
+        assert high_gap > low_gap, (low_gap, high_gap)
+
+        start = clearance.at_pose(world, robot_id, names, hand.skills.ik.current('L'), fingers, parts)
+        sweep = clearance.clear_hand(world, robot_id, names, hand.skills.ik.current('L'), low,
+                                     fingers, parts, samples=6)
+        assert sweep.clearance_m <= start + 1e-9
+        assert 0.0 <= sweep.at <= 1.0
+    finally:
+        world.stop()
