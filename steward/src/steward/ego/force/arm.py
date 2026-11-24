@@ -196,26 +196,20 @@ class ArmHand:
     def put_bit_on(self, tip_of, head, *, gap_m: float = 0.008, clear=None, min_clear_m: float = 0.03,
                    keep=None, approach_m: float = 0.03, contact_n: float = 0.3,
                    hold_s: float = 0.4) -> dict:
-        """Bring the bit over a screw head, then down onto it in short guarded steps.
+        """Bring the bit over a screw head and lower it there, correcting in bit space.
 
-        The tool hangs from the pinch point by a *measured vector*, not a length, and the bit's
-        position depends on the whole posture; so the approach is planned for where the pinch has to
-        be — ``head`` shifted back along that vector. The approach ends ``approach_m`` above the
-        head, and only then does a short vertical descent start, checked every step: a descent that
-        moves the seated screw means the bit is pushing the part, and the stage stops rather than
-        driving sideways.
+        The tool hangs from the pinch point by a *measured vector*, and that vector turns with the
+        wrist: a plan made for where the pinch must be lands the pinch well but the bit a couple of
+        centimetres away, because the orientation changed on the way. So the approach is planned
+        roughly (up, across at height, down), and then the bit itself is measured and corrected —
+        first at the approach height, then at every descent step, so a wrist turn during the drop
+        does not drag it off the head.
         """
         wanted = np.asarray(head, float)
         pinch = np.asarray(self.tcp(), float)
-        offset = pinch - np.asarray(tip_of(), float)  # where the pinch sits relative to the bit
+        offset = pinch - np.asarray(tip_of(), float)
         above = wanted + offset + np.array([0.0, 0.0, approach_m])
         lift = (pinch + np.array([0.0, 0.0, 0.12])).tolist()
-        # Both legs must stay clear: the contact is the separate guarded descent below, so the
-        # approach itself has no reason to pass close to the work.
-        # The last leg ends a few centimetres above the head, so it is allowed to come closer than
-        # the ferry: the parts are right there, and the guarded, force-driven descent follows.
-        # Up, then across at height, then down: one diagonal from the lift to just above the head
-        # passes the parts at head height and brushes whatever stands there.
         ferry = (wanted + offset + np.array([0.0, 0.0, 0.10])).tolist()
         chain = self.follow_chain([lift, ferry, above.tolist()], clear=clear,
                                   min_clear_m=min_clear_m, relax_last=False, last_clear_m=0.005)
@@ -223,8 +217,15 @@ class ArmHand:
             return {'events': ['missed'], 'stage': chain['stage'], 'chain': chain,
                     'tip_error_mm': round(float(np.linalg.norm(
                         np.asarray(tip_of(), float) - wanted)) * 1000, 2)}
-        # The descent is driven by the measured force, not by position alone: a contact estimate is
-        # what tells the driver the bit is actually on the head (the hand itself never touches it).
+        corrections: list[float] = []
+        for _ in range(6):
+            tip = np.asarray(tip_of(), float)
+            error = (wanted + np.array([0.0, 0.0, approach_m])) - tip
+            corrections.append(round(float(np.linalg.norm(error)), 4))
+            if float(np.linalg.norm(error)) <= 0.005:
+                break
+            tcp = np.asarray(self.tcp(), float)
+            self.move((tcp + np.clip(error, -0.02, 0.02)).tolist(), step=0.003)
         if hasattr(self.force, 'tare'):
             self.force.tare()
         closed = 0.0
@@ -232,8 +233,7 @@ class ArmHand:
         contact = 0.0
         for _ in range(30):
             tip = np.asarray(tip_of(), float)
-            error = float(np.linalg.norm(tip - wanted))
-            if error <= gap_m + 0.002:
+            if float(np.linalg.norm(tip - wanted)) <= gap_m + 0.002:
                 break
             contact = float(self.force.measure().force_n or 0.0)
             if contact >= contact_n:
@@ -243,20 +243,34 @@ class ArmHand:
             if keep is not None and not keep():
                 disturbed = True
                 break
+            lateral = (wanted - tip)[:2]
+            if float(np.linalg.norm(lateral)) > 0.003:
+                tcp = np.asarray(self.tcp(), float)
+                self.move((tcp + np.array([lateral[0] * 0.6, lateral[1] * 0.6, 0.0])).tolist(),
+                          step=0.003)
+                tip = np.asarray(tip_of(), float)
             step = min(max(float(tip[2] - wanted[2] - gap_m), 0.0), 0.003)
             if step <= 0.0:
                 break
             tcp = np.asarray(self.tcp(), float)
             self.move((tcp + np.array([0.0, 0.0, -step])).tolist(), step=0.002)
             closed += step
+        # The drop swings the bit sideways as the wrist turns; correct it once more where it ended.
+        for _ in range(4):
+            tip = np.asarray(tip_of(), float)
+            lateral = (wanted - tip)[:2]
+            if float(np.linalg.norm(lateral)) <= 0.002:
+                break
+            tcp = np.asarray(self.tcp(), float)
+            self.move((tcp + np.array([lateral[0] * 0.7, lateral[1] * 0.7, 0.0])).tolist(),
+                      step=0.002)
         tip = np.asarray(tip_of(), float)
         error = float(np.linalg.norm(tip - wanted))
+        facts = {'chain': chain, 'correctionsM': corrections, 'closedM': round(closed, 4),
+                 'contactN': round(contact, 3), 'tip_error_mm': round(error * 1000, 2)}
         if disturbed:
-            return {'events': ['disturbed'], 'chain': chain, 'closedM': round(closed, 4),
-                    'tip_error_mm': round(error * 1000, 2)}
-        return {'events': ['placed'] if error <= 0.015 else ['missed'], 'chain': chain,
-                'closedM': round(closed, 4), 'contactN': round(contact, 3),
-                'tip_error_mm': round(error * 1000, 2)}
+            return {'events': ['disturbed'], **facts}
+        return {'events': ['placed'] if error <= 0.015 else ['missed'], **facts}
 
     def follow_chain(self, points, *, clear=None, min_clear_m: float = 0.03,
                      tolerance: float = 0.012, relax_last: bool = True,
