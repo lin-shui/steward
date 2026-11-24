@@ -120,6 +120,86 @@ class WristFtSource:
 
 
 @dataclass
+class JointWrenchSource:
+    """Estimate the flange wrench from joint torques: ``w = (Jᵀ)⁺ τ_ext``.
+
+    An arm without a wrist sensor can still report force: the external joint torques are what the
+    actuators deliver minus what the model needs (gravity and Coriolis at low speed), and the
+    pseudo-inverse of the hand Jacobian turns those torques into a wrench at the pinch point. The
+    result is only as good as the model, so a ``tare`` records the reading at rest and is subtracted.
+    """
+
+    sim: object
+    robot: str
+    arm: str
+    axis: Sequence[float] = (0.0, 0.0, -1.0)
+    name: str = field(default='joint-wrench', init=False)
+    bias_n: float = field(default=0.0, init=False)
+    mode: str = 'model'
+    """``model``: external torque = model torque minus actuator torque (what hardware can do).
+    ``constraint``: MuJoCo's joint-space contact reaction, the quantity a torque sensor would see."""
+
+    def _dofs(self) -> list[int]:
+        out = []
+        for index in range(1, 7):
+            jid = _joint(self.sim.model, f'{self.robot}::{self.arm}_joint{index}')
+            out.append(int(self.sim.model.jnt_dofadr[jid]))
+        return out
+
+    def _wrench(self) -> np.ndarray:
+        import mujoco
+
+        model, data = self.sim.model, self.sim.data
+        dofs = self._dofs()
+        if self.mode == 'constraint':
+            tau = np.array([data.qfrc_constraint[dof] for dof in dofs])
+        else:
+            # What hardware can do: the model says what the arm needs, the actuators apply what
+            # they apply, and the difference is what the environment pushes back with.
+            tau = np.array([data.qfrc_bias[dof] - data.qfrc_actuator[dof] for dof in dofs])
+        bodied = self.sim.build.names[self.robot].bodies
+        body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY,
+                                 bodied.get(f'{self.arm}_link6', f'{self.arm}_link6'))
+        pinch = np.asarray(self.sim.grasp_point(self.robot, f'{self.arm}_link6')['p'], float)
+        jacp = np.zeros((3, model.nv))
+        jacr = np.zeros((3, model.nv))
+        mujoco.mj_jac(model, data, jacp, jacr, pinch, body)
+        full = np.vstack([jacp[:, dofs], jacr[:, dofs]])
+        solution, *_ = np.linalg.lstsq(full.T, tau, rcond=None)
+        return solution
+
+    def tare(self) -> float:
+        """Record the reading at rest, so the estimate reports only what changes."""
+        self.bias_n = self._projected()
+        return self.bias_n
+
+    def _projected(self) -> float:
+        direction = np.asarray(self.axis, float)
+        direction = direction / float(np.linalg.norm(direction))
+        return float(abs(self._wrench()[:3] @ direction))
+
+    def measure(self) -> Reading:
+        """The estimated force along ``axis``, minus the tare."""
+        return Reading(force_n=max(0.0, self._projected() - self.bias_n), source=self.name)
+
+    def observe(self, commanded_z: float, measured_z: float) -> None:
+        """Nothing to track: the wrench is read from the joint state."""
+
+    def blocked(self) -> bool:
+        """A wrench source reports force, not stalls."""
+        return False
+
+
+def _joint(model, name: str) -> int:
+    import mujoco
+
+    jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+    if jid < 0:
+        raise KeyError(f'{name} is not a joint of this scene')
+    return jid
+
+
+@dataclass
 class StallSource:
     """Contact inferred from motion: a descent that stops following its command has hit something."""
 

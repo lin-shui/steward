@@ -872,3 +872,45 @@ def test_a_low_path_passes_closer_to_the_parts_than_a_high_one():
         assert 0.0 <= sweep.at <= 1.0
     finally:
         world.stop()
+
+
+def test_joint_torques_give_the_flange_wrench_without_a_wrist_sensor():
+    """w = (J^T)+ tau_ext: the arm reports force from its own joints, validated against the truth."""
+    from steward.assets.cobot import ARM_MOUNT_X, cobot_magic
+    from steward.assets.generators import airplane_fuselage, building, dining_table
+    from steward.ego.cobot_skills import CobotSkills, MotionConfig
+    from steward.ego.force import Limits, sensing
+    from steward.ego.force.arm import ArmHand
+    from steward.scene.fasteners import FastenConfig
+    from steward.world.sim import WorldSim
+
+    bench_top = 0.92
+    room = building(width=4.0, depth=4.0, height=2.6).to_dict()
+    room['id'] = 'w:room'
+    robot = cobot_magic(gripper_collision=True).to_dict()
+    robot['id'] = 'w:cobot'
+    bench = dining_table(width=1.2, depth=0.9, height=bench_top).to_dict()
+    bench['id'] = 'w:bench'
+    bench['pose']['value']['p'] = [0.92 + ARM_MOUNT_X, 0.0, 0.0]
+    fuselage = airplane_fuselage(mass=5.0).to_dict()
+    fuselage['id'] = 'w:plane-fuselage'
+    fuselage['pose']['value']['p'] = [0.42 + ARM_MOUNT_X, 0.18, bench_top]
+    world = WorldSim({'mode': 'world', 'entities': [room, robot, bench, fuselage]},
+                     fasten=FastenConfig(mode='off'), speed=math.inf, tool_contacts=True)
+    try:
+        skills = CobotSkills(command=lambda command: world.command('w:cobot', command),
+                             state=lambda: world.sensors('w:cobot'), config=MotionConfig(tick_s=0.01))
+        for _ in range(200):
+            world.step()
+        hand = ArmHand(world, skills, arm='L', limits=Limits(max_force_n=25.0))
+        source = sensing.JointWrenchSource(world, hand._robot, 'L', mode='constraint')
+        hand.approach([0.42 + ARM_MOUNT_X, 0.18, bench_top + 0.02], height=0.08)
+        hand.grip(True)
+        assert source.measure().force_n < 0.05, 'no contact at rest'
+        hand.press(1.2, travel_m=0.12, seconds=12.0, retreat=False)
+        estimated = source.measure().force_n
+        truth = hand.tip_force()
+        assert truth > 0.5, truth
+        assert abs(estimated - truth) < 0.5 * truth, (estimated, truth)
+    finally:
+        world.stop()
