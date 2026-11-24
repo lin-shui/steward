@@ -21,7 +21,10 @@ Why this instead of planning a path: a positional move that sweeps a tool past a
 where the part is and avoid it. A guarded move that *stops on contact* does not — it may touch the
 part, and when it does the lead clamp makes that a few newtons rather than a shove.
 
-Status: ported and validated on the fuselage. The command accumulates from the pose the primitive
+Status: ported; ``move_until_contact`` is validated on the fuselage, ``search`` and ``hold`` are in
+but not yet validated end to end (a search started from a pose the arm could not reach reported
+``dropped`` on the drive away rather than on a hole, so it needs a reachable start to be judged).
+``move_until_contact`` is validated on the fuselage. The command accumulates from the pose the primitive
 started at rather than following the measured pose, because with softened joints the arm hangs
 below its command and a measurement-relative target follows that sag instead of compressing the
 spring. ``move_until_contact`` now descends, meets the part and terminates on ``contact`` (measured
@@ -33,6 +36,7 @@ regulating it.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -188,6 +192,71 @@ class Guard:
                                contact_force_n=float(np.mean(contact_forces)) if contact_forces else 0.0,
                                travel_m=travelled, pose=np.asarray(hand.tcp(), float).tolist())
         self.last = report
+        return report
+
+    def search(self, normal=(0.0, 0.0, -1.0), radius_max: float = 0.02,
+               pitch: float = 0.004, drop: float = 0.01, hop: float = 0.012,
+               speed: float | None = None) -> ContactReport:
+        """Spiral over the surface looking for a hole, and report the drop when the tool finds it.
+
+        Each sample point is probed gently along the normal; the depth at which the probe meets the
+        surface is remembered, and a probe that sinks clearly deeper than the last one has found an
+        opening (a screw hole, a bore). ``dropped`` is that event — the same signal ForceHarness's
+        search returns, and the one a fastening stage needs instead of aiming at a hole it cannot
+        see.
+        """
+        unit = np.asarray(normal, float)
+        unit = unit / float(np.linalg.norm(unit))
+        axis = np.array([1.0, 0.0, 0.0]) if abs(unit[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        first = axis - np.dot(axis, unit) * unit
+        first = first / float(np.linalg.norm(first))
+        second = np.cross(unit, first)
+        points = [np.zeros(3)]
+        theta, radius = 0.0, 0.0
+        while radius < radius_max:
+            theta += pitch / max(pitch * theta / (2 * math.pi), pitch / 2)
+            radius = pitch * theta / (2 * math.pi)
+            points.append(radius * (math.cos(theta) * first + math.sin(theta) * second))
+        start = np.asarray(self.hand.tcp(), float)
+        lateral_speed = (speed or self.speed_free) * self.hand.tick_s
+        probe_speed = self.speed_near * 0.5 * self.hand.tick_s
+        state = {'i': 0, 'phase': 'up', 'last_contact': 0.0, 'probes': 0, 'dropped': False}
+
+        def controller(sample):
+            advance = float(np.dot(sample['pos'] - start, unit))
+            if advance - state['last_contact'] > drop:
+                state['dropped'] = True
+                return np.zeros(3), True
+            if state['i'] >= len(points):
+                return np.zeros(3), True
+            goal = start + points[state['i']] - unit * hop
+            if state['phase'] == 'up':
+                error = goal - sample['pos']
+                error -= np.dot(error, unit) * unit
+                if float(np.linalg.norm(error)) < 1.5e-3:
+                    state['phase'] = 'down'
+                    return np.zeros(3), False
+                return error / max(float(np.linalg.norm(error)), 1e-9) * min(float(np.linalg.norm(error)),
+                                                                            lateral_speed), False
+            # down: probe until the surface answers, remember where that was, move to the next point
+            force_along = float(np.dot(sample['reaction'], -unit))
+            if force_along >= self.detector.f_contact:
+                state['probes'] += 1
+                state['i'] += 1
+                state['phase'] = 'up'
+                state['last_contact'] = advance
+                return np.zeros(3), False
+            return unit * probe_speed, False
+
+        report = self.run('search',
+                          {'normal': [round(float(v), 3) for v in unit], 'radiusMax': radius_max,
+                           'pitch': pitch, 'drop': drop, 'hop': hop},
+                          controller, len(points) * (2 * hop / max(self.speed_near * 0.5, 1e-6) + 0.5) + 10.0,
+                          stop_on_contact=False, compliant=True, max_lead=0.02)
+        if state['dropped']:
+            report.termination = 'dropped'
+        report.params['probes'] = state['probes']
+        report.params['points'] = len(points)
         return report
 
     def hold(self, seconds: float = 0.5) -> ContactReport:
