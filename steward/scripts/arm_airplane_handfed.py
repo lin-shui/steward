@@ -344,22 +344,21 @@ def main(argv=None):
                 head = np.asarray(hole['entry'], float) + axis * 0.022
 
                 def drive(s=screw, h=head):
-                    """Guard the bit down onto the head, then hold while the gate's dwell runs."""
-                    if not hand.put_bit_on(lambda: feature('powered-driver', DRIVER)['tip'], h,
-                                           clear=(clearance.hand_geoms(sim, hand._robot, 'L', tool=DRIVER),
-                                                  clearance.part_geoms(sim, [BASE, WING, GEAR, s])),
-                                           )['events'] == ['placed']:
-                        pass
-                    # Back off a centimetre first: put_bit_on ends close to the head, and a guarded
-                    # descent that starts already in contact spikes on the stored lead.
-                    tcp = np.asarray(hand.tcp(), float)
-                    hand.go_direct([float(tcp[0]), float(tcp[1]), float(tcp[2]) + 0.015],
-                                   settle_s=0.6)
+                    """Place the bit over the head, search for it if the place missed, then press and hold."""
+                    placed = hand.put_bit_on(
+                        lambda: feature('powered-driver', DRIVER)['tip'], h,
+                        clear=(clearance.hand_geoms(sim, hand._robot, 'L', tool=DRIVER),
+                               clearance.part_geoms(sim, [BASE, WING, GEAR, s])))
                     guard = Guard(hand=hand, f_contact=0.30, f_cap=45.0, speed_near=0.015)
-                    approach = guard.move_until_contact([0.0, 0.0, -1.0], max_distance=0.05,
+                    # Find the surface once, then spiral *on* it: a search is judged against the
+                    # surface it has already touched, so it must not start in the air.
+                    approach = guard.move_until_contact([0.0, 0.0, -1.0], max_distance=0.06,
                                                         f_threshold=0.30)
+                    searched = guard.search([0.0, 0.0, -1.0], radius_max=0.05, pitch=0.006,
+                                            drop=0.008, hop=0.010).to_dict()
                     dwell = guard.hold(1.0)
-                    return {'approach': approach.to_dict(), 'dwell': dwell.to_dict(),
+                    return {'placed': placed, 'searched': searched,
+                            'approach': approach.to_dict(), 'dwell': dwell.to_dict(),
                             'attachedAfter': hand_attached(),
                             'gate': None if args.trust else gate(part, s, index),
                             'engaged': STATE_KEY in sim.template.entity(s).state_vars}

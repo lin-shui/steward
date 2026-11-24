@@ -21,9 +21,11 @@ Why this instead of planning a path: a positional move that sweeps a tool past a
 where the part is and avoid it. A guarded move that *stops on contact* does not — it may touch the
 part, and when it does the lead clamp makes that a few newtons rather than a shove.
 
-Status: ported; ``move_until_contact`` is validated on the fuselage, ``search`` and ``hold`` are in
-but not yet validated end to end (a search started from a pose the arm could not reach reported
-``dropped`` on the drive away rather than on a hole, so it needs a reachable start to be judged).
+Status: ported; ``move_until_contact`` is validated on the fuselage. ``search`` and ``hold`` are in but not yet
+validated end to end: a search is judged against the surface it has already touched, so it must
+start *on* the surface (the drive step now finds the surface first) — and on this tool, whose bit
+hangs 17 cm below the pinch point, its spiral still spends more time manoeuvring the tool than
+looking for the hole.
 ``move_until_contact`` is validated on the fuselage. The command accumulates from the pose the primitive
 started at rather than following the measured pose, because with softened joints the arm hangs
 below its command and a measurement-relative target follows that sag instead of compressing the
@@ -220,11 +222,14 @@ class Guard:
         start = np.asarray(self.hand.tcp(), float)
         lateral_speed = (speed or self.speed_free) * self.hand.tick_s
         probe_speed = self.speed_near * 0.5 * self.hand.tick_s
-        state = {'i': 0, 'phase': 'up', 'last_contact': 0.0, 'probes': 0, 'dropped': False}
+        state = {'i': 0, 'phase': 'up', 'last_contact': None, 'probes': 0, 'dropped': False}
 
         def controller(sample):
             advance = float(np.dot(sample['pos'] - start, unit))
-            if advance - state['last_contact'] > drop:
+            # A drop is judged against the *surface* this search has already found: before the first
+            # probe the tool is still descending towards it, and that descent is not a drop.
+            if (state['last_contact'] is not None
+                    and advance - state['last_contact'] > drop):
                 state['dropped'] = True
                 return np.zeros(3), True
             if state['i'] >= len(points):
