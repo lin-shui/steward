@@ -209,7 +209,18 @@ class ArmHand:
         pinch = np.asarray(self.tcp(), float)
         offset = pinch - np.asarray(tip_of(), float)
         above = wanted + offset + np.array([0.0, 0.0, approach_m])
-        lift = (pinch + np.array([0.0, 0.0, 0.12])).tolist()
+        # The lift has to stay inside the arm's reach: with the tool gripped near its bit the pinch
+        # must work low, and "up 12 cm" can be out of reach from there.
+        lift = None
+        for rise in (0.12, 0.08, 0.05):
+            candidate = (pinch + np.array([0.0, 0.0, rise])).tolist()
+            if self.plan_tool(candidate, tolerance=0.03)['joints'] is not None:
+                lift = candidate
+                break
+        if lift is None:
+            return {'events': ['unreachable'], 'stage': 'lift',
+                    'tip_error_mm': round(float(np.linalg.norm(
+                        np.asarray(tip_of(), float) - wanted)) * 1000, 2)}
         ferry = (wanted + offset + np.array([0.0, 0.0, 0.10])).tolist()
         chain = self.follow_chain([lift, ferry, above.tolist()], clear=clear,
                                   min_clear_m=min_clear_m, relax_last=False, last_clear_m=0.005)
