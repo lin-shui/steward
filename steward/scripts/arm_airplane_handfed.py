@@ -65,7 +65,7 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, default=Path('var/forceharness/arm'))
     parser.add_argument('--seconds', type=float, default=3.0, help='settling window before the goal check')
     parser.add_argument('--trust', action='store_true', help='skip the gate diagnostics')
-    parser.add_argument('--video', action='store_true', help='record the assembly to MP4 and GIF')
+    parser.add_argument('--video', action='store_true', help='record the run to MP4 and GIF')
     parser.add_argument('--video-fps', type=int, default=12, help='playback rate of the recording')
     parser.add_argument('--frame-every', type=float, default=0.10,
                         help='simulated seconds between recorded frames')
@@ -115,6 +115,25 @@ def main(argv=None):
         return {'mode': 'world', 'entities': entities}
 
     sim = WorldSim(scene(), fasten=FastenConfig(mode='driver'), speed=math.inf, tool_contacts=True)
+    frames = None
+    if args.video:
+        frames = args.out / 'frames'
+        frames.mkdir(parents=True, exist_ok=True)
+        for stale in frames.glob('frame-*.jpg'):
+            stale.unlink()
+        camera = {'lookat': [0.80, 0.16, 1.02], 'distance': 0.90, 'azimuth': 200, 'elevation': -28}
+        every = max(1, int(round(args.frame_every / sim.timestep)))
+        counter = {'steps': 0, 'frames': 0}
+
+        def record() -> None:
+            counter['steps'] += 1
+            if counter['steps'] % every:
+                return
+            counter['frames'] += 1
+            (frames / f"frame-{counter['frames']:05d}.jpg").write_bytes(
+                sim.render(camera, width=800, height=600, fmt='jpeg'))
+
+        sim.subscribe_steps(record)
     frames = None
     if args.video:
         frames = args.out / 'frames'
@@ -441,6 +460,8 @@ def main(argv=None):
                                                sim._entity_pose(eid))['p']]
                             for eid in (WING, GEAR)}
         args.out.mkdir(parents=True, exist_ok=True)
+        if frames is not None:
+            encode(args.out, frames, args.video_fps)
         (args.out / 'arm-assembly.json').write_text(json.dumps(facts, ensure_ascii=False, indent=1) + '\n')
         if frames is not None:
             encode(args.out, frames, args.video_fps)

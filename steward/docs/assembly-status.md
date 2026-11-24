@@ -8,7 +8,8 @@
 | 能力 | 关键数字 | 证据 |
 |---|---|---|
 | 夹具路线整机装配 | 4/4 螺丝 engaged，目标 2/2，机翼 `[0.020, 0.006, 0.040]`，起落架 `[0.002, 0.002, 0.000]` | `scripts/arm_airplane.py`，`var/forceharness/arm/arm-assembly.json`（含 22 秒录像） |
-| 机翼手臂上料（抓取→对孔→引导插入） | 插入后距孔口 1.71 / 1.80 mm，轴对齐 1.00，两颗螺丝啮合 | `scripts/arm_airplane_handfed.py`，`tests/test_force_harness.py` 中的引导插入测试 |
+| 机翼手臂上料（抓取→对孔→引导插入） | 插入后距孔口 1.71 / 1.80 mm，轴对齐 1.00（**插入本身**） | `tests/test_force_harness.py` 中的引导插入测试 |
+| 机翼两颗螺丝啮合 | 在提交 `da5c1ad25e` 的实跑中为 2/2；**当前代码未复现**（两次静默运行均 0/2，见 §4.2） | `git show da5c1ad25e` |
 | 引导式插入不推动自由零件 | 起落架位移 0.0 mm，螺丝落点 2.1 mm | `test_a_guided_screw_insertion_does_not_push_a_free_part` |
 | SAM 3.1 真分割感知 | 机翼定位 11.5 mm（σ 15 mm），42k 像素，score 0.93 | `force/perceive_sam.py`，`test_sam_locates_the_wing_from_one_rgbd_frame` |
 | 底盘导航 | 里程计闭环，6 s 内到位（2 s 会差 1.3 cm） | `test_the_base_drives_so_the_arm_works_ahead_of_the_torso` |
@@ -72,6 +73,22 @@ STEP drive  screw-2 stopped: check
 
 也就是说：**刀尖能到位、姿态能摆正，但接近过程中把已坐好的螺丝扫飞了**。原因是工具刀尖悬在夹持点
 下方 7.7 cm，而机翼上方可用的垂直空间只有几厘米——刀尖只能在零件高度附近横移。
+
+## 4.2 当前代码的实跑结果（诚实记录）
+
+`arm_airplane_handfed.py` 在当前树上跑两次（无录像、无任何录制回调）：
+
+| 运行 | 机翼螺丝 | 起落架螺丝 | 目标 |
+|---|---|---|---|
+| 静默 A | **0/2** | 0/2 | 1/2 |
+| 静默 B | **0/2** | 0/2 | 1/2 |
+| 带录像（3 次） | 0/2 | 0/2 | 1/2 |
+
+而带录像和不带录像结果一致，说明**不是录制导致的**：当前的对刀段（守卫 `move_until_contact` +
+`hold`/`search`）在整机里还没有把螺丝啮合上。`da5c1ad25e` 那次 2/2 是旧的对刀实现（`put_bit_on` +
+`put_tool_on`），已被本轮的 ForceHarness 移植替换。
+
+结论：**当前树没有"机翼 2/2 啮合"的行为**；它曾经有过，回退到 `da5c1ad25e` 可以复现。
 
 ## 4. 下一步（按优先级）
 
