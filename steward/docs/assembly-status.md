@@ -52,16 +52,27 @@ STEP drive  screw-2 stopped: check
 已移植：`force/events.py`（contact/stall/slip/resistance_drop/force_cap）、`force/guard.py`
 （lead 累积、事件终止、提前停止时把目标拉回 10% 解除弹簧）。
 
-**尚未对齐**：同一个场景里，手写的下降循环（命令 3.2 cm → 实际 0.995 m、力≈0）与
-`Guard.run` 的行为还不一致；`press`（积分 lead）能建力到 1.09 N，`move_until_contact` 不能。
-下一步就是逐行对齐这两个循环。
+**已对齐并验证**：`move_until_contact` 在机身上报告 `contact`（行程 4–15 cm，峰值 2.7–7.5 N），
+测试锁定；命令改为从起始位姿累积（软关节下手臂低于指令，跟随即永远压不出力）。
+`search` 的"下沉"判定改为只在探到表面之后生效。
 
 ## 4. 下一步（按优先级）
 
-1. **对齐 `Guard.run` 与 `ArmHand.press` 的内循环**，让 `move_until_contact` 在本臂上注册接触；
-2. 移植 `push` 与 `screw`，把对刀段改成 `move_until_contact` → `screw`（不再用几何净空规划）；
-3. 把 `screw` 接到起落架两颗螺丝上，重跑 `arm_airplane_handfed.py`；
-4. 若成功，把默认脚本 `arm_airplane.py` 也切到手臂供料，夹具只保留翻面。
+1. **改工具几何**（首选）：把螺丝刀夹到靠近刀头处（`slide_in_hand` 实测把悬垂从 77 mm 降到
+   43 mm），或对刀段换短探针——这直接消除"手腕转动把刀尖带走 2–3 cm"；
+2. 移植 `push` 与 `screw`，把对刀段改成 `move_until_contact` → `screw`；
+3. 修 `put_bit_on` 每段的 IK 兜底（本轮已加 `unreachable` 分支与 `Step` 的异常记录）；
+4. 若成功，把默认脚本切到手臂供料，夹具只保留翻面。
+
+## 4.1 对刀段的最终测量
+
+| 指标 | 最好结果 | 门控 |
+|---|---|---|
+| 夹持点落点（三段式） | 9–11 mm | — |
+| 刀尖到帽（刀尖空间修正后） | **16.3 mm** | ≤15 mm |
+| 差 | 1.3 mm | — |
+
+再提高修正增益会振荡（实测 18.4 mm 并把手臂甩到 545 mm 外），所以停在 16.3 mm 是可复现的最好值。
 
 ## 5. 已知的物理约束（不是软件问题）
 

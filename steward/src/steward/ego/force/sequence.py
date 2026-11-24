@@ -22,10 +22,18 @@ class Step:
     done: Callable[[dict], bool] = lambda facts: True
 
     def execute(self) -> dict:
-        """Run the step once and report its facts, or the condition that stopped it."""
+        """Run the step once and report its facts, or the condition that stopped it.
+
+        A step that raises is reported like any other stop: an unreachable pose in the middle of an
+        assembly is a fact about the assembly, not a reason for the process to end with a traceback.
+        """
         if not self.ready():
             return {'step': self.name, 'ok': False, 'stopped': 'precondition'}
-        facts = self.run()
+        try:
+            facts = self.run()
+        except Exception as error:  # noqa: BLE001 - the step's failure is the sequence's data
+            return {'step': self.name, 'ok': False, 'stopped': 'error',
+                    'error': f'{type(error).__name__}: {error}'[:300]}
         if not self.done(facts):
             return {'step': self.name, 'ok': False, 'stopped': 'check', 'facts': facts}
         return {'step': self.name, 'ok': True, 'facts': facts}

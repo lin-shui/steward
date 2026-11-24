@@ -218,6 +218,7 @@ class ArmHand:
                     'tip_error_mm': round(float(np.linalg.norm(
                         np.asarray(tip_of(), float) - wanted)) * 1000, 2)}
         corrections: list[float] = []
+        unreachable = None
         for _ in range(6):
             tip = np.asarray(tip_of(), float)
             error = (wanted + np.array([0.0, 0.0, approach_m])) - tip
@@ -225,7 +226,16 @@ class ArmHand:
             if float(np.linalg.norm(error)) <= 0.005:
                 break
             tcp = np.asarray(self.tcp(), float)
-            self.move((tcp + np.clip(error, -0.02, 0.02)).tolist(), step=0.003)
+            try:
+                self.move((tcp + np.clip(error, -0.02, 0.02)).tolist(), step=0.003)
+            except IkError as failure:
+                unreachable = str(failure)[:200]
+                break
+        if unreachable is not None:
+            return {'events': ['unreachable'], 'stage': 'correct', 'chain': chain,
+                    'correctionsM': corrections, 'detail': unreachable,
+                    'tip_error_mm': round(float(np.linalg.norm(
+                        np.asarray(tip_of(), float) - wanted)) * 1000, 2)}
         if hasattr(self.force, 'tare'):
             self.force.tare()
         closed = 0.0

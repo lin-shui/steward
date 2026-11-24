@@ -808,6 +808,13 @@ def test_a_sequence_stops_at_the_first_step_whose_condition_fails():
             return {'name': name}
         return Step(name=name, run=run, ready=lambda: ready, done=lambda facts: done)
 
+    def blows_up():
+        raise RuntimeError('the arm cannot reach that pose')
+
+    out = Sequence(name='fasten', steps=[Step(name='lift', run=blows_up)]).run()
+    assert out['ok'] is False and out['stopped_at']['stopped'] == 'error'
+    assert 'cannot reach' in out['stopped_at']['error']
+
     out = Sequence(name='fasten', steps=[make('insert'), make('drive', done=False),
                                          make('second')]).run()
     assert out['ok'] is False and out['stopped_at']['step'] == 'drive'
