@@ -76,7 +76,7 @@ def main(argv=None):
     from steward.assets.generators import (airplane_fuselage, airplane_landing_gear, airplane_wing,
                                            building, dining_table, electric_screwdriver, toy_screw)
     from steward.ego.cobot_skills import CobotSkills, MotionConfig
-    from steward.ego.force import Limits, perceive_sam
+    from steward.ego.force import Limits, clearance, perceive_sam
     from steward.ego.force.sequence import Sequence, Step
     from steward.ego.force.arm import ArmHand
     from steward.math3d import pose_compose, pose_inverse, quat_from_matrix
@@ -344,7 +344,8 @@ def main(argv=None):
                 def drive(s=screw, h=head):
                     placed = hand.put_bit_on(
                         lambda: feature('powered-driver', DRIVER)['tip'], h,
-                        bases=[(0.34, 0.42, 0.0), (0.43, 0.28, 0.0), (0.23, 0.18, 0.0)])
+                        clear=(clearance.hand_geoms(sim, hand._robot, 'L', tool=DRIVER),
+                               clearance.part_geoms(sim, [BASE, WING, GEAR, s])))
                     for _ in range(150):
                         sim.step()
                         if STATE_KEY in sim.template.entity(s).state_vars:
