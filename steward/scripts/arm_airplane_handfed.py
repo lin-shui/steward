@@ -77,6 +77,7 @@ def main(argv=None):
                                            building, dining_table, electric_screwdriver, toy_screw)
     from steward.ego.cobot_skills import CobotSkills, MotionConfig
     from steward.ego.force import Limits, clearance, perceive_sam, sensing
+    from steward.ego.force.guard import Guard
     from steward.ego.force.sequence import Sequence, Step
     from steward.ego.force.arm import ArmHand
     from steward.math3d import pose_compose, pose_inverse, quat_from_matrix
@@ -343,21 +344,23 @@ def main(argv=None):
                 head = np.asarray(hole['entry'], float) + axis * 0.022
 
                 def drive(s=screw, h=head):
-                    def keep():
-                        seated = np.asarray(feature('screw', s)['tip'], float)
-                        # "not knocked away", not "exactly where it was": a seated screw settles a
-                        # few millimetres deeper while the bit approaches.
-                        return float(np.linalg.norm(seated - np.asarray(hole['entry'], float))) < 0.010
-
-                    placed = hand.put_bit_on(
-                        lambda: feature('powered-driver', DRIVER)['tip'], h, keep=keep,
-                        clear=(clearance.hand_geoms(sim, hand._robot, 'L', tool=DRIVER),
-                               clearance.part_geoms(sim, [BASE, WING, GEAR, s])))
-                    for _ in range(150):
-                        sim.step()
-                        if STATE_KEY in sim.template.entity(s).state_vars:
-                            break
-                    return {'placed': placed, 'attachedAfter': hand_attached(),
+                    """Guard the bit down onto the head, then hold while the gate's dwell runs."""
+                    if not hand.put_bit_on(lambda: feature('powered-driver', DRIVER)['tip'], h,
+                                           clear=(clearance.hand_geoms(sim, hand._robot, 'L', tool=DRIVER),
+                                                  clearance.part_geoms(sim, [BASE, WING, GEAR, s])),
+                                           )['events'] == ['placed']:
+                        pass
+                    # Back off a centimetre first: put_bit_on ends close to the head, and a guarded
+                    # descent that starts already in contact spikes on the stored lead.
+                    tcp = np.asarray(hand.tcp(), float)
+                    hand.go_direct([float(tcp[0]), float(tcp[1]), float(tcp[2]) + 0.015],
+                                   settle_s=0.6)
+                    guard = Guard(hand=hand, f_contact=0.30, f_cap=45.0, speed_near=0.015)
+                    approach = guard.move_until_contact([0.0, 0.0, -1.0], max_distance=0.05,
+                                                        f_threshold=0.30)
+                    dwell = guard.hold(1.0)
+                    return {'approach': approach.to_dict(), 'dwell': dwell.to_dict(),
+                            'attachedAfter': hand_attached(),
                             'gate': None if args.trust else gate(part, s, index),
                             'engaged': STATE_KEY in sim.template.entity(s).state_vars}
 

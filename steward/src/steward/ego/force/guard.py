@@ -190,6 +190,20 @@ class Guard:
         self.last = report
         return report
 
+    def hold(self, seconds: float = 0.5) -> ContactReport:
+        """Keep the current target and wait, reporting what the hand feels while it waits.
+
+        Used after a guarded approach to let a fastener's dwell run (the world's gate needs the bit
+        on the head for a fifth of a second) or to settle a part before the next move.
+        """
+        start = np.asarray(self.hand.tcp(), float)
+
+        def controller(state):
+            return np.zeros(3), state['t'] >= seconds
+
+        return self.run('hold', {'seconds': seconds}, controller, seconds + 1.0,
+                        stop_on_contact=False, compliant=False)
+
     def move_until_contact(self, direction, max_distance: float = 0.1,
                            f_threshold: float | None = None,
                            speed: float | None = None) -> ContactReport:
