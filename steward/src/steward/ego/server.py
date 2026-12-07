@@ -18,7 +18,9 @@ from steward.assembly_profile import enabled as _assembly_enabled
 
 from concurrent.futures import CancelledError
 
+from steward.ego.identity import EgoIdentity
 from steward.ego.runtime import EgoRuntime
+from steward.ego.skill_catalog import PUBLIC_SKILLS
 if _assembly_enabled():
     from steward.ego.public import public_json
 from steward.net import NO_CONTENT, CancellableHandler, HttpError, JsonServer
@@ -38,7 +40,9 @@ UNRECORDED = frozenset({
 })
 
 
-def ego_api(runtime: EgoRuntime, port: int = 0, bind_wait_s: float = 0.0) -> JsonServer:
+def ego_api(runtime: EgoRuntime, port: int = 0, bind_wait_s: float = 0.0, *,
+            robot_identity: dict | None = None) -> JsonServer:
+    """Serve an Ego Runtime and advertise its capabilities when its robot identity is known."""
     def guarded(route, fn):
         def wrapped(q, b):
             try:
@@ -74,10 +78,20 @@ def ego_api(runtime: EgoRuntime, port: int = 0, bind_wait_s: float = 0.0) -> Jso
         return guarded(match_route, run)(q, b)
 
     handlers[match_route] = CancellableHandler(match)
+    if robot_identity is not None:
+        model = runtime.estimator.robot_model
+        sensors = {sensor["id"] for link in model["body"]["links"] for sensor in link.get("sensors", [])}
+        identity = EgoIdentity.create(robot_identity["robotId"], robot_identity["embodiment"],
+                                      skills=tuple(s for s in PUBLIC_SKILLS
+                                                   if not (runtime.fixed_base and s in ("navigate", "look_around"))),
+                                      arms=runtime.selectable_arms, fixed_base=runtime.fixed_base,
+                                      fixed_heading=getattr(runtime, "fixed_heading", False),
+                                      head_recording="head_camera" in sensors and ("POST", "/ego/rgb/record/start") in routes,
+                                      prediction=("POST", "/ego/predict") in routes)
+        identity.add_routes(handlers)
     if _assembly_enabled():
         import json
         import sys
-        from steward.ego.skill_catalog import PUBLIC_SKILLS
         print('STEWARD_EGO_INTERFACE ' + json.dumps({
             'profile': 'toy', 'module': __file__,
             'runtimeModule': sys.modules[EgoRuntime.__module__].__file__,

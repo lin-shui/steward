@@ -1,0 +1,96 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_compact_visible_chunks",
+ "ir_kernel": "robocasa_batch_compact_visible_chunks",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 3,
+ "params": [
+  {
+   "name": "scratch",
+   "ir_name": "scratch",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    256
+   ],
+   "output": false
+  },
+  {
+   "name": "counts",
+   "ir_name": "counts",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "chunks",
+   "ir_name": "chunks",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "chunk_capacity"
+   ],
+   "output": true
+  },
+  {
+   "name": "extent",
+   "ir_name": "extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "group_count",
+   "ir_name": "group_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "chunk_capacity",
+   "ir_name": "chunk_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "chunks",
+  "extent"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 100,
+ "files": [
+  "robocasa_batch_compact_visible_chunks.cpp",
+  "robocasa_batch_compact_visible_chunks_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_compact_visible_chunks.cpp"
+}

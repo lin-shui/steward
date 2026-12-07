@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -7,10 +8,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from steward.assembly_profile import enabled
 from steward.authoring.service import AuthoringService, build_default_kitchen
 
 
+TESTS_DIR = Path(__file__).resolve().parent
+ASSEMBLY_TESTS = frozenset(json.loads((TESTS_DIR / "assembly_profile_tests.json").read_text(encoding="utf-8")))
+CORE_TESTS = json.loads((TESTS_DIR / "core_tests.json").read_text(encoding="utf-8"))
+
+
 def pytest_addoption(parser):
+    parser.addoption("--steward-suite", choices=("core", "toy", "extensions"),
+                     help="select a Steward CI test suite")
     group = parser.getgroup("Steward localization")
     group.addoption("--localization-experiment", action="store_true", help="enable odometry drift and localization feedback")
     group.addoption("--odom-drift", action="store_true", help="inject cumulative odometry drift into test worlds")
@@ -18,6 +27,54 @@ def pytest_addoption(parser):
     group.addoption("--localization-config", help="TOML used by opted-in localization feedback")
     group.addoption("--localization-mask-source", choices=("simulation", "sam"), default="simulation",
                     help="semantic input for opted-in localization feedback (default: simulation)")
+
+
+def pytest_configure(config):
+    suite = config.getoption("--steward-suite")
+    if suite and enabled() != (suite == "toy"):
+        profile = "toy" if suite == "toy" else "off"
+        raise pytest.UsageError(f"--steward-suite={suite} requires STEWARD_ASSEMBLY_PROFILE={profile}")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    suite = config.getoption("--steward-suite")
+    if suite is None:
+        return
+    selected, deselected = [], []
+    remaining_core = {
+        (file, case)
+        for file, cases in CORE_TESTS.items() if file.startswith("test_")
+        for case in ([None] if cases is None else cases)
+    }
+    for item in items:
+        file = item.path.name
+        case = item.nodeid.split("::", 1)[1].split("[", 1)[0]
+        cases = CORE_TESTS.get(file, ())
+        target = "extensions"
+        if item.get_closest_marker("steward_extension") is None:
+            if file in ASSEMBLY_TESTS:
+                target = "toy"
+            elif cases is None or case in cases:
+                target = "core"
+                remaining_core.discard((file, None if cases is None else case))
+        (selected if target == suite else deselected).append(item)
+    if suite == "core" and len(config.args) == 1:
+        collected_root = (config.invocation_params.dir / config.args[0]).resolve()
+        if collected_root == TESTS_DIR and remaining_core:
+            missing = sorted(f"{file}::{case}" if case else file for file, case in remaining_core)
+            raise pytest.UsageError("Missing Steward core tests: " + ", ".join(missing))
+    items[:] = selected
+    config.hook.pytest_deselected(items=deselected)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if exitstatus != pytest.ExitCode.OK or session.config.getoption("--steward-suite") not in ("core", "toy"):
+        return
+    terminal = session.config.pluginmanager.get_plugin("terminalreporter")
+    if any(terminal.stats.get(outcome) for outcome in ("skipped", "xfailed", "xpassed")):
+        terminal.write_line("Every selected Steward core test must pass without skipping or xfail.", red=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(autouse=True)
@@ -105,14 +162,13 @@ def kitchen_scene(kitchen_root) -> dict:
 def pytest_ignore_collect(collection_path, config):
     """Collect assembly extension tests only with their process profile enabled.
 
-    The tests import profile-specific classes and functions, so selection must
-    happen before module imports rather than marking already collected items.
+    Suite-specific module selection prevents unrelated test imports during collection.
     """
-    import json
-    from pathlib import Path
-    from steward.assembly_profile import enabled
-
-    if enabled():
-        return None
-    files = set(json.loads(Path(__file__).with_name("assembly_profile_tests.json").read_text()))
-    return True if collection_path.name in files else None
+    name = collection_path.name
+    if collection_path.match("test_*.py"):
+        suite = config.getoption("--steward-suite")
+        if suite == "core" and name not in CORE_TESTS:
+            return True
+        if suite == "toy" and name not in ASSEMBLY_TESTS:
+            return True
+    return True if name in ASSEMBLY_TESTS and not enabled() else None

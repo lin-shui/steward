@@ -1,0 +1,15 @@
+# Local runtimes and experiment outputs
+/.runtime/
+/.venv/
+/out/
+
+# Python builds and caches
+/build/
+/dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# In-place AscendC build output
+/src/proxy2real_render/custom_op/project/build_out/

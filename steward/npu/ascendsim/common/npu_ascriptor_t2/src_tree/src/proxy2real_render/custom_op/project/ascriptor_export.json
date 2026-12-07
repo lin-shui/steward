@@ -1,0 +1,28 @@
+{
+  "ascriptor": {
+    "version": "0.6.0.dev0",
+    "revision": "8222cd1"
+  },
+  "device": "b3",
+  "compute_unit": "ascend910b",
+  "compile_options": [
+    "-ffp-contract=off"
+  ],
+  "source_sha256": {
+    "batch_dsl.py": "82e85aea711cf20ba04f40d425296c0fa25c7a16e2f539c1a8ba2aaf6941a3c8",
+    "export_ascendc.py": "d31b3cf2d9b6aecbcab67aeb54d519d366abdebcc44385b953d07124525df25a",
+    "layout.py": "ab4ca1b6be36a2d3cc893212bd4c2516c085e25db6c0fd5dc35efa8ee095a1c1",
+    "stage01_vertex_transform/dsl.py": "66e92674538f2910c33af3bdc4515bcec7f2105aecccc1345255f0b91bac2820",
+    "stage02_chunk_cull/dsl.py": "cb5ed6cf0f9b0e6af6669f0d14d334524f663d03a7d9ef28c5f0488ccb9d1cec",
+    "stage03_clip_project/dsl.py": "5e5272ba62f6476c0475078e1364ecdbb0cb681c8032459a44bef00cca23123f",
+    "stage04_row_spans/dsl.py": "0980fda4ab4e1e4dbef1e20e85323218eb349468fb385641f04b02ec9b8bfbeb",
+    "stage05_tile_binning/dsl.py": "58943ffb4a2b07b9cbfabc0392d465c869276696a37dcd6d68419ac3916d6e09",
+    "stage06_tile_raster/dsl.py": "064c1d7cae1deb8b80a0e944b16e8c62263748dc503c517b8e75f8411b7e145a",
+    "stage07_shade_prepare/dsl.py": "78516c69f9cd2ccfb942ab36f24e366cf1886aeb2b274c216c6a0a61c85abda4",
+    "stage08_texture_lod/dsl.py": "d33269a941d803d686f70c18e731bbf97ede70dcb42b49c5da3b578058588b25",
+    "stage09_texture_sample/calvin.py": "6032f595ec04100cea0938aacd81a3a9cba2b2039714ad5448c946e8d4bf3f11",
+    "stage09_texture_sample/dsl.py": "aa9444d70e50cd93311375304b87fc50fbea8f5f7485527714377622bd2a34e4",
+    "stage09_texture_sample/robotwin.py": "b15017cab1cfdea10167a57386b49e3955b86736941072c80b9b264d1dfbfde5",
+    "stage09_texture_sample/sapien.py": "1427ccf1efd74ab8e4f4df6d14613e4f2e959d8235f7712f2b064cc7c0bcefd2"
+  }
+}

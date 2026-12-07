@@ -39,7 +39,10 @@ from steward.glrender import close_renderer, encode_image, free_camera
 from steward.math3d import matrix_from_quat, pose_compose, pose_inverse, quat_from_yaw, quat_mul, quat_normalize, yaw_from_quat
 from steward.scene.extent import entity_body_ids, entity_obb
 from steward.scene.fasteners import FastenConfig
+from steward.world.episode_goal import KIND as EPISODE_CHECKS, EpisodeGoal
+from steward.world.cleaning import SurfaceCleaning
 from steward.world.fastening import Fastening
+from steward.world.goals import evaluate as evaluate_goal
 if _assembly_enabled():
     from steward.world.support_fixture import SupportFixture, enabled_from_env, reserve as reserve_support_fixtures
     from steward.scene.mjcf import FINGER_DISPLAY_TAG, MjcfBuild, build_mjcf
@@ -293,7 +296,7 @@ class WorldSim:
                      perception: PerceptionConfig | None = None, grasp: GraspConfig | None = None,
                      overview_camera: dict | None = None, freeze_idle: bool = False, appearance: str = "flat",
                      fasten: FastenConfig | None = None, support_fixture: bool | None = None,
-                     tool_contacts: bool = False):
+                     goal: dict | None = None, tool_contacts: bool = False):
             self._initial_scene = copy.deepcopy(scene)
             self.timestep = timestep
             self.speed = speed
@@ -323,11 +326,12 @@ class WorldSim:
             self._realsegs: dict = {}  # robot id -> world.realseg.RealSegmenter, when enabled
             self._step_listeners = []
             self._load(self._initial_scene)
+            self._start_goal(goal)
     else:
         def __init__(self, scene: dict, *, timestep: float = 0.002, speed: float = 1.0, seed: int = 0,
                      perception: PerceptionConfig | None = None, grasp: GraspConfig | None = None,
                      overview_camera: dict | None = None, freeze_idle: bool = False, appearance: str = "flat",
-                     fasten: FastenConfig | None = None, tool_contacts: bool = False):
+                     fasten: FastenConfig | None = None, goal: dict | None = None, tool_contacts: bool = False):
             self._initial_scene = copy.deepcopy(scene)
             self.timestep = timestep
             self.speed = speed
@@ -355,6 +359,24 @@ class WorldSim:
             self._realsegs: dict = {}  # robot id -> world.realseg.RealSegmenter, when enabled
             self._step_listeners = []
             self._load(self._initial_scene)
+            self._start_goal(goal)
+
+    def _start_goal(self, goal: dict | None) -> None:
+        self.subscribe_steps(self._step_cleaning)
+        self._goal = goal
+        self._episode_goal = EpisodeGoal(goal, self) if goal and goal.get("kind") == EPISODE_CHECKS else None
+        if self._episode_goal is not None:
+            self.subscribe_steps(self._episode_goal.sample)
+
+    def _step_cleaning(self) -> None:
+        self.cleaning.step()
+
+    def goal_progress(self) -> dict | None:
+        """Return World-side scoring for this episode, or None when it has no goal."""
+        with self.lock:
+            if self._episode_goal is not None:
+                return self._episode_goal.report()
+            return evaluate_goal(self._goal, self._entity_pose) if self._goal is not None else None
 
     # ------------------------------------------------------------------ setup
     def _load(self, scene_dict: dict) -> None:
@@ -376,6 +398,7 @@ class WorldSim:
         self._holds: dict[str, _Hold] = {}
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
         self._index_bodies()
+        self.cleaning = SurfaceCleaning(self, HIDDEN_GROUP)
         if _assembly_enabled():
             self._index_finger_display()
         self._fastening = Fastening(self)
@@ -481,6 +504,8 @@ class WorldSim:
         with self.lock:
             self._load(copy.deepcopy(self._initial_scene))
             self.events = [{"t": 0.0, "type": "episode/reset"}]
+            if self._episode_goal is not None:
+                self._episode_goal.reset()
 
     # -------------------------------------------------------------- mirroring
     def joint_state(self) -> dict[str, list[float]]:
@@ -737,6 +762,7 @@ class WorldSim:
                 self.data.ctrl[a] = ctrl[name]
         self.data.time = sim_time
         self._index_bodies()
+        self.cleaning.rebind()
         if _assembly_enabled():
             self._index_finger_display()
         self._fastening = Fastening(self)
@@ -1167,7 +1193,8 @@ class WorldSim:
             self._support_fixture.detach(best)
         g.rel = pose_compose(pose_inverse(self.gripper_pose(rs.entity_id, gripper_link)), obj_pose)
         self._suspend_contacts(rs, g)
-        self.events.append({"t": self.time, "type": "grasp/attach", "robot": rs.entity_id, "entity": best})
+        self.events.append({"t": self.time, "type": "grasp/attach", "robot": rs.entity_id, "entity": best,
+                            "gripper": gripper_link, "baseYaw": yaw_from_quat(self._entity_pose(rs.entity_id)["q"])})
 
     def _suspend_contacts(self, rs: _RobotState, g: _GripState) -> None:
         """A carried object moves with the gripper and stops colliding, so it never snags on what it
@@ -1386,6 +1413,15 @@ class WorldSim:
                     body_pose = {"p": self.data.xpos[bid].tolist(), "q": self.data.xquat[bid].tolist()}
                     return pose_compose(body_pose, sensor["mount"]), sensor
         raise KeyError(f"robot {robot_id} has no sensor {sensor_id!r}")
+
+    def primary_camera_sees(self, robot_id: str, entity_id: str) -> bool:
+        """Whether a target is geometrically visible from the primary camera, without sampling noise."""
+        camera, sensor = self.camera_pose(robot_id)
+        half_h, half_v = self._camera_frustum(sensor)
+        names = self.build.names[entity_id]
+        bounds = entity_obb(self.model, self.data, names)
+        return self._visible(bounds, pose_inverse(camera), np.asarray(camera["p"]), half_h, half_v,
+                             self._root_body(robot_id), set(entity_body_ids(self.model, names)))
 
     def sensors(self, robot_id: str) -> dict:
         """One sensor frame for a robot: odometry, joint encoders, gripper, its cameras and, without
@@ -1681,13 +1717,17 @@ class WorldSim:
         rgba = self.model.geom_rgba[big]
         return color_name(rgba), float(rgba[3])
 
-    def _detections(self, robot_id: str, cam_pose: dict, sensor: dict, seen: set, rng: np.random.Generator) -> list[dict]:
-        """Detections of one camera, skipping the parts in ``seen`` and adding those it reports."""
-        p = self.perception
+    @staticmethod
+    def _camera_frustum(sensor: dict) -> tuple[float, float]:
         fovy = math.radians(sensor["intrinsics"]["fovy"])
         aspect = sensor["intrinsics"]["width"] / sensor["intrinsics"]["height"]
         half_v = fovy / 2
-        half_h = math.atan(math.tan(half_v) * aspect)
+        return math.atan(math.tan(half_v) * aspect), half_v
+
+    def _detections(self, robot_id: str, cam_pose: dict, sensor: dict, seen: set, rng: np.random.Generator) -> list[dict]:
+        """Detections of one camera, skipping the parts in ``seen`` and adding those it reports."""
+        p = self.perception
+        half_h, half_v = self._camera_frustum(sensor)
         cam_inv = pose_inverse(cam_pose)
         cam_p = np.asarray(cam_pose["p"])
         robot_base = self._root_body(robot_id)

@@ -146,14 +146,16 @@ test('safety policy denies skill_run without a receipt, with an unknown one, or 
   assert.equal(receiptDenial(receipts.ok, 0.05), 'receipt ok has risk 0.1 above the limit 0.05: ')
 })
 
-test('ego_predict passes a placing heading, a flip and a clearance; pour is a skill', async () => {
+test('ego_predict forwards placement options and both endpoints of a wipe', async () => {
   const ego = fakeEgo()
   const predict = tool(egoTools(ego), 'ego_predict')
   await predict.execute({ skill: 'place', on: 'e:4', offset: [0.1, 0], yaw: 1.5, flip: true, clearance: 0 }, exec('ego_predict'))
   await predict.execute({ skill: 'pour', on: 'e:4' }, exec('ego_predict'))
+  await predict.execute({ skill: 'wipe', on: 'e:4', offset: [-0.3, 0.1], endOffset: [-0.1, 0.1] }, exec('ego_predict'))
   assert.deepEqual(ego.calls, [
     ['predict', 'place', { on: 'e:4', offset: [0.1, 0], yaw: 1.5, flip: true, clearance: 0 }],
     ['predict', 'pour', { on: 'e:4' }],
+    ['predict', 'wipe', { on: 'e:4', offset: [-0.3, 0.1], endOffset: [-0.1, 0.1] }],
   ])
 })
 

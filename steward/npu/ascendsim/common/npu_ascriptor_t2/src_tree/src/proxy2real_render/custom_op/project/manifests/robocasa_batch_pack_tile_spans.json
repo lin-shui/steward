@@ -1,0 +1,199 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_pack_tile_spans",
+ "ir_kernel": "robocasa_batch_pack_tile_spans",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "entries",
+   "ir_name": "entries",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "entry_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "slot_geometry",
+   "ir_name": "slot_geometry",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    11,
+    "slot_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "slot_info",
+   "ir_name": "slot_info",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "slot_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "ranges_flat",
+   "ir_name": "ranges_flat",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    "range_elements"
+   ],
+   "output": false
+  },
+  {
+   "name": "entry_extent",
+   "ir_name": "entry_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "directory",
+   "ir_name": "directory",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "index_blocks",
+    "row_pitch"
+   ],
+   "output": false
+  },
+  {
+   "name": "entry_lanes",
+   "ir_name": "entry_lanes",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "index_blocks",
+    512
+   ],
+   "output": false
+  },
+  {
+   "name": "geometry",
+   "ir_name": "geometry",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    "geometry_rows",
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "span_meta",
+   "ir_name": "span_meta",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "span_rows",
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "entry_capacity",
+   "ir_name": "entry_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "slot_capacity",
+   "ir_name": "slot_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "index_blocks",
+   "ir_name": "index_blocks",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "row_pitch",
+   "ir_name": "row_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "tiles_x",
+   "ir_name": "tiles_x",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "tile_count",
+   "ir_name": "tile_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "geometry_rows",
+   "ir_name": "geometry_rows",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "span_rows",
+   "ir_name": "span_rows",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "range_elements",
+   "ir_name": "range_elements",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "geometry",
+  "span_meta"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 676,
+ "files": [
+  "robocasa_batch_pack_tile_spans.cpp",
+  "robocasa_batch_pack_tile_spans_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_pack_tile_spans.cpp"
+}

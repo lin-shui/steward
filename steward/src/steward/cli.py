@@ -3,10 +3,13 @@
     steward build-kitchen            generate, validate and publish the Phase 0 kitchen
     steward build-toy-assembly       two tables of disassembled airplane and car toys with screws
     steward build-screw-board        table with a four-hole board, four screws, and a screwdriver
+    steward import-mjcf              import a LIBERO/RoboCasa-style MJCF object into the asset library
+    steward compose-scene            compose a scene (and optionally a scenario) from library assets
     steward world                    run WSim + Observer + WCA + robot ports
     steward ego                      run the mobile robot's Ego Runtime + Ego API
     steward cobot-ego                run the Cobot Magic twin's Ego Runtime + Ego API (+ its scripted mission)
     steward up                       run the world, and each robot's Ego Runtime in a process of its body's kind
+    steward batch                    run dataset splits with bounded process concurrency
     steward demo                     scripted "cup to table" mission, checked against World State
     steward shuttle                  carry objects around table → cabinet → sideboard, step by step
     steward chores                   sort tableware, stack it on the sideboard, swap drawer contents; repeat
@@ -28,6 +31,7 @@ import time
 from pathlib import Path
 
 from steward.embodiments import EMBODIMENTS
+from steward.net import HttpError
 from steward.phases import LATEST_PHASE, PHASES, load_misnames
 from steward.world.chat import TURN_BUDGET_S
 
@@ -105,6 +109,53 @@ def cmd_import_usd(args) -> int:
     return 0
 
 
+def cmd_import_mjcf(args) -> int:
+    """Import an MJCF object and publish it to the data root's asset library."""
+    from steward.assets.mjcf_object import MjcfImportError, import_mjcf_object
+    from steward.authoring.service import AuthoringService
+
+    if not args.name or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in args.name):
+        raise SystemExit("import-mjcf: name must contain only letters, digits, hyphens and underscores")
+    root = Path(args.root).resolve()
+    service = AuthoringService(root)
+    try:
+        service.library.get(args.name)
+    except KeyError:
+        pass  # A new name is the only accepted case.
+    else:
+        raise SystemExit(f"import-mjcf: asset {args.name!r} already exists; choose a new --name")
+    try:
+        report = import_mjcf_object(Path(args.source), root / "imports" / args.name, category=args.category,
+                                    mass=args.mass, affordances=args.affordance or ["graspable"],
+                                    friction=args.friction, attribution=args.attribution, license=args.license)
+    except MjcfImportError as exc:
+        raise SystemExit(f"import-mjcf: {exc}") from exc
+    template = json.loads(Path(report["template"]).read_text(encoding="utf-8"))
+    meta = {"importer": "import-mjcf", "source": report["source"], "sha256": report["sha256"],
+            "attribution": args.attribution, "license": args.license, "report": str(root / "imports" / args.name / "report.json")}
+    published = service.publish_asset(args.name, template, meta=meta)
+    print(json.dumps(report | {"name": args.name, "version": published["version"], "previews": published["previews"]},
+                     indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_compose_scene(args) -> int:
+    """Compose a scene from library assets and, when the spec names robots, save its scenario."""
+    from steward.authoring.service import AuthoringError, AuthoringService
+
+    spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+    scenario = spec.pop("scenario", None)
+    service = AuthoringService(Path(args.root).resolve())
+    try:
+        result = service.compose_scene(spec)
+        if scenario is not None:
+            result["scenario"] = service.save_scenario({"name": spec["name"], "scene": spec["name"], **scenario})
+    except (AuthoringError, KeyError) as exc:
+        raise SystemExit(f"compose-scene: {exc}") from exc
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_build_kitchen(args) -> int:
     from steward.authoring.service import AuthoringService, build_default_kitchen
 
@@ -146,6 +197,7 @@ def _host(args, run_dir: Path, start: bool = True):
                        campaigns=getattr(args, "campaign", None),
                        dispatch_task=getattr(args, "dispatch_task", False),
                        odom_drift=getattr(args, "odom_drift", False),
+                       appearance=getattr(args, "appearance", "flat"),
                        misnames=load_misnames(args.misnames_config) if getattr(args, "misnames_config", "") else None)
     return host.start() if start else host
 
@@ -181,7 +233,7 @@ def _require_free(ports: dict[str, int]) -> None:
 
 def _chat_config(args):
     """Operator chat for the console: the steward-local DSH launcher, the World Harness home and
-    the robot's Ego Harness home. ``steward up`` fills in its own Ego API address after start."""
+    the robot's Ego Harness home. The host binds the Ego API after checking its identity."""
     from steward.world.chat import ChatConfig
 
     world, robot = getattr(args, "world_harness", None), getattr(args, "robot_harness", None)
@@ -192,23 +244,34 @@ def _chat_config(args):
     _dsh = _dsh_bin / ("dsh.CMD" if os.name == "nt" and (_dsh_bin / "dsh.CMD").exists() else "dsh")
     return ChatConfig(dsh=_dsh, cwd=STEWARD_DIR,
                       env_file=STEWARD_DIR / ".env", world_home=Path(world) if world else None,
-                      robot_home=Path(robot) if robot else None, ego_api=getattr(args, "ego_api", None),
+                      robot_home=Path(robot) if robot else None,
                       timeout_s=getattr(args, "turn_budget_s", TURN_BUDGET_S))
 
 
 def cmd_world(args) -> int:
     run_dir = Path(args.root) / "runs" / time.strftime("%Y%m%d-%H%M%S")
     host = _host(args, run_dir)
+    stop_discovery = threading.Event()
+
+    def discover_ego() -> None:
+        last_error = None
+        while not stop_discovery.is_set():
+            try:
+                host.refresh_external_ego_api(args.ego_api)
+            except (HttpError, OSError) as error:
+                message = str(error)
+                if message != last_error:
+                    print(f"steward world: waiting for Ego API: {message}", file=sys.stderr, flush=True)
+                last_error = message
+            else:
+                last_error = None
+            stop_discovery.wait(1)
+
     if args.ego_api:
-        # Whatever body this scenario has: its robots are the scenario's, not a fixed id.
-        robot = next(iter(host.scenario["robots"]), None)
-        if robot is None:
-            raise SystemExit("steward world: the scenario has no robots, so there is no robot to attach an Ego API to")
-        host.attach_ego_api(robot, args.ego_api,
-                            skills=EMBODIMENTS[host.embodiments[robot]["id"]]["skills"] if host.embodiments[robot]["registered"] else False)
+        threading.Thread(target=discover_ego, name="external-ego-discovery", daemon=True).start()
     print(json.dumps({"console": f"{host.wca.url}/console", "wca": host.wca.url, "robots": {k: v.url for k, v in host.robot_servers.items()},
                       "runDir": str(run_dir)}), flush=True)
-    _wait_forever([host.stop], host.pump)
+    _wait_forever([stop_discovery.set, host.stop], host.pump)
     return 0
 
 
@@ -223,19 +286,20 @@ def _segmenter(config: str, root: str):
 
 def _start_ego(robot_url: str, api_port: int, out_dir: Path, bind_wait_s: float = 0.0, segmenter=None,
                body: str = "steward-bot", localization_config: str | None = None, localization_apply: bool = False):
-    from steward.ego.bodies import prepare_body
+    from steward.ego.bodies import declared_arm, declared_base, prepare_body
     from steward.ego.runtime import EgoRuntime, RobotLink
     from steward.ego.server import ego_api
 
     link = RobotLink(robot_url)
-    link.require_body(body)
-    setup = prepare_body(body)
+    identity = link.require_body(body)
+    # A port may declare the base (footprint, pivot) and arm envelope it really has; the body's own otherwise.
+    setup = prepare_body(body, base_footprint=declared_base(identity), arm_envelope=declared_arm(identity))
     setup.config.localization_config = localization_config
     setup.config.localization_apply = localization_apply
     runtime = EgoRuntime(link, setup.model, setup.config, out_dir=out_dir, segmenter=segmenter,
                          arm=setup.arm)
     runtime.start()
-    api = ego_api(runtime, port=api_port, bind_wait_s=bind_wait_s).start()
+    api = ego_api(runtime, port=api_port, bind_wait_s=bind_wait_s, robot_identity=identity).start()
     return runtime, api
 
 
@@ -259,10 +323,10 @@ def cmd_cobot_ego(args) -> int:
 
     out_dir = Path(args.out_dir) if args.out_dir else Path(args.root) / "ego" / "observations"
     mission_kwargs = json.loads(args.mission_config) if args.mission_config else {}
-    runtime = CobotEgoRuntime(RobotLink(args.robot_url), task=args.task, out_dir=out_dir,
-                              mission_kwargs=mission_kwargs)
+    link = RobotLink(args.robot_url)
+    runtime = CobotEgoRuntime(link, task=args.task, out_dir=out_dir, mission_kwargs=mission_kwargs)
     api = cobot_ego_api(runtime.estimator, port=args.api_port, bind_wait_s=args.bind_wait,
-                        live=runtime.proprioception)
+                        live=runtime.proprioception, robot_id=link.identity()["robotId"])
     # The first line is the contract with the launcher: everything after it is the runtime's own.
     print(json.dumps({"egoApi": api.url, "robot": args.robot_url, "mission": args.task}), flush=True)
     runtime.start()
@@ -399,7 +463,7 @@ class EgoSupervisor:
         for rid, body in scenario_embodiments(scenario).items():
             if not body["registered"]:
                 continue
-            runs_mission = EMBODIMENTS[body["id"]]["runs_mission"]
+            runs_mission = EMBODIMENTS[body["id"]]["runs_mission"] and not getattr(self.args, "batch_report", None)
             wanted[rid] = (body["id"],
                            scenario.get("mission") if runs_mission else None,
                            dict(scenario.get("missionConfig") or {}) if runs_mission else {})
@@ -449,14 +513,13 @@ class EgoSupervisor:
                 proc = _EgoProcess(self.args, host.robot_servers[rid].url, self.run_dir / f"ego-{rid.removeprefix('w:')}",
                                    embodiment=body["id"], api_port=self.args.api_port if not self.procs else 0,
                                    task=task, mission_config=mission_config)
+                try:
+                    host.attach_ego_api(rid, proc.url)
+                except (HttpError, OSError):
+                    proc.stop()
+                    raise
                 self.procs[rid] = proc
-                host.attach_ego_api(rid, proc.url, skills=EMBODIMENTS[body["id"]]["skills"])
-            if host.chat.config is not None:
-                host.chat.config.ego_api = self.primary_url()
             return {rid: proc.url for rid, proc in self.procs.items()}
-
-    def primary_url(self) -> str | None:
-        return next((proc.url for proc in self.procs.values()), None)
 
     def check(self) -> None:
         with self._lock:
@@ -478,31 +541,37 @@ def cmd_up(args) -> int:
     # attached, so the console never asks for an Ego-State view no robot provides yet.
     host = _host(args, run_dir, start=False)
     egos = EgoSupervisor(args, run_dir)
-    try:
-        egos.reconcile(host)
-    except BaseException:
-        egos.stop()
-        host.stop()
-        raise
-    # The console can load a scenario with another body: its departing robots' runtimes stop
-    # before the world they poll is replaced, and the new bodies' runtimes follow.
-    host.before_episode_load = lambda scenario: egos.depart(host, scenario)
-    host.on_episode_loaded = lambda: egos.reconcile(host)
-    host.before_episode_reset = lambda: egos.retire(host)
-    host.start()
-    primary = next(iter(host.scenario["robots"]), None)
-    print(json.dumps({"console": f"{host.wca.url}/console", "wca": host.wca.url,
-                      "robot": host.robot_servers[primary].url if primary else None, "egoApi": egos.primary_url(),
-                      "robots": {rid: {"url": host.robot_servers[rid].url, "embodiment": body["id"],
-                                       "egoApi": host.ego_apis.get(rid)} for rid, body in host.embodiments.items()},
-                      "runDir": str(run_dir), "task": host.scenario["task"]}, ensure_ascii=False), flush=True)
-    host.dispatch_scenario_task()
 
     def pump(timeout: float) -> None:
         host.pump(timeout)
         egos.check()
 
-    _wait_forever([egos.stop, host.stop], pump)
+    try:
+        egos.reconcile(host)
+        # Replace Ego Runtimes along with the World when the operator changes episodes.
+        host.before_episode_load = lambda scenario: egos.depart(host, scenario)
+        host.on_episode_loaded = lambda: egos.reconcile(host)
+        host.before_episode_reset = lambda: egos.retire(host)
+        host.start()
+        target = host.primary_ego
+        primary = target.identity.robot_id if target else next(iter(host.scenario["robots"]), None)
+        print(json.dumps({"console": f"{host.wca.url}/console", "wca": host.wca.url,
+                          "robot": host.robot_servers[primary].url if primary else None, "egoApi": target.url if target else None,
+                          "robots": {rid: {"url": host.robot_servers[rid].url, "embodiment": body["id"],
+                                           "egoApi": host.ego_apis.get(rid)} for rid, body in host.embodiments.items()},
+                          "runDir": str(run_dir), "task": host.scenario["task"]}, ensure_ascii=False), flush=True)
+        if args.batch_report is not None:
+            from steward.batch import score_episode
+
+            score_episode(host, pump, args.batch_report)
+        else:
+            host.dispatch_scenario_task()
+            _wait_forever([], pump)
+    finally:
+        try:
+            host.stop()
+        finally:
+            egos.stop()
     return 0
 
 
@@ -646,10 +715,11 @@ def _cobot_harness(args) -> int:
     host.on_episode_loaded = lambda: egos.reconcile(host)
     host.before_episode_reset = lambda: egos.retire(host)
     host.start()
-    primary = next(iter(host.scenario["robots"]), None)
+    target = host.primary_ego
+    primary = target.identity.robot_id if target else next(iter(host.scenario["robots"]), None)
     print(json.dumps({"console": f"{host.wca.url}/console", "wca": host.wca.url,
                       "robot": host.robot_servers[primary].url if primary else None,
-                      "egoApi": egos.primary_url(),
+                      "egoApi": target.url if target else None,
                       "task": host.scenario["task"], "phase": host.phase,
                       "chat": bool(host.chat.agents), "dispatchTask": True, "driver": "ego-harness",
                       "runDir": str(run_dir)}, ensure_ascii=False), flush=True)
@@ -683,11 +753,9 @@ def _cobot_scripted(args) -> int:
     skills = CobotSkills(command=lambda cmd: sim.command(robot_id, cmd), state=lambda: sim.sensors(robot_id))
     est = EgoEstimator(robot_model=cobot_magic().to_dict())
     rgbd = phase_modules(host.phase)["perception"] == "rgbd"
-    ego = cobot_ego_api(est, port=0, live=lambda: sim.proprioception(robot_id), skills=skills)
+    ego = cobot_ego_api(est, port=0, live=lambda: sim.proprioception(robot_id), skills=skills, robot_id=robot_id)
     board = ego.cobot_view
-    host.attach_ego_api(robot_id, ego.url, skills=True)
-    if host.chat.config is not None:
-        host.chat.config.ego_api = ego.url
+    host.attach_ego_api(robot_id, ego.url)
 
     def sensed_frame() -> dict:
         return decode_rgbd(sim.rgbd(robot_id, "wide_camera")) if rgbd else sim.sensors(robot_id)
@@ -1012,6 +1080,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="steward")
     parser.add_argument("--root", default=str(DEFAULT_ROOT), help="Steward data root (assets, scenes, runs)")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    from steward.batch import register_batch
+    from steward.batch_ab import register_batch_ab
+
+    register_batch(sub)
+    register_batch_ab(sub)
     usd = sub.add_parser("import-usd", help="import a USD robot and create an inspection scenario")
     usd.add_argument("source", help="USD file (.usd/.usda/.usdc/.usdz)")
     usd.add_argument("--name", default="usd-robot", help="new asset/scenario name")
@@ -1023,6 +1096,19 @@ def main(argv: list[str] | None = None) -> int:
     usd.add_argument("--inertia-from-bounds", action="store_true", help="estimate missing inertias from uniform link bounding boxes")
     usd.add_argument("--drive-frequency", type=float, help="replace source gains with critically damped position drives at this frequency (Hz)")
     usd.set_defaults(fn=cmd_import_usd)
+    mjcf = sub.add_parser("import-mjcf", help="import a rigid MJCF object (LIBERO/RoboCasa layout) into the asset library")
+    mjcf.add_argument("source", help="object MJCF file (.xml)")
+    mjcf.add_argument("--name", required=True, help="new asset name")
+    mjcf.add_argument("--category", required=True, help="World State category, e.g. bowl or kettle")
+    mjcf.add_argument("--mass", type=float, required=True, help="object mass in kg")
+    mjcf.add_argument("--affordance", action="append", help="link affordance; repeatable; default: graspable")
+    mjcf.add_argument("--friction", type=float, default=0.9, help="sliding friction replacing the source contact parameters")
+    mjcf.add_argument("--attribution", help="attribution text recorded with the asset, e.g. 'RoboCasa (lightwheel), CC BY 4.0'")
+    mjcf.add_argument("--license", help="license identifier recorded with the asset, e.g. CC-BY-4.0")
+    mjcf.set_defaults(fn=cmd_import_mjcf)
+    compose = sub.add_parser("compose-scene", help="compose a scene from library assets; an optional 'scenario' key saves a scenario")
+    compose.add_argument("spec", help="JSON scene spec: name, entities, regions, optional scenario {robots, task, ...}")
+    compose.set_defaults(fn=cmd_compose_scene)
     sub.add_parser("build-kitchen").set_defaults(fn=cmd_build_kitchen)
     sub.add_parser("build-toy-assembly").set_defaults(fn=cmd_build_toy_assembly)
     sub.add_parser("build-screw-board").set_defaults(fn=cmd_build_screw_board)
@@ -1042,6 +1128,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--freeze-idle", action="store_true",
                        help="no world time passes while no robot acts, e.g. while the agents think")
         p.add_argument("--seed", type=int, default=0)
+        if name in ("up", "world"):
+            p.add_argument("--appearance", choices=("flat", "textured"), default="flat",
+                           help="flat keeps the primitive colours; textured draws the open mesh assets")
         p.add_argument("--phase", choices=sorted(PHASES), default=None,
                        help="phase level of the replaceable modules for every episode (switchable at run time "
                             f"from the console); default: the scenario's declared level, else {LATEST_PHASE}")
@@ -1079,6 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
                            help="Ego API of the robot, for robot tasks from the console chat")
         if name == "up":
             p.add_argument("--api-port", type=int, default=7420)
+            p.add_argument("--batch-report", type=Path, help=argparse.SUPPRESS)
             p.add_argument("--dispatch-task", action=argparse.BooleanOptionalAction, default=True,
                            help="start the robot's Ego Harness on the scenario's task, in a new conversation, "
                                 "at start and whenever the console loads or resets an episode")

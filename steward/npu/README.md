@@ -136,6 +136,32 @@ The successful episode first reached four screws after about 81.7 minutes and en
 after 131.1 minutes; maximum lateral error was 16.55 mm. A 32-episode study is in
 progress.
 
+## T2 texture renderer (`npu_tex`)
+
+`renderer_tex/` is a second, independent rendering backend. It draws live MuJoCo scenes with the AscendSim Ascriptor T2 renderer (Ascend C operators): unlit textured clay, i.e. the material colour or texture texel multiplied by a fixed directional clay factor, with no lights, shadows or specular. Depth (metres, MuJoCo convention) and segmentation (`objid`, `objtype` per pixel) follow `mujoco.Renderer`. It is not limited to the toy profile and draws boxes, cylinders, spheres, capsules, planes and meshes, including mesh UV textures and cube textures (2D texgen textures are exported but have not been compared with native images yet). Back faces are culled as in MuJoCo; `STEWARD_NPU_TEX_CULL=0` draws both sides. `mjGEOM_SDF` geoms, height fields, skyboxes and site textures are not drawn.
+
+`steward/npu/ascendsim/` contains the T2 renderer and scene-export code that `npu_tex` uses, originally from AscendSim (Apache-2.0, see `ascendsim/LICENSE`): `common/npu_ascriptor_t2/` (Python package `proxy2real_render` under `src_tree/src`, the Ascend C operator project and `compile.sh`) for the NPU worker, and `libero/torch_gpu/fast_tex/{mj_dump,mjx_dump,mujoco_export}.py` for the scene export in the simulation process. `STEWARD_ASCENDSIM_DIR` points the backend at another copy.
+
+Build the Ascend C operators once:
+
+```sh
+cd steward/npu/ascendsim/common/npu_ascriptor_t2
+ASCEND_TOOLKIT_HOME=/path/to/cann ASCENDSIM_NPU_PYTHON=/path/to/python ./compile.sh
+```
+
+`ASCEND_TOOLKIT_HOME` defaults to `/usr/local/Ascend/cann-8.5.2`. `ASCENDSIM_NPU_PYTHON` is the interpreter with torch_npu; instead of it, `ASCENDSIM_CONDA` can name a conda root whose `ta_sam3` environment is used. The package is written to `common/npu_ascriptor_t2/build/custom_op/vendors/customize`, which is the default of `STEWARD_NPU_TEX_VENDOR`; set that variable only for a package built elsewhere.
+
+```sh
+source /path/to/cann/set_env.sh
+source "$STEWARD_NPU_TEX_VENDOR/bin/set_env.bash"
+export NPU_DEVICE=0 STEWARD_RENDER_BACKEND=npu_tex
+python -m steward_npu.renderer_tex <steward.cli arguments>
+```
+
+On the first frame of a model the simulation process exports the compiled `MjModel` (geometry, per-triangle materials, textures) into `STEWARD_NPU_TEX_CACHE` (default: a per-user directory under the system temporary directory), keyed by a hash of the model arrays, the visible geom/site groups, the MuJoCo version and the exporter source. Edits to per-geom colour, group, size or placement trigger a new export. Each frame sends only the world poses of the exported bodies and the camera (taken from the `mjv_updateScene` frustum, so free cameras and per-sensor near planes work). One resident worker process per simulation process owns the card and keeps every uploaded scene; RGB, depth and segmentation of a frame are computed in one pass and returned through shared memory. `STEWARD_NPU_TEX_PYTHON` (or `STEWARD_NPU_PYTHON`) selects the worker interpreter, which needs NumPy, PyTorch, torch_npu and this package. Tests: `tests/test_renderer_tex.py` (CPU only); hardware comparison: `tests/compare_renderer_tex.py`.
+
+The worker limits its card memory to `STEWARD_NPU_TEX_MEMORY_FRACTION` of the card (default 0.4); the T2 renderer on its own would set 8/64, which is too small for scenes with large textures such as RoboCasa kitchens (texture atlas around 500 MB). Geoms are drawn by the caller's `MjvOption.geomgroup`, as in `mujoco.Renderer`: collision geoms in group 0 are drawn unless the caller hides that group, as robosuite does. Worker messages carry only plain Python values (pixels go through shared memory), so the simulation and worker interpreters may use different NumPy versions, e.g. NumPy 2 for RoboCasa and NumPy 1.26 for the worker. `install()` (used by `python -m steward_npu.renderer_tex`) starts the worker when `NPU_DEVICE` is set and waits until its torch_npu/CANN import is done, so the import does not delay the first frame (a mission thread waits at most 10 s for a frame); `STEWARD_NPU_TEX_EAGER=0` defers the start to the first render. A forked child process starts its own worker.
+
 ## Validation
 
 ```sh

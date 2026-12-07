@@ -6,7 +6,7 @@ Two kinds of listeners keep the information boundary explicit:
   Observer reports and asset/scene/scenario authoring. Only the Steward plane (the World
   Harness, operators, tests) may reach it;
 * one **robot port** per robot serves only that robot's sensor frames, camera images, actuator
-  commands and one-way telemetry. Nothing on a robot port returns World State identifiers.
+  commands and one-way telemetry. The identity route returns the robot's own id and embodiment.
 
 The console's World State view renders on the host's own view loop thread
 (:class:`~steward.world.world_view.WorldViewRenderer`); the Ego-State view renders on the robot,
@@ -29,6 +29,7 @@ from typing import Any
 import mujoco
 
 from steward.authoring.service import AuthoringError, AuthoringService
+from steward.ego.identity import EgoIdentity, EgoTarget
 from steward.embodiments import EMBODIMENTS, embodiment_catalog, scenario_embodiments, with_body
 from steward.glrender import IMAGE_FORMATS
 from steward.net import NO_CONTENT, Binary, HttpError, JsonServer, call, fetch
@@ -42,7 +43,6 @@ from steward.scene.mjcf import build_mjcf
 from steward.scene.schema import SceneState
 from steward.world.chat import ChatConfig, HarnessChat
 from steward.viewloop import ViewLoop, ViewSettings, frame_response
-from steward.world.goals import evaluate as evaluate_goal
 from steward.world.sim import EditError, PerceptionConfig, WorldSim, speed_json
 from steward.world.sensor_cameras import SensorCameras
 from steward.world.thinking import session_files
@@ -110,7 +110,7 @@ class StewardHost:
         # Session files of reset episodes, whose thinking the console no longer shows.
         self.stale_sessions: frozenset[str] = frozenset()
         # On: every episode the WCA loads or resets starts the robot's Ego Harness on the scenario's
-        # task (:meth:`dispatch_scenario_task`), and a turn still running is stopped before the world changes.
+        # task (:meth:`dispatch_scenario_task`).
         self.dispatch_task = dispatch_task
         self.speed = speed
         self.freeze_idle = freeze_idle
@@ -132,7 +132,8 @@ class StewardHost:
         self._robot_port_config = robot_ports or {}
         self.robot_servers: dict[str, JsonServer] = {}
         self._main_tasks: queue.Queue[_MainTask] = queue.Queue()
-        self.ego_apis: dict[str, str] = {}
+        self._ego_targets: dict[str, EgoTarget] = {}
+        self._episode_lock = threading.Lock()
         # Called with the scenario about to load, before the world it replaces stops, and again
         # after it is up: `steward up` stops the Ego Runtimes of bodies that are leaving and
         # starts the ones the new bodies need. Stopping first matters -- a runtime whose clock
@@ -177,23 +178,19 @@ class StewardHost:
                                       masks=phase_modules(self.phase).get("masks", True),
                                       misnames=self._misnames_at(self.phase))
         self.sim = WorldSim(scenario["sceneState"], speed=self.speed, seed=self.seed, freeze_idle=self.freeze_idle,
-                            appearance=self.appearance, perception=perception.with_odometry_drift(self.odom_drift))
+                            appearance=self.appearance, perception=perception.with_odometry_drift(self.odom_drift),
+                            goal=scenario.get("goal"))
         self.scenario = scenario
         self.embodiments = scenario_embodiments(scenario)
         self.observer.reset()
-        # The chat and the console name the robot the scenario actually has, not a fixed one.
-        robot_label = next(iter(scenario["robots"]), "robot-1").removeprefix("w:")
-        if "robot" in self.chat.agents:
-            self.chat.agents["robot"].label = robot_label
-            # Tell the Ego Harness which body it is (single-hand Steward vs dual-arm Cobot).
-            body_id = next((e["id"] for e in self.embodiments.values() if e.get("registered")), None)
-            self.chat.set_robot_embodiment(body_id)
-        # A robot that left with the previous episode takes its port with it: the port is how
-        # clients reach a robot, and nothing is behind it once the robot is gone.
-        for rid in list(self.robot_servers):
-            if rid not in scenario["robots"]:
-                self.robot_servers.pop(rid).stop()
+        for rid, target in list(self._ego_targets.items()):
+            body = self.embodiments.get(rid)
+            if body is None or (target.identity is not None and target.identity.embodiment != body["id"]):
                 self.detach_ego_api(rid)
+        for rid in list(self.robot_servers):
+            if rid not in self.embodiments:
+                self.robot_servers.pop(rid).stop()
+        self._bind_primary_ego()
         for index, rid in enumerate(scenario["robots"]):
             if rid not in self.robot_servers:
                 port = self._robot_port_config.get(rid)
@@ -240,12 +237,8 @@ class StewardHost:
 
     def goal_progress(self) -> dict | None:
         """Progress towards the loaded scenario's ``goal`` from the World State, or None without one."""
-        goal = (self.scenario or {}).get("goal")
-        if goal is None or self.sim is None:
-            return None
         sim = self.sim
-        with sim.lock:
-            return evaluate_goal(goal, sim._entity_pose)
+        return sim.goal_progress() if sim is not None else None
 
     def _require_sim(self) -> WorldSim:
         if self.sim is None:
@@ -286,22 +279,71 @@ class StewardHost:
         else:
             time.sleep(timeout)
 
-    def attach_ego_api(self, robot: str, url: str, skills: bool = True) -> None:
-        """Relay the console's Ego-State view of ``robot`` from the Ego API at ``url``.
+    @property
+    def ego_apis(self) -> dict[str, str]:
+        """The attached Ego API URLs, keyed by scene robot id."""
+        return {robot: target.url for robot, target in self._ego_targets.copy().items()}
 
-        ``skills`` says whether that Ego API also takes work (``/skill/*``); a body whose runtime
-        only publishes its belief is shown in the console, but an Ego Harness task addressed to it
-        is refused up front instead of failing on every tool call."""
-        self.ego_apis[robot] = url
-        self.chat.robot_reason = None if skills else (
-            f"this robot's body publishes its Ego-State but takes no work: its Ego API has no "
-            f"skill endpoints, so an Ego Harness task has nothing to call")
+    @property
+    def primary_ego(self) -> EgoTarget | None:
+        """The first verified Ego API in scenario robot order, or None."""
+        return next((target for robot in self.embodiments
+                     if (target := self._ego_targets.get(robot)) is not None and target.identity is not None), None)
+
+    def _bind_primary_ego(self) -> None:
+        self.chat.bind_robot(self.primary_ego)
+
+    def attach_ego_api(self, robot: str, url: str, *, view_only: bool = False) -> None:
+        """Attach a robot's Ego API after checking its reported robot id and embodiment.
+
+        A view-only attachment relays frames without taking part in console task selection.
+        """
+        url = url.rstrip("/")
+        self._attach_ego_target(robot, EgoTarget(url, None if view_only else EgoIdentity.read(url)))
+
+    def refresh_external_ego_api(self, url: str) -> None:
+        """Discover an independently started API and bind it to the current scene on the main thread."""
+        url = url.rstrip("/")
+        identity = EgoIdentity.read(url)
+
+        def attach() -> None:
+            robot = next(iter(self.embodiments), None)
+            if robot is None:
+                raise HttpError(409, "the scenario has no robot for the external Ego API")
+            self._attach_ego_target(robot, EgoTarget(url, identity))
+
+        self.on_main(attach)
+
+    def _attach_ego_target(self, robot: str, target: EgoTarget) -> None:
+        identity = target.identity
+        body = self.embodiments[robot]["id"]
+        if identity is not None and (identity.robot_id, identity.embodiment) != (robot, body):
+            raise HttpError(409, f"Ego API reports {identity.robot_id!r} ({identity.embodiment}), "
+                            f"expected {robot!r} ({body})")
+        previous = self._ego_targets.get(robot)
+        if previous == target:
+            return
+        self._ego_targets[robot] = target
+        try:
+            self._bind_primary_ego()
+        except HttpError:
+            if previous is None:
+                self._ego_targets.pop(robot)
+            else:
+                self._ego_targets[robot] = previous
+            raise
         if self.view_settings is not None:
-            self._configure_robot_view(url)
+            self._configure_robot_view(target.url)
 
     def detach_ego_api(self, robot: str) -> None:
-        """Stop relaying ``robot``'s Ego-State view (its Ego Runtime is gone or being replaced)."""
-        self.ego_apis.pop(robot, None)
+        """Remove a departing API from frame relay and console task selection."""
+        previous = self._ego_targets.pop(robot, None)
+        try:
+            self._bind_primary_ego()
+        except HttpError:
+            if previous is not None:
+                self._ego_targets[robot] = previous
+            raise
 
     def dispatch_scenario_task(self) -> None:
         """With :attr:`dispatch_task` on, start the robot's Ego Harness on the loaded scenario's task
@@ -339,8 +381,8 @@ class StewardHost:
             self.stale_sessions = frozenset(session_files(str(home)))
 
     def _stop_robot_turn(self) -> None:
-        """With :attr:`dispatch_task` on, end the robot's running turn before the world it acts in changes."""
-        if self.dispatch_task and "robot" in self.chat.agents:
+        """End any robot turn before the world it acts in changes."""
+        if "robot" in self.chat.agents:
             self.chat.stop_turn("robot")
 
     def start(self) -> StewardHost:
@@ -376,11 +418,26 @@ class StewardHost:
 
         def episode(q, b):
             action = b.get("action")
-            if action == "load":
-                if "body" in b:
+            if action not in ("load", "reset"):
+                raise HttpError(400, "action must be load or reset")
+            if not self._episode_lock.acquire(blocking=False):
+                raise HttpError(409, "the world is already changing episodes")
+            try:
+                if action == "load" and "body" in b:
                     self.set_body(b["body"] or None)
-                self._stop_robot_turn()
+                self.chat.suspend_robot()
+                try:
+                    self._stop_robot_turn()
+                    result = change_episode(action, b)
+                finally:
+                    self.chat.resume_robot()
+                self.dispatch_scenario_task()
+                return result
+            finally:
+                self._episode_lock.release()
 
+        def change_episode(action, b):
+            if action == "load":
                 def load() -> dict:
                     if self.before_episode_load is not None:
                         self.before_episode_load(self.scenario_for(b["scenario"]))
@@ -389,22 +446,16 @@ class StewardHost:
                     return result
                 result = self.on_main(load)
                 self._start_robot_runtimes()
-                self.dispatch_scenario_task()
                 return result
-            if action == "reset":
-                sim = self._require_sim()
-                if "robot" in self.chat.agents:
-                    self.chat.stop_turn("robot")
-                self.clear_transcripts()
-                if self.before_episode_reset is not None:
-                    self.before_episode_reset()
-                self.sensor_cameras.recordings.interrupt("Scene reset; start a new RGB recording")
-                self.on_main(sim.reset)
-                self.observer.reset()
-                self._start_robot_runtimes()
-                self.dispatch_scenario_task()
-                return {"reset": True}
-            raise HttpError(400, "action must be load or reset")
+            sim = self._require_sim()
+            self.clear_transcripts()
+            if self.before_episode_reset is not None:
+                self.before_episode_reset()
+            self.sensor_cameras.recordings.interrupt("Scene reset; start a new RGB recording")
+            self.on_main(sim.reset)
+            self.observer.reset()
+            self._start_robot_runtimes()
+            return {"reset": True}
 
         def clock(q, b):
             sim = self._require_sim()
@@ -473,7 +524,8 @@ class StewardHost:
             ("POST", "/wca/episode"): guard(episode),
             ("GET", "/wca/render"): guard(render),
             ("GET", "/observer/latest"): guard(lambda q, b: self.observer.latest),
-            ("GET", "/observer/report"): guard(lambda q, b: self.observer.report()),
+            ("GET", "/observer/report"): guard(
+                lambda q, b: self.observer.report(continuity=q.get("continuity") == "1")),
             ("GET", "/assets/generators"): guard(lambda q, b: {"generators": a.generators()}),
             ("GET", "/assets"): guard(lambda q, b: {"assets": a.library.search(q.get("query"), q.get("category"))}),
             ("GET", "/assets/get"): guard(lambda q, b: a.library.get(q["name"], q.get("version"))),
@@ -534,7 +586,7 @@ class StewardHost:
         if self._paused_by_monitor and self.sim is not None:
             self.sim.paused = False
             self._paused_by_monitor = False
-        robot = self.chat.acknowledge_alerts() if self.chat.config and self.chat.config.ego_api else {}
+        robot = self.chat.acknowledge_alerts() if self.chat.robot_endpoint else {}
         return {"robot": robot, "perception": self.active_perception_alerts()}
 
     # ------------------------------------------------------------------ views
@@ -716,7 +768,7 @@ class StewardHost:
             return {"accepted": True}
 
         return {
-            ("GET", "/identity"): lambda q, b: {"embodiment": self.embodiments[rid]["id"]},
+            ("GET", "/identity"): lambda q, b: {"robotId": rid, "embodiment": self.embodiments[rid]["id"]},
             ("GET", "/sensors"): lambda q, b: self._require_sim().sensors(rid),
             # The robot's own encoders without a perception sample: an Ego-State view polling
             # them at frame rate must not advance the detector's noise stream.

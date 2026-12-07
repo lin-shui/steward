@@ -58,9 +58,13 @@ def test_run_ego_environment_matches_process_profile(tmp_path, profile):
 def test_robot_launch_instructions_match_reference(profile):
     script = '''
 import json
+from steward.ego.identity import EgoIdentity
+from steward.ego.skill_catalog import PUBLIC_SKILLS
 from steward.world.chat import robot_brief
 from steward.diagnosis import _failed_target_findings
-print(json.dumps({'brief':robot_brief('steward-bot'),
+identity = EgoIdentity.create('w:robot-1', 'steward-bot', skills=PUBLIC_SKILLS,
+                              head_recording=True, prediction=True)
+print(json.dumps({'brief':robot_brief(identity),
  'findings':_failed_target_findings([{'message':'drive_screw e:1 failed', 'step':'e:1'}], {'objects':[]})}))
 '''
     # The exact model-facing brief is collected from each reference tree.
@@ -122,6 +126,7 @@ print(json.dumps(True))
     assert json.loads(subprocess.check_output([sys.executable, '-c', script], env=clean_env(profile), text=True))
 
 
+@pytest.mark.steward_extension
 def test_installed_harness_check_rejects_mismatched_environment_and_stale_plugin(tmp_path):
     node = shutil.which('node')
     if node is None:

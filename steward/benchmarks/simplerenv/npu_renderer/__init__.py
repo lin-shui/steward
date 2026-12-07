@@ -1,0 +1,144 @@
+"""Render the official cameras of a live SAPIEN 2 scene on an Ascend NPU.
+
+The device work is done by the renderer already in this repository (``steward/npu``): its vendored
+renderer package and the operator package built from it. This module adds only what that renderer
+does not have, a live SAPIEN 2 scene source; the MuJoCo equivalent is
+``steward_npu.renderer_tex``.
+
+``Renderer(sim)`` builds the geometry and material pack of the scene once, from the simulator's own
+visual meshes and the asset files, and then renders each frame from the live entity poses and the
+live camera pose and intrinsics. The image is unlit textured clay, so it differs from SAPIEN's own
+lit rasteriser; depth and the actor-level segmentation follow the simulator.
+
+Environment (the first three are ``steward/npu``'s own):
+  NPU_DEVICE               physical NPU card index (required)
+  STEWARD_NPU_PYTHON       python with torch and torch_npu for the sidecar (default: this python)
+  STEWARD_NPU_TEX_VENDOR   compiled operator package (default: the one under steward/npu/ascendsim)
+  SX_NPU_RENDER_WORK       where the scene pack is written (default: a temp directory)
+"""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+from . import _materials, _textures
+from ._bridge import Bridge
+from ._geometry import Geometry, pose7  # noqa: F401 (pose7 is re-exported for callers)
+
+# SAPIEN reports a camera pose in OpenGL axes; the renderer takes the OpenCV convention
+GL_TO_CV = np.diag([1.0, -1.0, -1.0, 1.0])
+
+
+def _asset_dirs():
+    """The SimplerEnv asset directory and the robot description directory, from the installed package."""
+    import mani_skill2_real2sim as ms2
+
+    return Path(ms2.ASSET_DIR), Path(ms2.PACKAGE_ASSET_DIR) / "descriptions" / "googlerobot_description"
+
+
+def _intrinsics(camera):
+    K = np.asarray(camera.get_intrinsic_matrix(), np.float64)
+    return [float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2])]
+
+
+class Renderer:
+    """One renderer for a live environment: every official camera of ``sim`` is served."""
+
+    def __init__(self, sim, *, cull=1.0):
+        self.sim = sim
+        scene = sim._scene
+        root = Path(tempfile.mkdtemp(prefix="sx_npu_render_", dir=os.environ.get("SX_NPU_RENDER_WORK")))
+        self.root = root
+        # the loader checks that meta.json names this episode, and keeps the pack format tag
+        task, name = "live", "live_000"
+        self.episode_id = f"live/{task}/{name}"
+        pairs, scenes = root / "pairs", root / "scenes"
+        src, dst = pairs / self.episode_id, scenes / self.episode_id
+        src.mkdir(parents=True)
+        self.geometry = Geometry(scene)
+        cameras = {uid: handle.camera for uid, handle in sim._cameras.items()}
+        first_uid, first = next(iter(cameras.items()))
+        # one native capture at setup: the albedo of the textured parts (SAPIEN cannot read a texture back)
+        scene.update_render()
+        first.take_picture()
+        segmentation = first.get_uint32_texture("Segmentation")[..., 1].astype(np.uint16)
+        albedo = first.get_albedo_rgba()[..., :3].astype(np.float64)
+        self.geometry.accumulate_albedo(segmentation, albedo)
+        pack = self.geometry.finish(first.near)
+        np.savez_compressed(src / "pack.npz", **pack)
+        np.save(src / "ent_pose.npy", self.geometry.poses()[None].astype(np.float32))
+        K = np.asarray(first.get_intrinsic_matrix(), np.float64)
+        meta = dict(format="bench_pairs-simplerenv-1", task=task, mode="live", ep=0, name=name,
+                    num_frames=1, robot=sim.robot_uid,
+                    cam=dict(name=first_uid, width=int(first.width), height=int(first.height), K=K.tolist(),
+                             near=float(first.near), far=float(first.far)),
+                    entities=self.geometry.ents, tris=int(len(pack["F"])), verts=int(len(pack["V"])),
+                    frames=[dict(cam2world_gl=np.asarray(first.get_model_matrix(), np.float64).tolist(),
+                                 K=K.tolist(), sim_step=0)])
+        (src / "meta.json").write_text(json.dumps(meta))
+        dst.mkdir(parents=True)
+        checks = _materials.export(sim, str(src), str(dst), meta)
+        if not checks.get("ok"):
+            raise RuntimeError(f"scene export does not match the geometry pack: {checks}")
+        asset_dir, description_dir = _asset_dirs()
+        _textures.resolve(str(dst), str(asset_dir), str(description_dir), str(scenes / "_textures"))
+        self.actor_ids = np.concatenate([[0], [int(e["sim_id"]) for e in self.geometry.ents]]).astype(np.int32)
+        self.intrinsics = {uid: _intrinsics(camera) for uid, camera in cameras.items()}
+        # one worker per image size: a worker renders a single resolution
+        sizes = {}
+        for uid, camera in cameras.items():
+            sizes.setdefault((int(camera.height), int(camera.width)), []).append(uid)
+
+        import steward_npu
+        from steward_npu.renderer_tex import paths
+
+        # the sidecar starts under its own python, so it is told where steward_npu is
+        os.environ.setdefault("STEWARD_NPU_SRC", str(Path(steward_npu.__file__).resolve().parents[1]))
+        os.environ.setdefault("STEWARD_NPU_PYTHON", sys.executable)
+        self.bridges, self.runtime = {}, {}
+        for (height, width), uids in sizes.items():
+            init = {"pairs_root": str(pairs), "scenes_root": str(scenes), "episode_id": self.episode_id,
+                    "cameras": uids, "height": height, "width": width, "cull": cull,
+                    "texture_map": None, "vendor": str(paths.vendor_dir()),
+                    "intrinsics": {uid: self.intrinsics[uid] for uid in uids}}
+            bridge = Bridge(str(Path(__file__).with_name("run_worker.sh")), init)
+            for uid in uids:
+                self.bridges[uid] = bridge
+            self.runtime[(height, width)] = bridge.runtime
+        self.index = 0
+        self.frame_ms = []
+        self._cache = {}
+
+    def render(self, uid):
+        """RGB (uint8 HxWx3), depth (float32 HxW metres, 0 where nothing is hit) and actor ids (int32 HxW)."""
+        bridge = self.bridges[uid]
+        poses = self.geometry.poses()
+        views = {}
+        for name in bridge.cameras:
+            camera = self.sim._cameras[name].camera
+            views[name] = {"intrinsics": _intrinsics(camera),
+                           "world_from_camera": (np.asarray(camera.get_model_matrix(), np.float64)
+                                                 @ GL_TO_CV).tolist()}
+        # one device round trip per bridge and state: the port asks for each camera separately
+        key = (poses.tobytes(), json.dumps(views, sort_keys=True))
+        cached = self._cache.get(id(bridge))
+        if cached is None or cached[0] != key:
+            started = time.perf_counter()
+            frames, _timing = bridge.render(0, self.index, poses, views)
+            self.frame_ms.append(1000 * (time.perf_counter() - started))
+            self.index += 1
+            cached = (key, dict(zip(bridge.cameras, frames, strict=True)))
+            self._cache[id(bridge)] = cached
+        rgb, depth, segmentation = cached[1][uid]
+        return (np.ascontiguousarray(rgb), np.ascontiguousarray(depth, dtype=np.float32),
+                self.actor_ids[np.asarray(segmentation, np.int64)])
+
+    def close(self):
+        for bridge in set(self.bridges.values()):
+            bridge.close()
+        self.bridges.clear()

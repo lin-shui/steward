@@ -1,0 +1,143 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robo_twin_batch_raster_tiles_linear",
+ "ir_kernel": "robo_twin_batch_raster_tiles_linear",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "ranges_flat",
+   "ir_name": "ranges_flat",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    "range_elements"
+   ],
+   "output": false
+  },
+  {
+   "name": "geometry",
+   "ir_name": "geometry",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    "geometry_rows",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "span_meta",
+   "ir_name": "span_meta",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "span_rows",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "depth_bits",
+   "ir_name": "depth_bits",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "views",
+    "pixel_pitch"
+   ],
+   "output": true
+  },
+  {
+   "name": "triangle",
+   "ir_name": "triangle",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "pixel_pitch"
+   ],
+   "output": true
+  },
+  {
+   "name": "tile_count",
+   "ir_name": "tile_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "tiles_x",
+   "ir_name": "tiles_x",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "geometry_rows",
+   "ir_name": "geometry_rows",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "span_rows",
+   "ir_name": "span_rows",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "height",
+   "ir_name": "height",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "width",
+   "ir_name": "width",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "range_elements",
+   "ir_name": "range_elements",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "pixel_pitch",
+   "ir_name": "pixel_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "depth_bits",
+  "triangle"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 812,
+ "files": [
+  "robo_twin_batch_raster_tiles_linear.cpp",
+  "robo_twin_batch_raster_tiles_linear_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robo_twin_batch_raster_tiles_linear.cpp"
+}

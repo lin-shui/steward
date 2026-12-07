@@ -28,6 +28,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from steward.ego.identity import EgoIdentity, EgoTarget
+from steward.ego.skill_catalog import PUBLIC_SKILLS
+from steward.embodiments import EMBODIMENTS
 from steward.net import HttpError, call
 
 WORLD_BRIEF = (
@@ -39,38 +42,14 @@ WORLD_BRIEF = (
     "完成后用一两句中文说明做了什么。\n\n操作员请求："
 )
 
-# Per-body identity and hand-use rules, inserted after the shared opening. Keys are embodiment ids.
-if _assembly_enabled():
-    EMBODIMENT_BRIEFS: dict[str, str] = {
-        "steward-bot": (
-            "本体：你是 Steward 单手移动厨房机器人——平面底盘、升降柱、直线伸出臂，只有一个平行爪。"
-            "规划动作和写 run_code 时必须充分利用这一只手：能用手完成的拿、放、拧、翻、对准、固定都要主动做，"
-            "不要只导航观察而不动手；同一只手串行处理的多个步骤写进同一个程序循环里做完。\n"
-        ),
-        "cobot-magic": (
-            "本体：你是 AgileX Cobot Magic 双手机器人——差速底盘、升降柱、左右两只 Piper 6-DoF 臂，各带一个平行爪（臂标识 L / R）。"
-            "规划动作、写 run_code 和调用技能时必须充分利用双手：能双手并行的就双手一起做（一手持物一手操作、"
-            "一手固定一手拧螺丝、双手同时搬运或整理），不要只用单臂而让另一只手闲着；需要指定手臂时用 arm: \"L\" 或 \"R\"。\n"
-        ),
-    }
-else:
-    EMBODIMENT_BRIEFS: dict[str, str] = {
-        "steward-bot": (
-            "本体：你是 Steward 单手移动厨房机器人——平面底盘、升降柱、直线伸出臂，只有一个平行爪。"
-            "规划动作和写 run_code 时必须充分利用这一只手：能用手完成的拿、放、拧、翻、对准、固定都要主动做，"
-            "不要只导航观察而不动手；同一只手串行处理的多个步骤写进同一个程序循环里做完。\n"
-        ),
-        "cobot-magic": (
-            "本体：你是 AgileX Cobot Magic 双手机器人——差速底盘、升降柱、左右两只 Piper 6-DoF 臂，各带一个平行爪（臂标识 L / R），"
-            "以及桅杆头相机和左右腕部 RGB-D（L_wrist_camera / R_wrist_camera，装在 Piper link6）。"
-            "规划动作、写 run_code 和调用技能时必须充分利用双手与腕部相机：拧螺丝时优先 "
-            "L 臂 insert_screw_into_hole（腕相机对准孔）、R 臂 drive_screw（腕相机对准螺丝帽）；"
-            "能双手并行的就双手一起做，不要只用单臂而让另一只手闲着；需要指定手臂时用 arm: \"L\" 或 \"R\"。\n"
-        ),
-    }
+_STEWARD_BODY_BRIEF = (
+    "本体：你是 Steward 单手移动厨房机器人——平面底盘、升降柱、直线伸出臂，只有一个平行爪。"
+    "规划动作和写 run_code 时必须充分利用这一只手：能用手完成的拿、放、拧、翻、对准、固定都要主动做，"
+    "不要只导航观察而不动手；同一只手串行处理的多个步骤写进同一个程序循环里做完。\n"
+)
 
-ROBOT_BRIEF_HEAD = (
-    "你是家用服务机器人 robot-1。操作员通过控制台给你下达新任务；在这一轮对话期间你独占控制机器人，"
+_ROBOT_CONTROL_BRIEF = (
+    "操作员通过控制台给你下达新任务；在这一轮对话期间你独占控制机器人，"
     "原来的后台任务会暂停，等你这一轮结束后再继续。\n"
 )
 
@@ -253,19 +232,41 @@ else:
 ROBOT_FOLLOW_UP = "操作员任务："
 
 
-def robot_brief(embodiment_id: str | None = None) -> str:
-    """The Ego Harness system brief for a robot body: shared rules plus that body's hand-use rules.
+def robot_brief(identity: EgoIdentity | None) -> str:
+    """Build the first user-message prefix from the selected Ego API's identity and capabilities."""
+    if identity is None:
+        return ("你是当前连接的机器人。" + _ROBOT_CONTROL_BRIEF
+                + "按当前提供的工具和已确认的能力执行任务。\n\n" + ROBOT_FOLLOW_UP)
 
-    :param embodiment_id: a registered id (``steward-bot``, ``cobot-magic``); unknown or None uses
-        the single-hand Steward body so a missing registry never omits hand-use guidance.
-    :returns: the full first-turn prefix ending in :data:`ROBOT_FOLLOW_UP`.
-    """
-    body = EMBODIMENT_BRIEFS.get(embodiment_id or "steward-bot", EMBODIMENT_BRIEFS["steward-bot"])
-    return ROBOT_BRIEF_HEAD + body + ROBOT_BRIEF_BODY + ROBOT_FOLLOW_UP
+    label = identity.robot_id.removeprefix("w:")
+    if (identity.embodiment == "steward-bot" and not identity.arms and identity.prediction
+            and identity.head_recording and set(PUBLIC_SKILLS) <= set(identity.skills)):
+        return (f"你是家用服务机器人 {label}。" + _ROBOT_CONTROL_BRIEF + _STEWARD_BODY_BRIEF
+                + ROBOT_BRIEF_BODY + ROBOT_FOLLOW_UP)
 
+    opening = f"你是当前任务的机器人 {label}。" + _ROBOT_CONTROL_BRIEF
+    body = EMBODIMENTS.get(identity.embodiment)
+    lines = []
+    if body is not None:
+        lines.append(f"本体：{body['label']}。{body['description']}。")
+    if identity.fixed_base and getattr(identity, "fixed_heading", False):
+        lines.append("你的底座固定在原地，既不能移动也不能转动：没有导航；每只手臂只能沿它现在朝向的那条线伸缩工作，"
+                     "目标要在某只手臂的这条线上，用 arm 参数选那只手臂；相机固定，没有环视（look_around）；"
+                     "够不到的物体如实汇报，不要尝试走过去或转过去。")
+    elif identity.fixed_base:
+        lines.append("你的底座固定在原地，不能移动：没有导航，只能转动手臂、在手臂从这里够得到的范围内工作；"
+                     "相机固定、不随手臂转动，没有环视（look_around）；够不到的物体如实汇报，不要尝试走过去。")
+    if identity.skills:
+        lines.append("当前运行时技能：" + "、".join(identity.skills) + "。")
+    if identity.arms:
+        lines.append("需要指定手臂时，使用技能支持的 arm 参数，可选值：" + "、".join(identity.arms) + "。")
+    if identity.prediction:
+        lines.append("先用 ego_state 了解场景。动作先用 ego_predict 检查，再用 skill_run 执行，完成后核实结果。")
+    if identity.head_recording:
+        lines.append("任务需要运动录像时，用 ego_rgb_recording_start 和 ego_rgb_recording_stop 录制 head_camera。")
+    lines.append("按当前工具的参数和实际能力规划。遇到阻碍时说明尝试和结果。用简短中文汇报。")
+    return opening + "\n".join(lines) + "\n\n" + ROBOT_FOLLOW_UP
 
-# Default brief (single-hand Steward); the host replaces it when a scenario's body is known.
-ROBOT_BRIEF = robot_brief("steward-bot")
 
 ROBOT_OWNER = "operator"
 TURN_BUDGET_S = 24 * 24 * 3600.0
@@ -340,7 +341,7 @@ class ChatConfig:
     env_file: Path
     world_home: Path | None = None
     robot_home: Path | None = None
-    ego_api: str | None = None
+    ego_api: str | None = None  # standalone chat clients without a World Host
     timeout_s: float = TURN_BUDGET_S  # wall seconds a turn may run before it is ended
     stop_wait_s: float = 15.0  # how long a stopped turn may take to end before a new task gives up on it
 
@@ -361,8 +362,9 @@ class _Agent:
     extra_reason: Callable[[], str | None] | None = None
     session_id: str | None = None
     busy: bool = False
+    turn_error: str | None = None
     proc: subprocess.Popen | None = None
-    cancelled: bool = False
+    cancellation: threading.Event | None = None
     # What the harness is waiting on during a busy turn: ``llm`` while the model answers,
     # ``run_code`` / ``tool`` while a tool call is open. Cleared when the turn ends.
     wait_kind: str | None = None
@@ -398,6 +400,8 @@ class HarnessChat:
         self._next_id = 1
         self.agents: dict[str, _Agent] = {}
         self._seen_alerts: set[int] = set()
+        self._robot_target = EgoTarget(config.ego_api, None) if config and config.ego_api else None
+        self._robot_suspended = False
         if config is None:
             return
         self.agents["world"] = _Agent(
@@ -406,24 +410,59 @@ class HarnessChat:
             patch=lambda: f"- id: steward-world-api\n  config:\n    endpoint: '{wca_url()}'\n")
         robot_home = config.robot_home
         self.agents["robot"] = _Agent(
-            key="robot", label="robot-1", profile="ego", home=robot_home,
+            key="robot", label="机器人", profile="ego", home=robot_home,
             cwd=(robot_home / "workspace") if robot_home else config.cwd,
-            brief=ROBOT_BRIEF, follow_up=ROBOT_FOLLOW_UP,
-            patch=lambda: (f"- id: steward-ego-runtime\n  config:\n    endpoint: '{config.ego_api}'\n"
+            brief=robot_brief(None), follow_up=ROBOT_FOLLOW_UP,
+            patch=lambda: (f"- id: steward-ego-runtime\n  config:\n    endpoint: {json.dumps(self.robot_endpoint)}\n"
                            f"    owner: {ROBOT_OWNER}\n"),
             before_turn=lambda: self._robot_control("acquire"),
             after_turn=lambda: self._robot_control("release"),
             on_failure=lambda message: self._robot_alert(message),
-            extra_reason=lambda: None if config.ego_api else "the robot's Ego API is not known to this host")
+            extra_reason=self._robot_unavailable)
 
-    def set_robot_embodiment(self, embodiment_id: str | None) -> None:
-        """Refresh the robot agent's first-turn brief for the body now in the scene.
+    @property
+    def robot_endpoint(self) -> str | None:
+        """The current console target's API URL, if attached."""
+        target = self._robot_target
+        return target.task_url if target else None
 
-        :param embodiment_id: registered body id, or None to keep the Steward single-hand brief.
-        """
+    def bind_robot(self, target: EgoTarget | None) -> None:
+        """Bind robot chat to one API and start a new conversation when its identity changes."""
         if "robot" not in self.agents:
             return
-        self.agents["robot"].brief = robot_brief(embodiment_id)
+        with self._lock:
+            if self._robot_target == target:
+                return
+            agent = self.agents["robot"]
+            if agent.busy:
+                raise HttpError(409, "cannot change robot while a turn is running")
+            identity = target.identity if target else None
+            self._robot_target = target
+            agent.label = identity.robot_id.removeprefix("w:") if identity else "机器人"
+            agent.brief = robot_brief(identity)
+            agent.session_id = None
+            agent.turn_error = None
+            self._seen_alerts.clear()
+
+    def suspend_robot(self) -> None:
+        """Stop admitting robot turns while the host replaces or resets the world."""
+        with self._lock:
+            self._robot_suspended = True
+
+    def resume_robot(self) -> None:
+        """Allow robot turns after the world and its runtime bindings have been reconciled."""
+        with self._lock:
+            self._robot_suspended = False
+
+    def _robot_unavailable(self) -> str | None:
+        if self._robot_suspended:
+            return "the robot is changing episodes"
+        target = self._robot_target
+        if target is None:
+            return "the robot's Ego API is not known to this host"
+        if target.identity is not None and not target.identity.skills:
+            return "the robot's Ego API publishes Ego State but has no task skills"
+        return None
 
     # ------------------------------------------------------------ public API
     def unavailable_reason(self, key: str) -> str | None:
@@ -438,17 +477,18 @@ class HarnessChat:
 
     def state(self, since: int = 0, activity_since: int = 0) -> dict:
         robot = {}
-        if "robot" in self.agents and self.config and self.config.ego_api:
-            robot = {"control": self._robot_owner(), "alerts": self._robot_alerts(),
-                     "plan": self._robot_plan(activity_since)}
+        target = self._robot_target
+        if "robot" in self.agents and target is not None:
+            robot = {"control": self._robot_owner(target.task_url), "alerts": self._robot_alerts(target),
+                     "plan": self._robot_plan(target.task_url, activity_since)}
         with self._lock:
             agents = {key: {"label": a.label, "available": self.unavailable_reason(key) is None,
                             "reason": self.unavailable_reason(key), "busy": a.busy, "sessionId": a.session_id,
                             "wait": self._wait_of(a)}
                       for key, a in self.agents.items()}
             messages = [e.to_dict() for e in self._entries if e.id > since]
-        if robot:
-            agents["robot"].update(robot)
+            if robot and target == self._robot_target:
+                agents["robot"].update(robot)
         return {"agents": agents, "messages": messages}
 
     def send(self, key: str, text: str) -> dict:
@@ -457,19 +497,27 @@ class HarnessChat:
             raise HttpError(400, "message is empty")
         if key not in self.agents:
             raise HttpError(400, f"unknown chat target {key!r}; use one of {sorted(self.agents)}")
-        reason = self.unavailable_reason(key)
-        if reason:
-            raise HttpError(503, reason)
         agent = self.agents[key]
         with self._lock:
+            reason = self.unavailable_reason(key)
+            if reason:
+                raise HttpError(503, reason)
             if agent.busy:
                 raise HttpError(409, f"{agent.label} is still working on the previous message")
             agent.busy = True
+            agent.cancellation = None
+            agent.turn_error = None
             self._set_wait(agent, "llm")
             entry = self._add(key, "user", text)
             first = agent.session_id is None
         threading.Thread(target=self._run, args=(agent, text, first), name=f"chat-{key}", daemon=True).start()
         return {"accepted": True, "id": entry.id}
+
+    def turn_status(self, key: str) -> tuple[bool, str | None, str | None]:
+        """Return whether the target is busy, its latest turn error, and its session ID."""
+        with self._lock:
+            agent = self.agents[key]
+            return agent.busy, agent.turn_error, agent.session_id
 
     def reset(self, key: str) -> dict:
         agent = self.agents.get(key)
@@ -496,18 +544,23 @@ class HarnessChat:
         agent = self.agents.get(key)
         if agent is None:
             raise HttpError(400, f"unknown chat target {key!r}")
-        proc = agent.proc
-        if not agent.busy or proc is None or proc.poll() is not None:
-            return {"stopped": False}
-        agent.cancelled = True
-        _terminate(proc)
         with self._lock:
-            self._add(key, "system", f"已停止 {agent.label} 的本轮任务")
-        if key == "robot" and self.config and self.config.ego_api:
-            try:
-                call("POST", f"{self.config.ego_api}/skill/stop", {})
-            except (HttpError, OSError) as exc:
-                self._report(agent, f"停止机器人动作失败：{exc}")
+            proc = agent.proc
+            if not agent.busy or proc is None or proc.poll() is not None or agent.cancellation is not None:
+                return {"stopped": False}
+            cancellation = agent.cancellation = threading.Event()
+            endpoint = self.robot_endpoint
+        try:
+            _terminate(proc)
+            with self._lock:
+                self._add(key, "system", f"已停止 {agent.label} 的本轮任务")
+            if key == "robot" and endpoint:
+                try:
+                    call("POST", f"{endpoint}/skill/stop", {})
+                except (HttpError, OSError) as exc:
+                    self._report(agent, f"停止机器人动作失败：{exc}")
+        finally:
+            cancellation.set()
         return {"stopped": True}
 
     def stop_turn(self, key: str) -> None:
@@ -545,17 +598,23 @@ class HarnessChat:
 
     # -------------------------------------------------------------- internals
     def _robot_control(self, action: str) -> None:
-        call("POST", f"{self.config.ego_api}/ego/control", {"action": action, "owner": ROBOT_OWNER})
+        target = self._robot_target
+        if target is not None and target.identity is not None and action == "acquire":
+            if EgoIdentity.read(target.url) != target.identity:
+                raise HttpError(409, "Ego API identity or capabilities changed; reconnect the robot before sending tasks")
+        call("POST", f"{self.robot_endpoint}/ego/control", {"action": action, "owner": ROBOT_OWNER})
 
-    def _robot_alerts(self) -> list[dict]:
+    def _robot_alerts(self, target: EgoTarget) -> list[dict]:
         """Unacknowledged robot alerts; each new one is also added to the transcript as an error."""
         try:
-            active = call("GET", f"{self.config.ego_api}/ego/alerts", timeout=0.5)["active"]
+            active = call("GET", f"{target.task_url}/ego/alerts", timeout=0.5)["active"]
         except (HttpError, OSError, KeyError, TypeError):  # no API, or an answer we do not understand
             # A robot-side fault is not the operator console's fault: the console polls this
             # endpoint continuously, and an exception here takes the whole chat down with it.
             return []
         with self._lock:
+            if target != self._robot_target:
+                return []
             for alert in active:
                 if alert["id"] in self._seen_alerts:
                     continue
@@ -567,28 +626,28 @@ class HarnessChat:
                 self._add("robot", "error", f"⚠ 机器人遇到无法自行处理的情况（{source}）：{alert['message']}{context}")
         return active
 
-    def _robot_plan(self, activity_since: int = 0) -> dict | None:
+    def _robot_plan(self, endpoint: str, activity_since: int = 0) -> dict | None:
         """The plan the robot last published, the skill it is running and its activity entries
         newer than ``activity_since``; ``None`` when unknown."""
         try:
-            return call("GET", f"{self.config.ego_api}/ego/plan?since={int(activity_since)}", timeout=0.5)
+            return call("GET", f"{endpoint}/ego/plan?since={int(activity_since)}", timeout=0.5)
         except (HttpError, OSError):  # the robot's Ego API is down or predates plans; nothing to show
             return None
 
     def acknowledge_alerts(self) -> dict:
-        if not (self.config and self.config.ego_api):
+        if not (self.config and self.robot_endpoint):
             raise HttpError(503, "the robot's Ego API is not known to this host")
-        return call("POST", f"{self.config.ego_api}/ego/alerts/ack", {})
+        return call("POST", f"{self.robot_endpoint}/ego/alerts/ack", {})
 
     def _robot_alert(self, message: str) -> None:
         try:
-            call("POST", f"{self.config.ego_api}/ego/alert", {"message": message, "source": "harness", "level": "error"})
+            call("POST", f"{self.robot_endpoint}/ego/alert", {"message": message, "source": "harness", "level": "error"})
         except (HttpError, OSError):  # the alert stays visible in the transcript as an error entry
             pass
 
-    def _robot_owner(self) -> str | None:
+    def _robot_owner(self, endpoint: str) -> str | None:
         try:
-            return call("GET", f"{self.config.ego_api}/ego/control", timeout=0.5)["owner"]
+            return call("GET", f"{endpoint}/ego/control", timeout=0.5)["owner"]
         except (HttpError, OSError):  # the robot's Ego API is down; the console shows no owner
             return None
 
@@ -613,6 +672,7 @@ class HarnessChat:
 
     def _report(self, agent: _Agent, text: str) -> None:
         with self._lock:
+            agent.turn_error = text
             self._add(agent.key, "error", text)
 
     def _run(self, agent: _Agent, text: str, first: bool) -> None:
@@ -644,11 +704,8 @@ class HarnessChat:
             if first and agent.key == "robot":
                 # Reflection quotes the text after the last follow_up marker as the instruction.
                 prefix = prefix.removesuffix(agent.follow_up) + capabilities_digest(agent.home) + agent.follow_up
-            proc.stdin.write(prefix + text)
-            proc.stdin.close()
             err_reader = threading.Thread(target=lambda: stderr_tail.extend(proc.stderr), daemon=True)
             err_reader.start()
-            agent.cancelled = False
             timed_out = False
 
             def _on_timeout() -> None:
@@ -658,17 +715,25 @@ class HarnessChat:
 
             timer = threading.Timer(cfg.timeout_s, _on_timeout)
             timer.start()
-            last_text: str | None = None
-            for line in proc.stdout:
-                last_text = self._ingest(agent, line, last_text)
-            code = proc.wait()
-            timer.cancel()
+            try:
+                try:
+                    with proc.stdin as stdin:
+                        stdin.write(prefix + text)
+                except BrokenPipeError:
+                    if not timed_out and agent.cancellation is None:
+                        raise
+                last_text: str | None = None
+                for line in proc.stdout:
+                    last_text = self._ingest(agent, line, last_text)
+                code = proc.wait()
+            finally:
+                timer.cancel()
             err_reader.join(2)
             if timed_out:
                 with self._lock:
                     self._add(agent.key, "system",
                               f"{agent.label} 回合预算（{cfg.timeout_s:.0f} 秒）到时，本轮已按设计结束，非异常")
-            elif code != 0 and code != -15 and not agent.cancelled:
+            elif code != 0 and code != -15 and agent.cancellation is None:
                 detail = "".join(stderr_tail[-6:]).strip() or f"exit code {code}"
                 self._report(agent, f"{agent.label} 运行失败：{detail}")
                 if agent.on_failure is not None:
@@ -679,6 +744,10 @@ class HarnessChat:
             self._report(agent, f"无法启动 {agent.label}：{exc}")
         finally:
             patch.unlink(missing_ok=True)
+            with self._lock:
+                cancellation = agent.cancellation
+            if cancellation is not None:
+                cancellation.wait()
             if controlled and agent.after_turn is not None:
                 try:
                     agent.after_turn()

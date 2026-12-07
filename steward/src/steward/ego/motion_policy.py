@@ -52,6 +52,26 @@ class MotionPolicy(Protocol):
     def prepare_carry(self, driver: SkillExecutor, plan: dict) -> None: ...
 
 
+def _bounded(driver: SkillExecutor, name: str, value: float) -> float:
+    """``value`` inside the driver's declared arm envelope (``SkillExecutor._bound``), for a setpoint whose settle is
+    checked here; unchanged for a driver without one."""
+    bound = getattr(driver, "_bound", None)
+    return bound(name, value) if bound is not None else value
+
+
+def _held_lift(driver: SkillExecutor, want: float, near: float, far: float) -> float | None:
+    """The highest lift at most ``want`` that the arm's table (``MotionConfig.held_lifts``) holds with the tool level at
+    every reach row from the one at or below ``near`` to the one at or above ``far``; the lowest held lift above
+    ``want`` when none is lower; None when no lift is held across those rows."""
+    table = driver.config.held_lifts
+    rows = [r for r, _ in table]
+    lo = max((r for r in rows if r <= near + 1e-9), default=rows[0])
+    hi = min((r for r in rows if r >= far - 1e-9), default=rows[-1])
+    held = sorted(set.intersection(*[set(lifts) for r, lifts in table if lo - 1e-9 <= r <= hi + 1e-9]))
+    below = [h for h in held if h <= want + 1e-9]
+    return max(below) if below else (held[0] if held else None)
+
+
 class PlanarMotionPolicy:
     """Planar approach paths with configurable Piper workspace waypoints and recovery limits."""
 
@@ -134,7 +154,7 @@ class PlanarMotionPolicy:
                 driver._translate_to(o["x"] + self.settings.base_adjustment * back[0], o["y"] + self.settings.base_adjustment * back[1], o["yaw"])
                 try:
                     td_cap = driver.config.tool_down_reach_mid
-                    driver._set_joint("reach", max(0.05, min(td_cap, driver._reach_to(xy))), ramp=False)
+                    driver._set_joint("reach", max(driver.config.reach_min, min(td_cap, driver._reach_to(xy))), ramp=False)
                 except OutOfReach:
                     pass
         # After approachLift: re-tilt when closePitch is positive; for tool-down closes, creep the
@@ -192,11 +212,11 @@ class PlanarMotionPolicy:
             driver._translate_to(o["x"] + step * forward[0], o["y"] + step * forward[1], o["yaw"])
             driver._align_lateral(xy)
             try:
-                driver._set_joint("reach", max(0.05, min(cap, driver._reach_to(xy))), ramp=False)
+                driver._set_joint("reach", max(driver.config.reach_min, min(cap, driver._reach_to(xy))), ramp=False)
             except OutOfReach:
                 # Cap may still sit on a ridge at this live height: ease a centimetre shorter.
                 try:
-                    driver._set_joint("reach", max(0.05, min(cap - 0.02, driver._reach_to(xy))), ramp=False)
+                    driver._set_joint("reach", max(driver.config.reach_min, min(cap - 0.02, driver._reach_to(xy))), ramp=False)
                 except OutOfReach:
                     pass
 
@@ -221,7 +241,7 @@ class PlanarMotionPolicy:
                 except (OutOfReach, SkillFailed):
                     pass
         for attempt in range(self.settings.reach_attempts):
-            reach = max(0.05, driver._reach_to(xy))
+            reach = max(driver.config.reach_min, driver._reach_to(xy))
             joints = driver._state()["joints"]
             try:
                 if pitch_cmd is not None and abs(joints.get("wrist_pitch", 0.0) - pitch_cmd) >= driver.config.joint_tol:
@@ -336,7 +356,7 @@ class PlanarMotionPolicy:
         tight = 0.04
         unfurl_lift = max(driver.config.stow_lift, driver.config.working_lift, self.settings.approach_floor)
         cap = driver.config.reach_max if reach_cap is None else min(driver.config.reach_max, reach_cap)
-        target = max(0.05, min(cap, driver._reach_to(xy)))
+        target = max(driver.config.reach_min, min(cap, driver._reach_to(xy)))
         here = float(driver._state()["joints"].get("reach", 0.0))
         # Already at the handle reach (e.g. deploy left working_reach): do not raise lift alone —
         # that re-solve can collapse the tip back onto the HOME ridge (~0.22 m).
@@ -347,6 +367,17 @@ class PlanarMotionPolicy:
         # as retract_reach): still treat that as folded and re-seed.
         first = max(driver.config.retract_reach, min(target, driver.config.working_reach))
         tip_lift = float(driver._state()["joints"].get("lift", 0.0))
+        table = bool(getattr(driver.config, "held_lifts", ()))
+        if table:
+            # A tabulated arm: rise only to a lift its table holds from here (or the re-seed reach) out to the target,
+            # else one it holds at the target.
+            near = min(here, first) if here >= driver.config.retract_reach - 0.04 else first
+            held = _held_lift(driver, unfurl_lift, min(near, target), target)
+            if held is None:
+                held = _held_lift(driver, unfurl_lift, target, target)
+            if held is None:
+                raise OutOfReach(f"the arm's table holds no level-tool lift at reach {target:.3f} m")
+            unfurl_lift = _bounded(driver, "lift", held)
         # PARK FK tip ~1.74 m, or a wrist-only seed that inherited it: always re-seed lift+reach.
         folded = (bool(driver._state().get("armResting")) or here < driver.config.retract_reach - 0.04
                   or tip_lift > unfurl_lift + 0.25)
@@ -370,10 +401,13 @@ class PlanarMotionPolicy:
             # (0.85 m) undoes that and the next mid-reach step often collapses onto the HOME ridge.
             if tip_lift < unfurl_lift - 0.1:
                 pass
+            elif table:
+                if abs(tip_lift - unfurl_lift) > 0.01:
+                    driver._set_joint("lift", unfurl_lift)
             else:
                 driver._set_joint("lift", max(tip_lift, unfurl_lift))
         for attempt in range(self.settings.unfurl_attempts):
-            target = max(0.05, min(cap, driver._reach_to(xy)))
+            target = max(driver.config.reach_min, min(cap, driver._reach_to(xy)))
             here = float(driver._state()["joints"].get("reach", 0.0))
             if here >= target - tight:
                 return
@@ -408,6 +442,11 @@ class PlanarMotionPolicy:
                 raise SkillFailed(f"joint reach did not reach {target:.3f} (at {here:.3f})")
             if last_err is None and here >= target - tight:
                 return
+            if getattr(driver.config, "fixed_root", False):
+                # The base cannot step in: report the arm's own failure.
+                msg = (f"joint reach did not reach {target:.3f} at lift {unfurl_lift:.2f} m (at {here:.3f}); "
+                       f"the robot's root is fixed, so the base cannot step in")
+                raise (OutOfReach if isinstance(last_err, OutOfReach) else SkillFailed)(msg) from last_err
             o = driver._state()["odometry"]
             fwd = (math.cos(o["yaw"]), math.sin(o["yaw"]))
             driver._translate_to(o["x"] + 0.03 * fwd[0], o["y"] + 0.03 * fwd[1], o["yaw"])
@@ -525,7 +564,7 @@ class PlanarMotionPolicy:
             short = min(short_hi, max(short_lo, float(driver._state()["joints"].get("reach", short_lo))))
         # Creep in so the handle only needs a short-to-mid tip after the lower.
         for _ in range(12):
-            need = max(0.05, driver._reach_to(handle[:2]))
+            need = max(driver.config.reach_min, driver._reach_to(handle[:2]))
             if need <= short_hi + 0.02:
                 break
             o = driver._state()["odometry"]
@@ -543,7 +582,7 @@ class PlanarMotionPolicy:
             _step_lower(short)
         driver._align_lateral(handle[:2])
         # Extend at grip height. If FK collapsed, reseed short tip before asking for more reach.
-        target = max(0.05, min(self.settings.handle_reach_cap, driver._reach_to(handle[:2])))
+        target = max(driver.config.reach_min, min(self.settings.handle_reach_cap, driver._reach_to(handle[:2])))
         here = float(driver._state()["joints"].get("reach", 0.0))
         if here < driver.config.retract_reach - 0.04:
             _reseed_short()
@@ -585,7 +624,7 @@ class PlanarMotionPolicy:
             driver._translate_to(o["x"] + 0.03 * fwd[0], o["y"] + 0.03 * fwd[1], o["yaw"])
             driver._align_lateral(handle[:2])
             try:
-                driver._set_joint("reach", max(0.05, min(tip_cap, driver._reach_to(handle[:2]))),
+                driver._set_joint("reach", max(driver.config.reach_min, min(tip_cap, driver._reach_to(handle[:2]))),
                                 ramp=False, timeout=12.0, tol=0.04)
             except (SkillFailed, OutOfReach):
                 pass
@@ -593,7 +632,7 @@ class PlanarMotionPolicy:
         if miss > capture:
             driver._align_lateral(handle[:2])
             try:
-                driver._set_joint("reach", max(0.05, min(tip_cap, driver._reach_to(handle[:2]))),
+                driver._set_joint("reach", max(driver.config.reach_min, min(tip_cap, driver._reach_to(handle[:2]))),
                                 ramp=False, timeout=12.0, tol=0.04)
             except (SkillFailed, OutOfReach):
                 pass
@@ -603,7 +642,7 @@ class PlanarMotionPolicy:
             driver._set_joint("reach", driver.config.retract_reach)
             driver._backoff(plan)
             raise SkillFailed(f"gripper is {miss * 100:.0f} cm from the handle of {plan['drawer']}; not closing")
-        reach = max(0.05, min(tip_cap, driver._reach_to(handle[:2])))
+        reach = max(driver.config.reach_min, min(tip_cap, driver._reach_to(handle[:2])))
         return grip_lift, tip_cap, reach
 
 

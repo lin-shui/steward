@@ -1,0 +1,120 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_emit_row_spans",
+ "ir_kernel": "robocasa_batch_emit_row_spans",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "slot_geometry",
+   "ir_name": "slot_geometry",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    11,
+    "slot_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "slot_info",
+   "ir_name": "slot_info",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "slot_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "group_ranges",
+   "ir_name": "group_ranges",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "slot_extent",
+   "ir_name": "slot_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "entries",
+   "ir_name": "entries",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "entry_capacity"
+   ],
+   "output": true
+  },
+  {
+   "name": "slot_capacity",
+   "ir_name": "slot_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "group_count",
+   "ir_name": "group_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "entry_capacity",
+   "ir_name": "entry_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "max_side",
+   "ir_name": "max_side",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "entries"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 394,
+ "files": [
+  "robocasa_batch_emit_row_spans.cpp",
+  "robocasa_batch_emit_row_spans_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_emit_row_spans.cpp"
+}

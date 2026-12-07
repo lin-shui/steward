@@ -35,7 +35,7 @@ export interface JsonObject {
 }
 
 /** Skills the Ego Runtime can predict and run. */
-export type EgoSkill = 'complete_assembly' | 'regrasp_upright' | 'assemble_onto' | 'fasten_onto' | 'seat_screw' | 'drive_screw' | 'flip_assembly' | 'insert_screw_into_hole' | 'navigate' | 'pick' | 'place' | 'pour' | 'open' | 'close'
+export type EgoSkill = 'complete_assembly' | 'regrasp_upright' | 'assemble_onto' | 'fasten_onto' | 'seat_screw' | 'drive_screw' | 'flip_assembly' | 'insert_screw_into_hole' | 'navigate' | 'pick' | 'place' | 'pour' | 'wipe' | 'open' | 'close'
 
 /** One force primitive of the workshop hand. */
 export interface ForceRequest {

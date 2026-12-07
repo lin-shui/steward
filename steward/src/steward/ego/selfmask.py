@@ -140,6 +140,8 @@ def body_points(robot_model: dict, link_pose, samples: int = 12) -> list[tuple[s
     out: list[tuple[str, list[np.ndarray]]] = []
     tree = robot_model["body"]
     for link in tree["links"]:
+        if link.get("selfMask") is False:
+            continue  # a stand-in drawn for planning, not where the robot's body is
         geometry = link.get("geometry") or {}
         parts = list(geometry.get("collision") or []) + list(geometry.get("visual") or [])
         if not parts:

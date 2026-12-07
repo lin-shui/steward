@@ -1,0 +1,109 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_index_tile_rows",
+ "ir_kernel": "robocasa_batch_index_tile_rows",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "entries",
+   "ir_name": "entries",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "entry_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "entry_extent",
+   "ir_name": "entry_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "directory",
+   "ir_name": "directory",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "index_blocks",
+    "row_pitch"
+   ],
+   "output": true
+  },
+  {
+   "name": "entry_lanes",
+   "ir_name": "entry_lanes",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "index_blocks",
+    512
+   ],
+   "output": true
+  },
+  {
+   "name": "entry_capacity",
+   "ir_name": "entry_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "index_blocks",
+   "ir_name": "index_blocks",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "tiles_y",
+   "ir_name": "tiles_y",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "row_pitch",
+   "ir_name": "row_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "directory",
+  "entry_lanes"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 250,
+ "files": [
+  "robocasa_batch_index_tile_rows.cpp",
+  "robocasa_batch_index_tile_rows_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_index_tile_rows.cpp"
+}

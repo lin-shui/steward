@@ -17,6 +17,8 @@ from steward.net import call
 from steward.world.chat import ChatConfig, HarnessChat
 from steward.world.server import StewardHost
 
+pytestmark = pytest.mark.steward_extension
+
 
 def test_cobot_mission_plan_marks_first_step_active():
     plan = _cobot_mission_plan("drive-screws", "拧螺丝", round_n=1)
@@ -76,10 +78,9 @@ def test_cobot_host_chat_agents_are_wired_like_up(tmp_path):
         rid = host.scenario["robots"][0]
         skills = CobotSkills(command=lambda cmd: host.sim.command(rid, cmd),
                              state=lambda: host.sim.sensors(rid))
-        api = cobot_ego_api(est, port=0, live=lambda: host.sim.proprioception(rid), skills=skills)
+        api = cobot_ego_api(est, port=0, live=lambda: host.sim.proprioception(rid), skills=skills, robot_id=rid)
         try:
-            host.attach_ego_api(rid, api.url, skills=True)
-            host.chat.config.ego_api = api.url
+            host.attach_ego_api(rid, api.url)
             api.cobot_view.set_plan(_cobot_mission_plan("drive-screws", host.scenario["task"], round_n=1))
             host.chat.post_note("robot", "脚本任务 drive-screws 第 1 轮开始")
             chat = call("GET", f"{host.wca.url}/console/chat")

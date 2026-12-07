@@ -1,0 +1,110 @@
+<mujoco model="model">
+  <compiler angle="radian"/>
+  <asset>
+    <mesh file="visual/Pot064.obj" name="Pot064_vis"/>
+    <texture file="visual/T_Pot064_BC001.png" name="Pot064_material" type="2d"/>
+    <material name="Pot064_material" rgba="1 1 1 1.0" texture="Pot064_material" shininess="0.4472135901451111" specular="0.3103448502657381"/>
+    <mesh file="collision/Pot064_collision_2_0.obj" name="Pot064_collision_2_0"/>
+    <mesh file="collision/Pot064_collision_2_1.obj" name="Pot064_collision_2_1"/>
+    <mesh file="collision/Pot064_collision_2_2.obj" name="Pot064_collision_2_2"/>
+    <mesh file="collision/Pot064_collision_2_3.obj" name="Pot064_collision_2_3"/>
+    <mesh file="collision/Pot064_collision_2_4.obj" name="Pot064_collision_2_4"/>
+    <mesh file="collision/Pot064_collision_2_5.obj" name="Pot064_collision_2_5"/>
+    <mesh file="collision/Pot064_collision_26_0.obj" name="Pot064_collision_26_0"/>
+    <mesh file="collision/Pot064_collision_27_0.obj" name="Pot064_collision_27_0"/>
+    <mesh file="collision/Pot064_collision_3_0.obj" name="Pot064_collision_3_0"/>
+    <mesh file="collision/Pot064_collision_1_0.obj" name="Pot064_collision_1_0"/>
+    <mesh file="collision/Pot064_collision_25_0.obj" name="Pot064_collision_25_0"/>
+    <mesh file="collision/Pot064_collision_19_0.obj" name="Pot064_collision_19_0"/>
+    <mesh file="collision/Pot064_collision_18_0.obj" name="Pot064_collision_18_0"/>
+    <mesh file="collision/Pot064_collision_24_0.obj" name="Pot064_collision_24_0"/>
+    <mesh file="collision/Pot064_collision_0_0.obj" name="Pot064_collision_0_0"/>
+    <mesh file="collision/Pot064_collision_0_1.obj" name="Pot064_collision_0_1"/>
+    <mesh file="collision/Pot064_collision_0_2.obj" name="Pot064_collision_0_2"/>
+    <mesh file="collision/Pot064_collision_0_3.obj" name="Pot064_collision_0_3"/>
+    <mesh file="collision/Pot064_collision_0_4.obj" name="Pot064_collision_0_4"/>
+    <mesh file="collision/Pot064_collision_0_5.obj" name="Pot064_collision_0_5"/>
+    <mesh file="collision/Pot064_collision_4_0.obj" name="Pot064_collision_4_0"/>
+    <mesh file="collision/Pot064_collision_20_0.obj" name="Pot064_collision_20_0"/>
+    <mesh file="collision/Pot064_collision_21_0.obj" name="Pot064_collision_21_0"/>
+    <mesh file="collision/Pot064_collision_5_0.obj" name="Pot064_collision_5_0"/>
+    <mesh file="collision/Pot064_collision_7_0.obj" name="Pot064_collision_7_0"/>
+    <mesh file="collision/Pot064_collision_23_0.obj" name="Pot064_collision_23_0"/>
+    <mesh file="collision/Pot064_collision_22_0.obj" name="Pot064_collision_22_0"/>
+    <mesh file="collision/Pot064_collision_6_0.obj" name="Pot064_collision_6_0"/>
+    <mesh file="collision/Pot064_collision_13_0.obj" name="Pot064_collision_13_0"/>
+    <mesh file="collision/Pot064_collision_12_0.obj" name="Pot064_collision_12_0"/>
+    <mesh file="collision/Pot064_collision_8_0.obj" name="Pot064_collision_8_0"/>
+    <mesh file="collision/Pot064_collision_10_0.obj" name="Pot064_collision_10_0"/>
+    <mesh file="collision/Pot064_collision_11_0.obj" name="Pot064_collision_11_0"/>
+    <mesh file="collision/Pot064_collision_9_0.obj" name="Pot064_collision_9_0"/>
+    <mesh file="collision/Pot064_collision_29_0.obj" name="Pot064_collision_29_0"/>
+    <mesh file="collision/Pot064_collision_15_0.obj" name="Pot064_collision_15_0"/>
+    <mesh file="collision/Pot064_collision_14_0.obj" name="Pot064_collision_14_0"/>
+    <mesh file="collision/Pot064_collision_28_0.obj" name="Pot064_collision_28_0"/>
+    <mesh file="collision/Pot064_collision_16_0.obj" name="Pot064_collision_16_0"/>
+    <mesh file="collision/Pot064_collision_17_0.obj" name="Pot064_collision_17_0"/>
+  </asset>
+  <default>
+    <default class="visual">
+      <geom conaffinity="0" contype="0" group="1" type="mesh" density="100"/>
+    </default>
+    <default class="collision">
+      <geom group="0" rgba="1 1 1 0.25" density="100" solimp="0.95 0.98 0.001" solref="0.004 1"/>
+    </default>
+  </default>
+  <worldbody>
+    <body>
+      <site rgba="0 0 0 1" size="0.01" pos="-0.19809493080653556 -0.14294465538717027 3.584988865608182e-08" name="ext_p0"/>
+      <site rgba="1 0 0 1" size="0.01" pos="0.19809493080653556 -0.14294465538717027 0.0" name="ext_px"/>
+      <site rgba="0 1 0 1" size="0.01" pos="-0.19809493080653556 0.1440026060870619 0.0" name="ext_py"/>
+      <site rgba="0 0 1 1" size="0.01" pos="-0.19809493080653556 -0.14294465538717027 0.11680624549738776" name="ext_pz"/>
+      <body name="object">
+        <geom mesh="Pot064_vis" type="mesh" class="visual" material="Pot064_material"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_2_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_2_1"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_2_2"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_2_3"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_2_4"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_2_5"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_26_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_27_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_3_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_1_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_25_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_19_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_18_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_24_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_0_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_0_1"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_0_2"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_0_3"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_0_4"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_0_5"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_4_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_20_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_21_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_5_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_7_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_23_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_22_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_6_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_13_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_12_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_8_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_10_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_11_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_9_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_29_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_15_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_14_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_28_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_16_0"/>
+        <geom class="collision" type="mesh" mesh="Pot064_collision_17_0"/>
+      </body>
+      <site name="bottom_site" size="0.01" group="0" pos="0 0 3.584988865608182e-08"/>
+      <site name="top_site" size="0.01" group="0" pos="0 0 0.11680624549738776"/>
+      <site name="horizontal_radius_site" size="0.01" group="0" pos="0.19809493080653556 0.14294465538717027 0.05840314067363821"/>
+    </body>
+  </worldbody>
+</mujoco>

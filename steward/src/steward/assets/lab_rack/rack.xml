@@ -1,0 +1,1268 @@
+<mujoco model="photo_storage_rack">
+  <compiler angle="degree" autolimits="true" />
+  <asset>
+    <material name="steel" rgba="0.65 0.7 0.72 1" specular="0.35" shininess="0.3" />
+    <material name="green" rgba="0.015 0.48 0.19 1" specular="0.35" shininess="0.3" />
+    <material name="rim" rgba="0.02 0.56 0.24 1" specular="0.12" shininess="0.3" />
+    <material name="black" rgba="0.025 0.032 0.037 1" specular="0.12" shininess="0.3" />
+    <material name="paper" rgba="0.78 0.65 0.43 1" specular="0.12" shininess="0.3" />
+    <material name="pale" rgba="0.68 0.72 0.83 1" specular="0.12" shininess="0.3" />
+    <material name="bag" rgba="0.65 0.82 0.82 0.4" specular="0.12" shininess="0.3" />
+    <material name="blue" rgba="0.07 0.17 0.42 1" specular="0.12" shininess="0.3" />
+    <material name="yellow" rgba="0.85 0.65 0.08 1" specular="0.12" shininess="0.3" />
+    <material name="wall" rgba="0.82 0.82 0.77 1" specular="0.12" shininess="0.3" />
+    <material name="orange" rgba="0.76 0.4 0.12 1" specular="0.12" shininess="0.3" />
+    <material name="robot" rgba="0.85 0.87 0.9 1" specular="0.12" shininess="0.3" />
+  </asset>
+  <worldbody>
+    <geom type="box" pos="0 0.41 1.6" size="3 0.05 1.6" material="wall" name="back_wall" />
+    <geom type="box" pos="-0.9 -0.275 0.9" size="0.018 0.003 0.9" material="steel" />
+    <geom type="box" pos="-0.885 -0.26 0.9" size="0.003 0.018 0.9" material="steel" />
+    <geom type="box" pos="-0.9 -0.2784 0.04" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.072" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.104" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.136" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.168" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.2" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.232" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.264" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.296" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.328" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.36" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.392" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.424" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.456" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.488" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.52" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.552" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.584" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.616" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.648" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.68" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.712" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.744" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.776" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.808" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.84" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.872" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.904" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.936" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 0.968" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.032" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.064" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.096" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.128" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.16" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.192" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.224" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.256" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.288" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.32" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.352" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.384" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.416" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.448" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.48" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.512" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.544" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.576" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.608" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.64" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.672" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.704" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.736" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.2784 1.768" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 -0.275 0.01" size="0.028 0.03 0.01" material="steel" />
+    <geom type="box" pos="-0.9 0.275 0.9" size="0.018 0.003 0.9" material="steel" />
+    <geom type="box" pos="-0.885 0.29 0.9" size="0.003 0.018 0.9" material="steel" />
+    <geom type="box" pos="-0.9 0.2716 0.04" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.072" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.104" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.136" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.168" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.2" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.232" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.264" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.296" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.328" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.36" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.392" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.424" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.456" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.488" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.52" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.552" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.584" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.616" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.648" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.68" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.712" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.744" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.776" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.808" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.84" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.872" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.904" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.936" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 0.968" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.032" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.064" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.096" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.128" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.16" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.192" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.224" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.256" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.288" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.32" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.352" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.384" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.416" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.448" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.48" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.512" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.544" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.576" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.608" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.64" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.672" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.704" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.736" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.2716 1.768" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="-0.9 0.275 0.01" size="0.028 0.03 0.01" material="steel" />
+    <geom type="box" pos="0.9 -0.275 0.9" size="0.018 0.003 0.9" material="steel" />
+    <geom type="box" pos="0.885 -0.26 0.9" size="0.003 0.018 0.9" material="steel" />
+    <geom type="box" pos="0.9 -0.2784 0.04" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.072" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.104" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.136" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.168" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.2" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.232" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.264" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.296" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.328" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.36" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.392" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.424" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.456" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.488" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.52" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.552" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.584" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.616" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.648" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.68" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.712" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.744" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.776" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.808" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.84" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.872" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.904" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.936" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 0.968" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.032" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.064" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.096" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.128" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.16" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.192" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.224" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.256" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.288" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.32" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.352" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.384" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.416" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.448" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.48" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.512" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.544" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.576" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.608" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.64" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.672" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.704" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.736" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.2784 1.768" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 -0.275 0.01" size="0.028 0.03 0.01" material="steel" />
+    <geom type="box" pos="0.9 0.275 0.9" size="0.018 0.003 0.9" material="steel" />
+    <geom type="box" pos="0.885 0.29 0.9" size="0.003 0.018 0.9" material="steel" />
+    <geom type="box" pos="0.9 0.2716 0.04" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.072" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.104" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.136" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.168" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.2" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.232" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.264" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.296" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.328" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.36" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.392" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.424" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.456" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.488" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.52" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.552" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.584" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.616" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.648" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.68" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.712" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.744" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.776" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.808" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.84" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.872" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.904" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.936" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 0.968" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.032" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.064" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.096" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.128" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.16" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.192" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.224" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.256" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.288" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.32" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.352" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.384" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.416" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.448" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.48" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.512" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.544" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.576" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.608" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.64" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.672" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.704" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.736" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.2716 1.768" size="0.005 0.0005 0.0032" material="black" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.9 0.275 0.01" size="0.028 0.03 0.01" material="steel" />
+    <geom type="box" pos="0 0.275 0.1" size="0.9 0.012 0.014" material="steel" />
+    <geom type="box" pos="0 0.275 1.78" size="0.9 0.012 0.014" material="steel" />
+    <geom type="box" pos="0 -0.275 0.1" size="0.9 0.012 0.014" material="steel" />
+    <geom type="box" pos="-0.9 0 0.1" size="0.014 0.275 0.014" material="steel" />
+    <geom type="box" pos="0.9 0 0.1" size="0.014 0.275 0.014" material="steel" />
+    <geom type="box" pos="-0.396 0.275 0.88" size="0.012 0.004 0.8" material="steel" />
+    <geom type="box" pos="0.396 0.275 0.88" size="0.012 0.004 0.8" material="steel" />
+    <body name="shelf_0" pos="0 -0.24 0.4" euler="12 0 0">
+      <geom type="box" pos="0 -0.258 -0.012" size="0.9 0.012 0.014" material="steel" />
+      <geom type="box" pos="0 0.258 -0.012" size="0.9 0.012 0.014" material="steel" />
+      <geom type="box" pos="0 -0.268 0.035" size="0.92 0.004 0.014" material="steel" />
+      <geom type="box" pos="-0.9 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.875 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.85 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.825 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.8 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.775 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.75 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.725 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.7 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.675 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.65 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.625 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.6 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.575 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.55 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.525 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.5 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.475 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.45 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.425 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.4 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.375 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.35 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.325 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.3 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.275 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.25 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.225 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.2 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.175 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.15 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.125 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.1 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.075 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.05 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.025 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="7.771561e-16 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.025 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.05 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.075 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.1 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.125 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.15 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.175 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.2 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.225 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.25 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.275 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.3 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.325 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.35 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.375 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.4 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.425 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.45 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.475 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.5 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.525 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.55 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.575 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.6 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.625 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.65 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.675 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.7 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.725 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.75 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.775 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.8 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.825 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.85 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.875 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <body name="bin_0_0" pos="-0.6 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_0_0_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+      <body name="bin_0_1" pos="0 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_0_1_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+      <body name="bin_0_2" pos="0.6 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_0_2_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+    </body>
+    <geom type="box" pos="-0.9 -0.111951 0.4019384" size="0.012 0.012 0.3956539" material="steel" zaxis="0 0.7739021 0.1650565" name="side_support_0_-0.9" />
+    <geom type="box" pos="-0.9 -0.386951 0.2344102" size="0.01 0.01 0.1405633" material="steel" zaxis="0 -0.2239021 0.17" name="cantilever_brace_0_-0.9" />
+    <geom type="box" pos="0.9 -0.111951 0.4019384" size="0.012 0.012 0.3956539" material="steel" zaxis="0 0.7739021 0.1650565" name="side_support_0_0.9" />
+    <geom type="box" pos="0.9 -0.386951 0.2344102" size="0.01 0.01 0.1405633" material="steel" zaxis="0 -0.2239021 0.17" name="cantilever_brace_0_0.9" />
+    <body name="packed_part_0" pos="-0.76 -0.1788066 0.448789" euler="12 0 0">
+      <geom type="box" pos="0 0 0" size="0.06 0.045 0.02" material="paper" mass="0.08" name="packed_part_0_collision" />
+      <site name="packed_part_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="packed_part_1" pos="-0.6 -0.1788066 0.448789" euler="12 0 0">
+      <geom type="box" pos="0 0 0" size="0.06 0.045 0.02" material="paper" mass="0.08" name="packed_part_1_collision" />
+      <site name="packed_part_1_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="packed_part_2" pos="-0.44 -0.1788066 0.448789" euler="12 0 0">
+      <geom type="box" pos="0 0 0" size="0.06 0.045 0.02" material="paper" mass="0.08" name="packed_part_2_collision" />
+      <site name="packed_part_2_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="pick_target" pos="-0.6 -0.3531011 0.4270767" euler="0 0 0">
+      <geom type="box" pos="0 0 0" size="0.025 0.028 0.035" material="orange" mass="0.06" name="pick_target_collision" />
+      <site name="pick_target_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="circuit_board" pos="-0.13 -0.2158534 0.430691" euler="12 0 0">
+      <geom type="box" pos="0 0 0" size="0.085 0.07 0.008" material="green" mass="0.07" name="circuit_board_collision" />
+      <site name="circuit_board_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="cable_bundle_0" pos="0.07 -0.2864028 0.4259187" euler="12 0 25">
+      <geom type="box" pos="0 0 0" size="0.025 0.045 0.015" material="black" mass="0.03" name="cable_bundle_0_collision" />
+      <geom type="box" pos="0 -0.03825 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.03129545 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.02434091 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01738636 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01043182 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.003477273 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.003477273 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01043182 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01738636 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.02434091 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.03129545 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.03825 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.027 0.017" size="0.00625 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="cable_bundle_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="cable_bundle_1" pos="0.15 -0.2864028 0.4259187" euler="12 0 25">
+      <geom type="box" pos="0 0 0" size="0.025 0.045 0.015" material="black" mass="0.03" name="cable_bundle_1_collision" />
+      <geom type="box" pos="0 -0.03825 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.03129545 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.02434091 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01738636 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01043182 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.003477273 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.003477273 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01043182 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01738636 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.02434091 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.03129545 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.03825 0.016" size="0.0225 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.027 0.017" size="0.00625 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="cable_bundle_1_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="black_tray_0_0" pos="0.48 -0.2585937 0.5596223" euler="-25 10 0">
+      <geom type="box" pos="0 0 0" size="0.08 0.018 0.15" material="black" mass="0.14" name="black_tray_0_0_collision" />
+      <geom type="box" pos="0 -0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0108 0.152" size="0.02 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="black_tray_0_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="black_tray_0_1" pos="0.58 -0.2585937 0.5596223" euler="-25 10 0">
+      <geom type="box" pos="0 0 0" size="0.08 0.018 0.15" material="black" mass="0.14" name="black_tray_0_1_collision" />
+      <geom type="box" pos="0 -0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0108 0.152" size="0.02 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="black_tray_0_1_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="black_tray_0_2" pos="0.68 -0.2585937 0.5596223" euler="-25 10 0">
+      <geom type="box" pos="0 0 0" size="0.08 0.018 0.15" material="black" mass="0.14" name="black_tray_0_2_collision" />
+      <geom type="box" pos="0 -0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0108 0.152" size="0.02 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="black_tray_0_2_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="shelf_1" pos="0 -0.12 0.88" euler="12 0 0">
+      <geom type="box" pos="0 -0.258 -0.012" size="0.9 0.012 0.014" material="steel" />
+      <geom type="box" pos="0 0.258 -0.012" size="0.9 0.012 0.014" material="steel" />
+      <geom type="box" pos="0 -0.268 0.035" size="0.92 0.004 0.014" material="steel" />
+      <geom type="box" pos="-0.9 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.875 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.85 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.825 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.8 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.775 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.75 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.725 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.7 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.675 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.65 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.625 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.6 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.575 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.55 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.525 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.5 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.475 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.45 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.425 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.4 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.375 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.35 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.325 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.3 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.275 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.25 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.225 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.2 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.175 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.15 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.125 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.1 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.075 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.05 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.025 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="7.771561e-16 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.025 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.05 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.075 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.1 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.125 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.15 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.175 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.2 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.225 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.25 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.275 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.3 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.325 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.35 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.375 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.4 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.425 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.45 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.475 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.5 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.525 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.55 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.575 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.6 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.625 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.65 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.675 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.7 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.725 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.75 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.775 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.8 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.825 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.85 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.875 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <body name="bin_1_0" pos="-0.6 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_1_0_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+      <body name="bin_1_1" pos="0 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_1_1_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+      <body name="bin_1_2" pos="0.6 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_1_2_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+    </body>
+    <geom type="box" pos="-0.9 -0.05195103 0.869185" size="0.012 0.012 0.3343135" material="steel" zaxis="0 0.6539021 0.1395497" name="side_support_1_-0.9" />
+    <geom type="box" pos="-0.9 -0.326951 0.7144102" size="0.01 0.01 0.09961882" material="steel" zaxis="0 -0.1039021 0.17" name="cantilever_brace_1_-0.9" />
+    <geom type="box" pos="0.9 -0.05195103 0.869185" size="0.012 0.012 0.3343135" material="steel" zaxis="0 0.6539021 0.1395497" name="side_support_1_0.9" />
+    <geom type="box" pos="0.9 -0.326951 0.7144102" size="0.01 0.01 0.09961882" material="steel" zaxis="0 -0.1039021 0.17" name="cantilever_brace_1_0.9" />
+    <body name="bagged_cable_0_0" pos="-0.75 -0.2250917 0.893444" euler="12 0 0">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_0_0_collision" />
+      <site name="bagged_cable_0_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="bagged_cable_0_1" pos="-0.53 -0.2250917 0.893444" euler="12 0 7">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_0_1_collision" />
+      <site name="bagged_cable_0_1_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="bagged_cable_0_2" pos="-0.75 -0.07836953 0.9246308" euler="12 0 14">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_0_2_collision" />
+      <site name="bagged_cable_0_2_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="bagged_cable_0_3" pos="-0.53 -0.07836953 0.9246308" euler="12 0 21">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_0_3_collision" />
+      <site name="bagged_cable_0_3_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="bagged_cable_1_0" pos="-0.15 -0.2250917 0.893444" euler="12 0 0">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_1_0_collision" />
+      <site name="bagged_cable_1_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="bagged_cable_1_1" pos="0.07 -0.2250917 0.893444" euler="12 0 7">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_1_1_collision" />
+      <site name="bagged_cable_1_1_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="bagged_cable_1_2" pos="-0.15 -0.07836953 0.9246308" euler="12 0 14">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_1_2_collision" />
+      <site name="bagged_cable_1_2_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="blue" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="bagged_cable_1_3" pos="0.07 -0.07836953 0.9246308" euler="12 0 21">
+      <geom type="box" pos="0 0 0" size="0.075 0.06 0.012" material="bag" mass="0.04" name="bagged_cable_1_3_collision" />
+      <site name="bagged_cable_1_3_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+      <geom type="capsule" fromto="0.045 0 0.014 0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 0.01081559 0.014 0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 0.02057248 0.014 0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 0.02831559 0.014 0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 0.03328698 0.014 2.755455e-18 0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="2.755455e-18 0.035 0.014 -0.01390576 0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 0.03328698 0.014 -0.02645034 0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 0.02831559 0.014 -0.03640576 0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 0.02057248 0.014 -0.04279754 0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 0.01081559 0.014 -0.045 4.286264e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.045 4.286264e-18 0.014 -0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.04279754 -0.01081559 0.014 -0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.03640576 -0.02057248 0.014 -0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.02645034 -0.02831559 0.014 -0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-0.01390576 -0.03328698 0.014 -8.266366e-18 -0.035 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="-8.266366e-18 -0.035 0.014 0.01390576 -0.03328698 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.01390576 -0.03328698 0.014 0.02645034 -0.02831559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.02645034 -0.02831559 0.014 0.03640576 -0.02057248 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.03640576 -0.02057248 0.014 0.04279754 -0.01081559 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+      <geom type="capsule" fromto="0.04279754 -0.01081559 0.014 0.045 -8.572528e-18 0.014" size="0.002" material="yellow" contype="0" conaffinity="0" group="1" />
+    </body>
+    <body name="black_tray_1_0" pos="0.48 -0.1385937 1.039622" euler="-25 10 0">
+      <geom type="box" pos="0 0 0" size="0.08 0.018 0.15" material="black" mass="0.14" name="black_tray_1_0_collision" />
+      <geom type="box" pos="0 -0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0108 0.152" size="0.02 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="black_tray_1_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="black_tray_1_1" pos="0.58 -0.1385937 1.039622" euler="-25 10 0">
+      <geom type="box" pos="0 0 0" size="0.08 0.018 0.15" material="black" mass="0.14" name="black_tray_1_1_collision" />
+      <geom type="box" pos="0 -0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0108 0.152" size="0.02 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="black_tray_1_1_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="black_tray_1_2" pos="0.68 -0.1385937 1.039622" euler="-25 10 0">
+      <geom type="box" pos="0 0 0" size="0.08 0.018 0.15" material="black" mass="0.14" name="black_tray_1_2_collision" />
+      <geom type="box" pos="0 -0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001390909 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.004172727 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006954545 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.009736364 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01251818 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0153 0.151" size="0.072 0.0015 0.001" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0108 0.152" size="0.02 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="black_tray_1_2_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="cardboard_tube" pos="0.4 -0.1295447 1.021099" euler="-27 15 0">
+      <geom name="cardboard_tube_collision" type="cylinder" size="0.018 0.13" material="paper" mass="0.08" />
+      <site name="cardboard_tube_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="shelf_2" pos="0 0 1.48" euler="12 0 0">
+      <geom type="box" pos="0 -0.258 -0.012" size="0.9 0.012 0.014" material="steel" />
+      <geom type="box" pos="0 0.258 -0.012" size="0.9 0.012 0.014" material="steel" />
+      <geom type="box" pos="0 -0.268 0.035" size="0.92 0.004 0.014" material="steel" />
+      <geom type="box" pos="-0.9 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.875 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.85 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.825 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.8 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.775 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.75 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.725 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.7 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.675 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.65 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.625 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.6 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.575 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.55 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.525 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.5 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.475 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.45 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.425 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.4 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.375 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.35 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.325 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.3 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.275 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.25 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.225 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.2 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.175 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.15 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.125 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.1 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.075 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.05 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="-0.025 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="7.771561e-16 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.025 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.05 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.075 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.1 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.125 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.15 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.175 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.2 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.225 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.25 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.275 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.3 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.325 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.35 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.375 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.4 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.425 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.45 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.475 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.5 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.525 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.55 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.575 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.6 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.625 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.65 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.675 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.7 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.725 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.75 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.775 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.8 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.825 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.85 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0.875 -0.2725 0.035" size="0.005 0.0006 0.0035" material="black" contype="0" conaffinity="0" group="1" />
+      <body name="bin_2_0" pos="-0.6 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_2_0_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+      <body name="bin_2_1" pos="0 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_2_1_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+      <body name="bin_2_2" pos="0.6 0 0">
+        <geom type="box" pos="0 0 0.006" size="0.2825 0.245 0.006" material="green" name="bin_2_2_bottom" />
+        <geom type="box" pos="-0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 -0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="-0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 -0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 -0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2785 0 0.1" size="0.004 0.245 0.1" material="green" />
+        <geom type="box" pos="0 0.241 0.1" size="0.2825 0.004 0.1" material="green" />
+        <geom type="box" pos="0.2825 0 0.2" size="0.009 0.251 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.245 0.2" size="0.2885 0.009 0.007" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="-0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.0505 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.1515 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2525 0.248 0.1" size="0.0025 0.004 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 -0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.11 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0.2855 0.22 0.1" size="0.004 0.0025 0.1" material="rim" contype="0" conaffinity="0" group="1" />
+        <geom type="box" pos="0 0.249 0.175" size="0.2825 0.003 0.002" material="rim" contype="0" conaffinity="0" group="1" />
+      </body>
+    </body>
+    <geom type="box" pos="-0.9 0.00804897 1.456432" size="0.012 0.012 0.2729731" material="steel" zaxis="0 0.5339021 0.1140429" name="side_support_2_-0.9" />
+    <geom type="box" pos="0.9 0.00804897 1.456432" size="0.012 0.012 0.2729731" material="steel" zaxis="0 0.5339021 0.1140429" name="side_support_2_0.9" />
+    <body name="top_tray_0_0" pos="-0.74 -0.004535551 1.693727" euler="-18 -12 0">
+      <geom type="box" pos="0 0 0" size="0.065 0.016 0.195" material="pale" mass="0.18" name="top_tray_0_0_collision" />
+      <geom type="box" pos="0 -0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0096 0.197" size="0.01625 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="top_tray_0_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="top_tray_0_1" pos="-0.61 -0.004535551 1.693727" euler="-18 -4 0">
+      <geom type="box" pos="0 0 0" size="0.065 0.016 0.195" material="pale" mass="0.18" name="top_tray_0_1_collision" />
+      <geom type="box" pos="0 -0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0096 0.197" size="0.01625 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="top_tray_0_1_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="top_tray_0_2" pos="-0.48 -0.004535551 1.693727" euler="-18 4 0">
+      <geom type="box" pos="0 0 0" size="0.065 0.016 0.195" material="pale" mass="0.18" name="top_tray_0_2_collision" />
+      <geom type="box" pos="0 -0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0096 0.197" size="0.01625 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="top_tray_0_2_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <body name="top_tray_2_0" pos="0.46 -0.004535551 1.693727" euler="-18 -12 0">
+      <geom type="box" pos="0 0 0" size="0.065 0.016 0.195" material="pale" mass="0.18" name="top_tray_2_0_collision" />
+      <geom type="box" pos="0 -0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.001236364 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.003709091 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.006181818 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.008654545 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.01112727 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 0.0136 0.196" size="0.0585 0.0015 0.001" material="pale" contype="0" conaffinity="0" group="1" />
+      <geom type="box" pos="0 -0.0096 0.197" size="0.01625 0.008 0.0007" material="wall" contype="0" conaffinity="0" group="1" />
+      <site name="top_tray_2_0_grasp" pos="0 0 0" size="0.004" rgba="1 0.5 0 0" group="4" />
+    </body>
+    <geom type="box" pos="0 0.12 2.47" size="1.5 0.035 0.045" material="steel" />
+    <geom type="box" pos="-0.65 0.13 2.35" size="0.012 0.012 0.12" material="black" />
+    <geom type="box" pos="-0.65 0.08 2.3" size="0.045 0.028 0.055" material="black" />
+    <geom type="cylinder" pos="-0.65 0.044 2.3" size="0.027 0.013" euler="90 0 0" material="steel" contype="0" conaffinity="0" group="1" />
+    <geom type="box" pos="0.65 0.13 2.35" size="0.012 0.012 0.12" material="black" />
+    <geom type="box" pos="0.65 0.08 2.3" size="0.045 0.028 0.055" material="black" />
+    <geom type="cylinder" pos="0.65 0.044 2.3" size="0.027 0.013" euler="90 0 0" material="steel" contype="0" conaffinity="0" group="1" />
+    <body name="loaded_box" pos="-0.6 -0.3590217428020093 0.47897985278385624" euler="12 0 0">
+      <geom type="box" pos="-0.0625 0.0 0.0" size="0.0015 0.02 0.088" material="paper" name="loaded_box_panel_0_-1" mass="0.012933251684017147" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" contype="2" conaffinity="1" />
+      <geom type="box" pos="0.0625 0.0 0.0" size="0.0015 0.02 0.088" material="paper" name="loaded_box_panel_0_1" mass="0.012933251684017147" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" contype="2" conaffinity="1" />
+      <geom type="box" pos="0.0 -0.0185 0.0" size="0.061 0.0015 0.088" material="paper" name="loaded_box_panel_1_-1" mass="0.0394464176362523" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" contype="2" conaffinity="1" />
+      <geom type="box" pos="0.0 0.0185 0.0" size="0.061 0.0015 0.088" material="paper" name="loaded_box_panel_1_1" mass="0.0394464176362523" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" contype="2" conaffinity="1" />
+      <geom type="box" pos="0.0 0.0 -0.0865" size="0.061 0.017 0.0015" material="paper" name="loaded_box_panel_2_-1" mass="0.007620330679730557" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" contype="2" conaffinity="1" />
+      <geom type="box" pos="0.0 0.0 0.0865" size="0.061 0.017 0.0015" material="paper" name="loaded_box_panel_2_1" mass="0.007620330679730557" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" contype="2" conaffinity="1" />
+    </body>
+    <body name="receiving_tray" pos="-0.2 -0.88 0.49">
+      <geom type="box" pos="0 0 -0.012" size="0.24 0.19 0.012" material="black" name="tray_floor" friction="0.5 0.002 0.0001" />
+      <geom type="box" pos="-0.235 0 0.016" size="0.005 0.19 0.016" material="black" name="tray_side_x_-1" />
+      <geom type="box" pos="0 -0.185 0.016" size="0.24 0.005 0.016" material="black" name="tray_side_y_-1" />
+      <geom type="box" pos="0.235 0 0.016" size="0.005 0.19 0.016" material="black" name="tray_side_x_1" />
+      <geom type="box" pos="0 0.185 0.016" size="0.24 0.005 0.016" material="black" name="tray_side_y_1" />
+    </body>
+    <body name="transfer_carton" pos="-0.6 -0.3635958 0.5004991" euler="12 0 0">
+      <geom type="box" pos="-0.0785 0 0" size="0.0015 0.025 0.11" material="paper" name="transfer_loaded_box_panel_0_-1" mass="0.012776831345826235" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" />
+      <geom type="box" pos="0.0785 0 0" size="0.0015 0.025 0.11" material="paper" name="transfer_loaded_box_panel_0_1" mass="0.012776831345826235" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" />
+      <geom type="box" pos="0 -0.0235 0" size="0.077 0.0015 0.11" material="paper" name="transfer_loaded_box_panel_1_-1" mass="0.0393526405451448" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" />
+      <geom type="box" pos="0 0.0235 0" size="0.077 0.0015 0.11" material="paper" name="transfer_loaded_box_panel_1_1" mass="0.0393526405451448" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" />
+      <geom type="box" pos="0 0 -0.1085" size="0.077 0.022 0.0015" material="paper" name="transfer_loaded_box_panel_2_-1" mass="0.007870528109028961" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" />
+      <geom type="box" pos="0 0 0.1085" size="0.077 0.022 0.0015" material="paper" name="transfer_loaded_box_panel_2_1" mass="0.007870528109028961" friction="0.65 0.006 0.0001" solref="0.008 1" condim="4" />
+    </body>
+    <body name="transfer_payload" pos="-0.6 -0.3480024 0.4271381" euler="12 0 0">
+      <geom type="box" pos="0 0 0" size="0.0325 0.013 0.0225" material="steel" name="transfer_payload_geom" mass="0.8" friction="0.25 0.001 5e-05" solref="0.008 1" condim="3" />
+    </body>
+  </worldbody>
+</mujoco>

@@ -1,0 +1,115 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_compact_projected_slots",
+ "ir_kernel": "robocasa_batch_compact_projected_slots",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "scratch_f",
+   "ir_name": "scratch_f",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    11,
+    "scratch_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "scratch_i",
+   "ir_name": "scratch_i",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "scratch_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "ranges",
+   "ir_name": "ranges",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "sf",
+   "ir_name": "sf",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    11,
+    "slot_capacity"
+   ],
+   "output": true
+  },
+  {
+   "name": "si",
+   "ir_name": "si",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "slot_capacity"
+   ],
+   "output": true
+  },
+  {
+   "name": "scratch_capacity",
+   "ir_name": "scratch_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "group_count",
+   "ir_name": "group_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "slot_capacity",
+   "ir_name": "slot_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "sf",
+  "si"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 73,
+ "files": [
+  "robocasa_batch_compact_projected_slots.cpp",
+  "robocasa_batch_compact_projected_slots_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_compact_projected_slots.cpp"
+}

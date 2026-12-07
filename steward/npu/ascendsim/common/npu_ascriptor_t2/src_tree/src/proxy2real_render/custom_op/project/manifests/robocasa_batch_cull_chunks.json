@@ -1,0 +1,145 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_cull_chunks",
+ "ir_kernel": "robocasa_batch_cull_chunks",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "owners",
+   "ir_name": "owners",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "chunk_count"
+   ],
+   "output": false
+  },
+  {
+   "name": "centers",
+   "ir_name": "centers",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "chunk_count",
+    3
+   ],
+   "output": false
+  },
+  {
+   "name": "radii",
+   "ir_name": "radii",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "chunk_count"
+   ],
+   "output": false
+  },
+  {
+   "name": "poses",
+   "ir_name": "poses",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "pose_count",
+    16
+   ],
+   "output": false
+  },
+  {
+   "name": "world_from_camera",
+   "ir_name": "world_from_camera",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    1,
+    16
+   ],
+   "output": false
+  },
+  {
+   "name": "camera",
+   "ir_name": "camera",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "scratch",
+   "ir_name": "scratch",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    256
+   ],
+   "output": true
+  },
+  {
+   "name": "counts",
+   "ir_name": "counts",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "chunk_count",
+   "ir_name": "chunk_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "pose_count",
+   "ir_name": "pose_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "group_count",
+   "ir_name": "group_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "scratch",
+  "counts"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 271,
+ "files": [
+  "robocasa_batch_cull_chunks.cpp",
+  "robocasa_batch_cull_chunks_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_cull_chunks.cpp"
+}

@@ -1,0 +1,86 @@
+<mujoco model="model">
+  <compiler angle="radian"/>
+  <asset>
+    <mesh file="visual/Tupperware027.obj" name="Tupperware027_vis"/>
+    <texture file="visual/T_Tupperware027_BC001.png" name="Tupperware027_material" type="2d"/>
+    <material name="Tupperware027_material" rgba="1 1 1 1.0" texture="Tupperware027_material" shininess="0.4472135901451111" specular="0.3103448502657381"/>
+    <mesh file="collision/Tupperware027_collision_19_0.obj" name="Tupperware027_collision_19_0"/>
+    <mesh file="collision/Tupperware027_collision_18_0.obj" name="Tupperware027_collision_18_0"/>
+    <mesh file="collision/Tupperware027_collision_3_0.obj" name="Tupperware027_collision_3_0"/>
+    <mesh file="collision/Tupperware027_collision_3_1.obj" name="Tupperware027_collision_3_1"/>
+    <mesh file="collision/Tupperware027_collision_2_0.obj" name="Tupperware027_collision_2_0"/>
+    <mesh file="collision/Tupperware027_collision_2_1.obj" name="Tupperware027_collision_2_1"/>
+    <mesh file="collision/Tupperware027_collision_0_0.obj" name="Tupperware027_collision_0_0"/>
+    <mesh file="collision/Tupperware027_collision_0_1.obj" name="Tupperware027_collision_0_1"/>
+    <mesh file="collision/Tupperware027_collision_1_0.obj" name="Tupperware027_collision_1_0"/>
+    <mesh file="collision/Tupperware027_collision_1_1.obj" name="Tupperware027_collision_1_1"/>
+    <mesh file="collision/Tupperware027_collision_5_0.obj" name="Tupperware027_collision_5_0"/>
+    <mesh file="collision/Tupperware027_collision_4_0.obj" name="Tupperware027_collision_4_0"/>
+    <mesh file="collision/Tupperware027_collision_6_0.obj" name="Tupperware027_collision_6_0"/>
+    <mesh file="collision/Tupperware027_collision_6_1.obj" name="Tupperware027_collision_6_1"/>
+    <mesh file="collision/Tupperware027_collision_7_0.obj" name="Tupperware027_collision_7_0"/>
+    <mesh file="collision/Tupperware027_collision_9_0.obj" name="Tupperware027_collision_9_0"/>
+    <mesh file="collision/Tupperware027_collision_8_0.obj" name="Tupperware027_collision_8_0"/>
+    <mesh file="collision/Tupperware027_collision_10_0.obj" name="Tupperware027_collision_10_0"/>
+    <mesh file="collision/Tupperware027_collision_11_0.obj" name="Tupperware027_collision_11_0"/>
+    <mesh file="collision/Tupperware027_collision_11_1.obj" name="Tupperware027_collision_11_1"/>
+    <mesh file="collision/Tupperware027_collision_13_0.obj" name="Tupperware027_collision_13_0"/>
+    <mesh file="collision/Tupperware027_collision_12_0.obj" name="Tupperware027_collision_12_0"/>
+    <mesh file="collision/Tupperware027_collision_16_0.obj" name="Tupperware027_collision_16_0"/>
+    <mesh file="collision/Tupperware027_collision_17_0.obj" name="Tupperware027_collision_17_0"/>
+    <mesh file="collision/Tupperware027_collision_15_0.obj" name="Tupperware027_collision_15_0"/>
+    <mesh file="collision/Tupperware027_collision_14_0.obj" name="Tupperware027_collision_14_0"/>
+  </asset>
+  <default>
+    <default class="visual">
+      <geom conaffinity="0" contype="0" group="1" type="mesh" density="100"/>
+    </default>
+    <default class="collision">
+      <geom group="0" type="mesh" density="100" solimp="0.95 0.98 0.001" solref="0.004 1" rgba="1 1 1 0.25"/>
+    </default>
+    <default class="spawn">
+      <geom group="0" rgba="1 1 1 0.5" contype="0" conaffinity="0"/>
+      <site group="0" rgba="1 1 1 0.5"/>
+    </default>
+  </default>
+  <worldbody>
+    <body>
+      <site rgba="0 0 0 1" size="0.01" pos="-0.10991269670168538 -0.11014572765434225 -0.0001414256387870081" name="ext_p0"/>
+      <site rgba="1 0 0 1" size="0.01" pos="0.10903468411021885 -0.11014572765434225 0.0" name="ext_px"/>
+      <site rgba="0 1 0 1" size="0.01" pos="-0.10991269670168538 0.10880080864002631 0.0" name="ext_py"/>
+      <site rgba="0 0 1 1" size="0.01" pos="-0.10991269670168538 -0.11014572765434225 0.1982287141250843" name="ext_pz"/>
+      <body name="object">
+        <geom mesh="Tupperware027_vis" type="mesh" class="visual" material="Tupperware027_material"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_19_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_18_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_3_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_3_1"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_2_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_2_1"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_0_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_0_1"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_1_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_1_1"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_5_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_4_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_6_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_6_1"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_7_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_9_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_8_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_10_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_11_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_11_1"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_13_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_12_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_16_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_17_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_15_0"/>
+        <geom class="collision" type="mesh" mesh="Tupperware027_collision_14_0"/>
+      </body>
+      <site name="bottom_site" size="0.01" group="0" pos="0 0 -0.0001414256387870081"/>
+      <site name="top_site" size="0.01" group="0" pos="0 0 0.1982287141250843"/>
+      <site name="horizontal_radius_site" size="0.01" group="0" pos="0.10991269670168538 0.11014572765434225 0.09904364424314865"/>
+    </body>
+  </worldbody>
+</mujoco>

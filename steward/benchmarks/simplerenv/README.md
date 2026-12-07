@@ -1,0 +1,61 @@
+# Steward on SimplerEnv
+
+`simplerenv_port.py` serves Steward's HTTP robot port on one official SimplerEnv Google Robot visual-matching episode.
+It only translates between Steward and the benchmark.
+
+| Port endpoint | Benchmark side |
+|---|---|
+| `/identity` | the real robot: generated profile `simplerenv-google-robot` |
+| `/sensors`, `/sensors/rgbd`, `/camera/rgb` | the official observation (`obs_mode="rgbd"`): `overhead_camera` RGB with SimplerEnv's real-image overlay, and its depth; no camera is added |
+| `/sensors/kinematics` | joint encoders; reference camera `overhead_camera` (the profile's first and only camera) |
+| `/command` | the official action of the evaluator's control mode (end-effector delta pose + gripper delta target), one `env.step` per control period (3 Hz); a base command that only turns the heading turns the plane of the planar-arm targets (the root stays fixed); a base translation and anything else get HTTP 400; a gripper command returns when the fingers have stopped (at most 6 control steps, counted) |
+| `/clock/wait` | whole `env.step` calls; HTTP 409 after `max_episode_steps` (80). `SX_STEP_COUNT=motion` (default `all`) counts only the steps in which the robot is commanded to move; results under it are marked `official_comparable: false` |
+| evaluator channel | `info["success"]` of the final step, as the official evaluator scores it; the episode ends at truncation (`max_episode_steps`) |
+
+`../ADAPTER_AUDIT.md` lists each translation and the Steward-side gaps.
+
+## What is official and what is the adapter
+
+| Part | Source (SimplerEnv tree: SimplerEnv main, ManiSkill2_real2sim `ef7a4d4fdf4b69f2c2154db5b15b9ac8dfe10682`) |
+|---|---|
+| Env build and reset | `simpler_env/evaluation/maniskill2_evaluator.py` (`build_maniskill2_env(..., obs_mode="rgbd", camera_cfgs={"add_segmentation": True}, rgb_overlay_path)`, `env.reset(options=...)`) |
+| Control mode, frequencies | `simpler_env/utils/env/env_builder.py` `get_robot_control_mode`; `--control-freq 3 --sim-freq 513 --max-episode-steps 80` |
+| `coke_h` / `coke_v` / `coke_s` | `scripts/rt1_pick_coke_can_visual_matching.sh`: `GraspSingleOpenedCokeCanInScene-v0`, scene `google_pick_coke_can_1_v4`, overlay `google_coke_can_real_eval_1.png`, robot 0.35 / 0.20, yaw 0, object x -0.35..-0.12 (5) x y -0.02..0.42 (5), `lr_switch` / `laid_vertically` / `upright`, 4 urdf versions: 100 episodes each |
+| `move_near` | `scripts/rt1_move_near_visual_matching.sh`: `MoveNearGoogleBakedTexInScene-v0`, overlay `google_move_near_real_eval_1.png`, robot 0.35 / 0.21, yaw -0.09, episodes 0..59, 4 urdf versions: 240 episodes |
+| Success | `info["success"]` of the final `env.step` (the evaluator overwrites it every step until truncation) |
+| Body numbers | `steward/embodiments/generated/simplerenv-google-robot.yaml` |
+| Action | the evaluator's control mode `arm_pd_ee_delta_pose_align_interpolate_by_planner_gripper_pd_joint_target_delta_pos_interpolate_by_planner` |
+
+Drawer, apple-in-drawer and WidowX (Bridge) tasks are not included (drawers need the ray-traced shader; WidowX is a
+different body).
+
+The robot port returns robot-side data only. Success goes to `$STEWARD_EVAL_FD`, else `<out>/eval.json` (success
+only in the final record, written at the official end, `max_episode_steps`, or on SIGTERM).
+
+## Run
+
+```sh
+python simplerenv_port.py --key coke_h --idx 12 --port 20961 --out runs/coke_h_12
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STEWARD_BODY` | `simplerenv-google-robot` | profile id |
+| `STEWARD_PROFILE_DIR` | found above this file | directory with `<id>.yaml` |
+| `STEWARD_EVAL_FD` | unset | evaluator pipe |
+| `SIMPLER_OVERLAY_DIR` | `<ManiSkill2_real2sim ASSET_DIR>/real_inpainting` | official overlay images |
+| `SX_FRAME_DT` | `0.25` | sim seconds between evaluation frames; `0` off |
+| `VK_ICD_FILENAMES` | system | Vulkan driver: NVIDIA ICD (GPU) or Mesa lavapipe ICD (CPU, NPU host) |
+
+## Backends
+
+| Host | Renderer |
+|---|---|
+| NVIDIA GPU | native SAPIEN 2, NVIDIA Vulkan ICD |
+| CPU only, NPU host (x86_64, aarch64) | native SAPIEN 2, Mesa lavapipe |
+| NPU host, `STEWARD_BENCH_RENDERER=npu_tex` | the repository's NPU renderer on the live scene (`npu_renderer/`) |
+
+`npu_tex` draws the same official cameras, unlit, so scores taken with it are reported separately from
+native-renderer scores.
+Running SimplerEnv on these backends, and its speed, were measured by the renderer project; `MEASURED.md` shows that
+the port connects on each backend. Installation: `setup.md`.

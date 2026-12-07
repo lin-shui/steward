@@ -1,0 +1,126 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_collect_frame_status",
+ "ir_kernel": "robocasa_batch_collect_frame_status",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 3,
+ "params": [
+  {
+   "name": "slot_extent",
+   "ir_name": "slot_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "entry_extent",
+   "ir_name": "entry_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "packet_status",
+   "ir_name": "packet_status",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "chunk_extent",
+   "ir_name": "chunk_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "shading_status",
+   "ir_name": "shading_status",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "groups",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "sampling_status",
+   "ir_name": "sampling_status",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "groups",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "summary",
+   "ir_name": "summary",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "groups",
+   "ir_name": "groups",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "summary"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 67,
+ "files": [
+  "robocasa_batch_collect_frame_status.cpp",
+  "robocasa_batch_collect_frame_status_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_collect_frame_status.cpp"
+}

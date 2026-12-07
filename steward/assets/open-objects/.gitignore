@@ -1,0 +1,6 @@
+# Full RoboCasa archives (2.3 GB) and their bulk extractions stay local; scripts/download_open_assets.py restores them.
+robocasa/archives/
+robocasa/sketchfab/
+robocasa/objaverse/
+robocasa/.*.extract_ok
+MANIFEST.json

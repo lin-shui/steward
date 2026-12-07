@@ -3,7 +3,8 @@
 Telemetry arrives one-way from robots. Each snapshot is first checked with ``validate_ego``; a
 snapshot carrying World State identifiers is recorded as a leak and not scored. Scoring
 associates ES entities to World State entities (or environment links) by nearest oriented
-bounding box center within a gate, ignoring category so that category accuracy can be measured,
+bounding box center within a gate, matching environment observations only to environment truth
+and other observations only to non-environment truth. Within each group it favors the same category,
 then reports recall, false positives, position error, NEES and self-localisation error. Results
 never flow back to robots.
 
@@ -86,6 +87,8 @@ class Observer:
         pairs = []
         for i, e in enumerate(es_objs):
             for j, g in enumerate(gt):
+                if (e["role"] == "environment") != g["env"]:
+                    continue
                 d = float(np.linalg.norm(np.asarray(e["pose"]["value"]["p"]) - np.asarray(g["center"])))
                 if d <= (self.gate_m * 2 if g["env"] else self.gate_m):
                     mismatch = 0.0 if e["category"]["value"] == g["category"] else 0.15
@@ -168,7 +171,13 @@ class Observer:
             self._streaks.clear()
             self._reported.clear()
 
-    def report(self) -> dict:
+    def report(self, *, continuity: bool = False) -> dict:
+        """Optionally list match transitions and unscored snapshots in each robot's history.
+
+        Frame numbers start at zero. Each unscored snapshot breaks continuity for all targets.
+        First matches and stable matches produce no event. An empty list gives no evidence of
+        visibility or coverage: a target may also have never matched.
+        """
         with self._lock:
             out = {}
             for rid, hist in self.history.items():
@@ -179,9 +188,47 @@ class Observer:
                     "leaks": sum(1 for h in hist if "leak" in h),
                     "first": _brief(first),
                     "latest": _brief(scored[-1] if scored else None),
-                    "maxRecall": max((h["recall"] or 0) for h in scored) if scored else None,
+                    "maxRecall": max((h["recall"] for h in scored if h["recall"] is not None), default=None),
                 }
-            return out
+            if not continuity:
+                return out
+            histories = {rid: list(hist) for rid, hist in self.history.items()}
+        for rid, hist in histories.items():
+            out[rid]["matchContinuity"] = _match_continuity(hist)
+        return out
+
+
+def _match_continuity(history: list[dict]) -> list[dict]:
+    """Compare consecutive scored match maps. An unscored snapshot ends the comparison window."""
+    events = []
+    previous = {}
+    interrupted = {}
+    for frame, record in enumerate(history):
+        if "matches" not in record:
+            events.append({"frame": frame, "t": record["t"], "kind": "unscored"})
+            previous.clear()
+            interrupted.clear()
+            continue
+        current = {target: track for track, target in record["matches"].items()}
+        for target in previous | current:
+            old = previous.get(target)
+            new = current.get(target)
+            if old == new:
+                continue
+            if new is None:
+                kind = "interrupted"
+                interrupted[target] = old
+            elif old is not None:
+                kind = "switched"
+            elif target in interrupted:
+                kind = "recovered"
+                old = interrupted.pop(target)
+            else:
+                continue  # First match in this window.
+            events.append({"frame": frame, "t": record["t"], "target": target,
+                           "kind": kind, "from": old, "to": new})
+        previous = current
+    return events
 
 
 def _box(ent: dict) -> tuple[list[float], list[float], float]:

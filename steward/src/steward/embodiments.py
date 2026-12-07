@@ -45,6 +45,30 @@ EMBODIMENTS: dict[str, dict] = {
 }
 
 
+def _register_generated() -> None:
+    """Add every generated profile (``steward/embodiments/generated/*.yaml``, :mod:`steward.assets.generated`)."""
+    from steward.assets.generated import GENERATED_DIR, generated_profiles
+
+    for pid, profile in generated_profiles().items():
+        if pid in EMBODIMENTS:
+            raise ValueError(f"generated profile {pid!r} would replace a built-in body")
+        EMBODIMENTS[pid] = {"label": profile["display"], "description": profile.get("description", profile["display"]),
+                            "profile": str((GENERATED_DIR / f"{pid}.yaml").relative_to(GENERATED_DIR.parent)),
+                            "ego": "ego", "runs_mission": False, "skills": True, "generated": True}
+
+
+_register_generated()
+
+
+def generated_profile(embodiment_id: str) -> dict | None:
+    """The generated profile of a registered generated body, else None."""
+    if not EMBODIMENTS.get(embodiment_id, {}).get("generated"):
+        return None
+    from steward.assets.generated import GENERATED_DIR, load_profile
+
+    return load_profile(GENERATED_DIR / f"{embodiment_id}.yaml")
+
+
 def embodiment_of(entity: dict) -> str | None:
     """The registered embodiment id of a robot entity (a scene-state dict), else ``None``."""
     asset = entity.get("asset")
@@ -102,6 +126,11 @@ def robot_entity(embodiment_id: str) -> dict:
         from steward.assets.cobot import cobot_magic
 
         return cobot_magic().to_dict()
+    profile = generated_profile(embodiment_id)
+    if profile is not None:
+        from steward.assets.generated import generated_body
+
+        return generated_body(profile)
     raise ValueError(f"unknown body {embodiment_id!r}; registered: {', '.join(EMBODIMENTS)}")
 
 

@@ -1,0 +1,14 @@
+version = 1
+manifest = "../../docs/robot-test-scenarios/scene-splits.v1.json"
+splits = ["train", "validation"]
+workers = 4
+seed = 17
+timeout_s = 900
+
+# Compare the checked-out commit and its first parent for a dry run.
+# Substitute the local baseline and candidate commits for an experiment.
+[a]
+commit = "HEAD^1"
+
+[b]
+commit = "HEAD"

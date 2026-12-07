@@ -359,7 +359,7 @@ def test_the_robot_takes_off_the_lid_and_pours_the_pieces_out_onto_the_table(kit
             sim = host.sim
             episode = sim.episode
             sim.paused = True
-            host.attach_ego_api("w:robot-1", api.url)
+            host.attach_ego_api("w:robot-1", api.url, view_only=True)
             url = f"{host.wca.url}/console?view=localization"
             (demo / "console.json").write_text(json.dumps({"url": url}) + "\n", encoding="utf-8")
             print(url, flush=True)

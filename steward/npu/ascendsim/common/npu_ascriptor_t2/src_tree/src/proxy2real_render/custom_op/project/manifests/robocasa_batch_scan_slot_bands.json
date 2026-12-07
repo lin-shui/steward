@@ -1,0 +1,85 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_scan_slot_bands",
+ "ir_kernel": "robocasa_batch_scan_slot_bands",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 3,
+ "params": [
+  {
+   "name": "counts",
+   "ir_name": "counts",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "group_ranges",
+   "ir_name": "group_ranges",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "entry_extent",
+   "ir_name": "entry_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "group_count",
+   "ir_name": "group_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "entry_capacity",
+   "ir_name": "entry_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "group_ranges",
+  "entry_extent"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 76,
+ "files": [
+  "robocasa_batch_scan_slot_bands.cpp",
+  "robocasa_batch_scan_slot_bands_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_scan_slot_bands.cpp"
+}

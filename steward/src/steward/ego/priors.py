@@ -186,6 +186,9 @@ else:
         "screw_board": {"sizeXYM": [0.28, 0.20], "centerXYM": [0.0, 0.0]},
     }
 
+CATEGORY_PRIORS["cloth"] = {"role": "object", "root": {"free": 1.0},
+                            "affordances": ["graspable", "flat"], "fragility": 0.0}
+
 # Words that name a listed category in other terms ("desk" for a table).
 SYNONYMS: dict[str, str] = {"desk": "table", "bench": "table", "shelf": "cabinet", "cupboard": "cabinet",
                             "dresser": "cabinet", "stool": "chair", "glass": "wine_glass"}

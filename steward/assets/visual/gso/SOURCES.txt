@@ -1,0 +1,66 @@
+Google Scanned Objects, Google LLC.
+Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+
+cereal_bowl
+  Original name: Threshold Bead Cereal Bowl, White
+  Model: Threshold_Bead_Cereal_Bowl_White
+  Host: https://app.gazebosim.org/GoogleResearch/fuel/models/Threshold_Bead_Cereal_Bowl_White
+  Changes: centred on x/y, bottom placed on z = 0, diffuse texture resized from 4096 to 1024.
+  Each scene use is scaled uniformly to that bowl's diameter, so the rim and the foot stay a bowl.
+  Collision height is unchanged.
+
+coffee_mug
+  Original name: Threshold Porcelain Coffee Mug, All Over Bead, White
+  Model: Threshold_Porcelain_Coffee_Mug_All_Over_Bead_White
+  Host: https://app.gazebosim.org/GoogleResearch/fuel/models/Threshold_Porcelain_Coffee_Mug_All_Over_Bead_White
+  Changes: centred, bottom on z = 0, handle turned to +y, diffuse texture resized to 1024.
+  Scaled uniformly to the mug's height.
+
+salad_plate
+  Original name: Room Essentials Salad Plate, Turquoise
+  Model: Room_Essentials_Salad_Plate_Turquoise
+  Host: https://app.gazebosim.org/GoogleResearch/fuel/models/Room_Essentials_Salad_Plate_Turquoise
+  Changes: centred, bottom on z = 0, diffuse texture resized to 1024.
+  Scaled uniformly to the plate's diameter.
+
+tumbler_cup
+  Original name: Room Essentials Mug, White/Yellow
+  Model: Room_Essentials_Mug_White_Yellow
+  Host: https://app.gazebosim.org/GoogleResearch/fuel/models/Room_Essentials_Mug_White_Yellow
+  Changes: centred, bottom on z = 0, diffuse texture resized to 1024.
+  Scaled uniformly to the cup's height. The glass cup uses the mesh with no photograph.
+
+teddy_bear
+  Lovable Huggable Cuddly Boutique Teddy Bear, Beige
+  https://app.gazebosim.org/GoogleResearch/fuel/models/Lovable_Huggable_Cuddly_Boutique_Teddy_Bear_Beige
+
+scissors
+  Diamond Visions Scissors, Red
+  https://app.gazebosim.org/GoogleResearch/fuel/models/Diamond_Visions_Scissors_Red
+  Laid flat, handles toward -x.
+
+toy_plane
+  Air Hogs Wind Flyers Set, Airplane, Red
+  https://app.gazebosim.org/GoogleResearch/fuel/models/Air_Hogs_Wind_Flyers_Set_Airplane_Red
+  Nose toward +x.
+
+screwdriver
+  Craftsman Grip Screwdriver, Phillips
+  https://app.gazebosim.org/GoogleResearch/fuel/models/Craftsman_Grip_Screwdriver_Phillips_Cushion
+  Tip toward +x. Used for the electric screwdriver's picture.
+
+pill_bottle
+  Phillips Caplets, Size 24
+  https://app.gazebosim.org/GoogleResearch/fuel/models/Phillips_Caplets_Size_24
+
+perfume_bottle
+  Marc Anthony Strictly Curls Curl Cream bottle
+  https://app.gazebosim.org/GoogleResearch/fuel/models/Marc_Anthony_Strictly_Curls_Curl_Envy_Perfect_Curl_Cream_6_fl_oz_bottle
+
+wine_glass
+  CC0 1.0. A stemmed glass with a foot, a stem and an open bowl.
+  https://3dassets.dev/assets/bar-pub-and-brewery-taproom-wine-glass-510b0ad2
+  File: https://cdn.3dassets.dev/assets/18431/v1/model.glb
+  Changes: stood upright, bottom on z = 0. No photograph, so the glass stays transparent.
+  Scaled uniformly to the collision stack's height.

@@ -102,7 +102,7 @@ def test_the_host_renders_the_world_off_the_main_thread_and_relays_the_robot_ren
     api = ego_api(runtime).start()
     runtime.view.start()  # only the view: perception would need the host's main thread for sensor frames
     try:
-        host.attach_ego_api("w:robot-1", api.url)
+        host.attach_ego_api("w:robot-1", api.url, view_only=True)
         wca = host.wca.url
         state = call("POST", f"{wca}/console/view", {"camera": CAMERA, "fps": 5, "width": 160, "height": 120})
         assert state["world"]["settings"]["fps"] == 5 and state["ego"]["w:robot-1"]["settings"]["fps"] == 5
@@ -163,7 +163,7 @@ def test_an_unconfigured_robot_view_is_waited_for_not_reported(kitchen_root, tmp
     api = ego_api(runtime).start()
     runtime.view.start()
     try:
-        host.attach_ego_api("w:robot-1", api.url)
+        host.attach_ego_api("w:robot-1", api.url, view_only=True)
         status, _, _ = fetch(f"{host.wca.url}/console/frame?view=ego")
         assert status == 204, "no camera yet anywhere: nothing to show, nothing wrong"
     finally:

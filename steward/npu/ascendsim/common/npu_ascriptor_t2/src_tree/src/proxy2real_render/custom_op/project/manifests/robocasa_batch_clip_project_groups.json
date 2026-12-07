@@ -1,0 +1,213 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_clip_project_groups",
+ "ir_kernel": "robocasa_batch_clip_project_groups",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "chunks",
+   "ir_name": "chunks",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "chunk_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "chunk_extent",
+   "ir_name": "chunk_extent",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "faces",
+   "ir_name": "faces",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "face_capacity",
+    3
+   ],
+   "output": false
+  },
+  {
+   "name": "vertices",
+   "ir_name": "vertices",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    "vertex_pitch"
+   ],
+   "output": false
+  },
+  {
+   "name": "exempt",
+   "ir_name": "exempt",
+   "kind": "tensor",
+   "dtype": "i8",
+   "dims": [
+    "attribute_capacity"
+   ],
+   "output": false
+  },
+  {
+   "name": "camera",
+   "ir_name": "camera",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    1,
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "scratch_f",
+   "ir_name": "scratch_f",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    11,
+    "scratch_capacity"
+   ],
+   "output": true
+  },
+  {
+   "name": "scratch_i",
+   "ir_name": "scratch_i",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    6,
+    "scratch_capacity"
+   ],
+   "output": true
+  },
+  {
+   "name": "counts",
+   "ir_name": "counts",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "group_count",
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "chunk_capacity",
+   "ir_name": "chunk_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "face_capacity",
+   "ir_name": "face_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "vertex_count",
+   "ir_name": "vertex_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "attribute_capacity",
+   "ir_name": "attribute_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "scratch_capacity",
+   "ir_name": "scratch_capacity",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "group_count",
+   "ir_name": "group_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "face_base",
+   "ir_name": "face_base",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "triangle_count",
+   "ir_name": "triangle_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "triangle_base",
+   "ir_name": "triangle_base",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "attribute_base",
+   "ir_name": "attribute_base",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "vertex_pitch",
+   "ir_name": "vertex_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "exempt_views",
+   "ir_name": "exempt_views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "scratch_f",
+  "scratch_i",
+  "counts"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 728,
+ "files": [
+  "robocasa_batch_clip_project_groups.cpp",
+  "robocasa_batch_clip_project_groups_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_clip_project_groups.cpp"
+}

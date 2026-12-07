@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proxy2real-render"
+version = "0.1.0"
+description = "Offline Ascriptor rendering and regression checks for Proxy2Real"
+requires-python = ">=3.11"
+dependencies = ["numpy", "Pillow"]
+
+[project.scripts]
+proxy2real-render = "proxy2real_render.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+exclude = ["proxy2real_render.custom_op.*"]
+
+[tool.setuptools.package-data]
+"proxy2real_render.custom_op" = ["project/**/*"]
+
+[tool.setuptools.exclude-package-data]
+"proxy2real_render.custom_op" = ["project/build_out/**/*", "project/**/__pycache__/*", "project/**/*.pyc"]

@@ -139,15 +139,19 @@ def rectangle_separation(a: Box2D, b: Box2D) -> float:
 
 
 def escape_prefix(obstacles, start, yaw, footprint, *, carry_box=None,
-                  turn_radius, margin, max_distance, max_overlap=.05):
+                  turn_radius, margin, max_distance, max_overlap=.05, offset=(0., 0.)):
     """Fixed-heading translation out of shallow estimated overlap, never rotate in it.
 
     Every initially intersecting pair must monotonically separate; other pairs
     must remain separate. Search forward/backward, also usable by wheeled bases.
-    The returned endpoint has clearance for the full turning envelope.
+    The returned endpoint has clearance for the full turning envelope. ``offset`` is the
+    footprint centre in the robot frame (a base whose pivot is off its centre).
     """
+    c, s = math.cos(yaw), math.sin(yaw)
+    dx, dy = c*offset[0]-s*offset[1], s*offset[0]+c*offset[1]
+
     def bodies(xy):
-        out = [Box2D('base', *xy, yaw, *footprint)]
+        out = [Box2D('base', xy[0]+dx, xy[1]+dy, yaw, *footprint)]
         if carry_box is not None:
             out.append(carry_box(xy))
         return out

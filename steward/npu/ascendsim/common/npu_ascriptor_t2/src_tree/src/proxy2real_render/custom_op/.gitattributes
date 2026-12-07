@@ -1,0 +1,2 @@
+# Preserve the generated project and CANN template formatting.
+project/** whitespace=-trailing-space,-space-before-tab linguist-generated=true

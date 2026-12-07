@@ -577,7 +577,8 @@ class EgoEstimator:
 
     def body_boxes(self) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
         """``(centre, half extents, rotation matrix)`` in the map frame of every visual primitive or mesh of
-        the robot's own links, from odometry and joint encoders."""
+        the robot's own links, from odometry and joint encoders. A link flagged ``"selfMask": false`` (a stand-in
+        kept for planning, see ``assets.generated``) is not part of the robot's visible body."""
         tree = self.robot_model["body"]
         children = {j["child"] for j in tree["joints"]}
         poses = {link["id"]: self.base_pose() for link in tree["links"] if link["id"] not in children}
@@ -591,6 +592,8 @@ class EgoEstimator:
             poses[joint["child"]] = _apply_joint(poses[joint["parent"]], joint, q)
         boxes = []
         for link in tree["links"]:
+            if link.get("selfMask") is False:
+                continue  # drawn for planning only; the robot's real bodies are elsewhere in the tree
             for geom in link.get("geometry", {}).get("visual", []):
                 if geom.get("kind") == "mesh":
                     from steward.ego.selfmask import _surface_points
@@ -640,6 +643,7 @@ class EgoEstimator:
 
     # ----------------------------------------------------------------- update
     def update(self, frame: dict) -> None:
+        """Fuse one detection frame, giving the held object first claim on matching detections at the gripper."""
         self._note_perception(frame['stamp'])
         self.stamp = float(frame["stamp"])
         self.posed = True
@@ -707,7 +711,7 @@ class EgoEstimator:
             # the held track, one per camera, ahead of the nearest-first race: letting a free
             # track win them keeps a phantom alive beside the load (a held car body fed one at its
             # old dock spot for minutes, and the ids changed hands every pick+align cycle).
-            for k, (det, pos, _yaw, _sigma) in enumerate(measurements):
+            for k, (det, pos, *_) in enumerate(measurements):
                 cam = camera_of[k]
                 if held.id in seen_by[cam] or not compatible(det["category"], held.perceived_category):
                     continue
@@ -7584,7 +7588,13 @@ _CHROMATIC = {k: v for k, v in _COLORS.items() if k not in ("black", "white", "g
 
 
 def _apply_joint(pose: dict, joint: dict, q: float) -> dict:
-    """Move ``pose`` across one joint by ``q`` (a joint angle in radians, or a slide in metres)."""
+    """Move ``pose`` across one joint by ``q`` (a joint angle in radians, or a slide in metres).
+
+    A ``yawLocked`` joint hangs its child from the parent's frame with the parent's heading taken out: on a fixed
+    root, whose base heading is only the arm's plane (the turret), the robot's own bodies and cameras keep the root's
+    real orientation and do not turn with that heading."""
+    if joint.get("yawLocked"):
+        pose = {"p": list(pose["p"]), "q": quat_mul(quat_from_yaw(-yaw_from_quat(pose["q"])), pose["q"])}
     origin = joint["origin"]["value"]
     kind = joint["type"]["value"] if isinstance(joint["type"], dict) else joint["type"]
     at = pose_compose(pose, {"p": origin["p"], "q": origin["q"]})

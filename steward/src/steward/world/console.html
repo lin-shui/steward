@@ -756,8 +756,13 @@ async function refresh() {
     renderBodies();
     renderRobotTarget();
     const goal = state.goal;
-    const progress = goal ? ` · 目标进度：最大拼合 ${goal.largestGroup}/${goal.entities}，相邻关系 ${goal.satisfied}/${goal.total}${goal.complete ? '（完成）' : ''}` : '';
-    setText($('task'), state.task ? `任务：${state.task}${progress}` : '');
+    const grouping = goal && state.scenario?.startsWith('puzzle-') ? `，最大拼合 ${goal.largestGroup}/${goal.entities}` : '';
+    const result = goal?.failed ? '（过程违规）' : goal?.complete ? '（通过）' : '';
+    const progress = goal ? ` · 目标进度：${goal.satisfied}/${goal.total} 项${grouping}${result}` : '';
+    const task = $('task');
+    const taskLabel = goal?.kind === 'episode-checks' ? state.task?.split('\n', 1)[0] : state.task;
+    setText(task, taskLabel ? `任务：${taskLabel}${progress}` : '');
+    task.title = state.task || '';
     $('pause').textContent = state.paused ? '继续' : '暂停';
     if (document.activeElement !== $('speed')) $('speed').value = String(state.speed);
     const ego = state.robots[robotId] && state.robots[robotId].ego;

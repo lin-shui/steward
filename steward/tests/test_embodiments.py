@@ -117,7 +117,9 @@ def test_the_fixed_robot_port_goes_to_the_scenarios_first_robot_whatever_its_bod
 
 def test_the_runtime_keeper_runs_one_process_of_the_right_kind_per_robot(kitchen_root, tmp_path, monkeypatch) -> None:
     from steward import cli
+    from steward.ego.identity import EgoIdentity
 
+    identities = {}
     started: list = []
     stopped: list = []
 
@@ -127,6 +129,8 @@ def test_the_runtime_keeper_runs_one_process_of_the_right_kind_per_robot(kitchen
             self.embodiment, self.api_port, self.task = embodiment, api_port, task
             self.mission_config = dict(mission_config or {})
             self.url = f"http://ego/{embodiment}/{api_port}"
+            robot = call("GET", f"{robot_url}/identity")
+            identities[self.url] = EgoIdentity.create(robot["robotId"], embodiment, skills=("pick",))
             started.append(self)
 
         def stop(self) -> None:
@@ -136,6 +140,7 @@ def test_the_runtime_keeper_runs_one_process_of_the_right_kind_per_robot(kitchen
             pass
 
     monkeypatch.setattr(cli, "_EgoProcess", FakeProcess)
+    monkeypatch.setattr(EgoIdentity, "read", identities.__getitem__)
     root = tmp_path / "root"
     shutil.copytree(kitchen_root, root)
     host = StewardHost(root, scenario="phase0-chores", run_dir=tmp_path / "run").start()

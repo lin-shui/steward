@@ -18,6 +18,8 @@ Cobot 按物理夹爪分别跟踪持物。显式 `arm` 选择工作手，不会�
 
 ## 快速开始
 
+用[机器人测试场景](docs/robot-test-scenarios/README.zh.md)在仿真中分别评估感知、操作和导航。
+
 共享的机器人 Harness 会话归属于场景中的第一个机器人；思考预览与全文读取使用该机器人的实际 ID，其他机器人不会继承此会话。
 
 可选的[分割辅助 CPU 定位实验](docs/localization/README.zh.md)使用 RGB-D、语义掩膜和 EKF。给 `steward up` 或支持的 pytest 动作用例添加 `--localization-experiment`，可同时启用累计里程计漂移和融合定位反馈。用 `--odom-drift` 或 `--apply-localization` 可分别启用，两项默认关闭。
@@ -41,6 +43,8 @@ open http://127.0.0.1:7400/console   # 浏览器控制台：斜视主视图、�
 点击任一预览面板或用 Tab 聚焦：WASD 水平移动共用视角，Shift 加速，拖动原地转头，滚轮缩放。松开按键、焦点离开预览或按 Escape 停止移动，预设视角可回到场景中心。这些操作不移动机器人或其传感器相机。
 
 控制台的“当前思考”为每个分块标明模型步骤，用分隔线区分正文和后续工具调用，并突出最近一步。突出显示表示最近记录的步骤，不代表模型仍在生成。每段不超过2000字符时原样显示，超出时保留末尾2000字符、标明已截断，并提供展开／收起入口。全文通过 `GET /console/thinking?robot=<id>&entry=<id>` 按需读取；同一记录的展开状态在轮询刷新时保留，离开可见记录窗口后清除。读取失败保留预览并提供重试；场景重置后，旧会话也不能通过全文接口读取。
+
+聊天回合预算包含向 Harness 进程发送提示词的时间。操作员取消机器人回合时，Steward 会先请求停止动作，再交还机器人控制权。
 
 机器人头部有两台 RGB-D 相机：`head_camera` 看前方，`wide_camera` 是短焦广角相机，看身前台面与夹爪；两台都进入感知，见 [steward.md 13.8](../steward.md#138-机器人本体的双相机)。
 
@@ -76,7 +80,34 @@ AgileX 在停靠成功前保持机械臂姿态。放置规划检查目标腕姿�
 
 `up` 启动 Ego Runtime，将其感知报告和视图接入控制台。每个 Episode 的首个成功感知结果立即上报，启用 `--freeze-idle` 时也如此；后续报告保持配置的周期，空闲等待不会触发动作的 60 秒超时。勾选预览下方的 **World：物体标签** 和 **Ego：物体标签** 即可显示类别名称。任务角色未知时仍显示感知类别。Phase 0 提供理想检测；召回率以全屋 105 个物体为分母，包括相机视野外的其他房间。这些指标不代表学习式视觉模型的识别准确率。
 
-本地网格几何在视觉或碰撞列表中使用 `kind: "mesh"` 和文件 `ref`。碰撞网格要求 `link.inertial.value` 提供正数 `mass`、三个正数 `diagonal` 惯性矩和 `pose`；视觉网格不参与碰撞，也不增加质量。
+本地网格几何在视觉或碰撞列表中使用 `kind: "mesh"` 和文件 `ref`，可选网格 `scale`；带 UV 的网格可用 PNG 或 JPEG `textureFile`。碰撞网格要求 `link.inertial.value` 提供正数 `mass`、三个正数 `diagonal` 惯性矩和 `pose`；视觉网格不参与碰撞，也不增加质量。
+
+## 导入 MJCF 物体
+
+`import-mjcf` 把一个 LIBERO 或 RoboCasa MJCF 格式的刚体物体转换为资产库中的资产，保留带贴图的视觉网格和源资产自带的碰撞分解（盒子或凸网格）。在 `steward/` 下：
+
+```sh
+.venv/bin/steward import-mjcf assets/open-objects/robocasa/lightwheel/kettle/Kettle003/model.xml --name robocasa-kettle \
+  --category kettle --mass 0.8 --affordance graspable --affordance container \
+  --attribution 'RoboCasa lightwheel objects' --license CC-BY-4.0
+.venv/bin/steward compose-scene my-kitchen.json
+.venv/bin/steward world --scenario my-kitchen
+```
+
+导入在 `var/steward/imports/<name>/` 下写入 `template.json`、复制的网格与贴图以及 `report.json`，再把资产连同预览图发布到资产库。已存在的名称会被拒绝；网格引用是绝对路径，目录不要移动。源文件含关节、旋转的 body、非四元数朝向，或除视觉网格、盒子/网格碰撞以外的几何时会被拒绝，且不写任何输出。模板原点位于视觉包围盒中心正下方、最低碰撞点的高度。质量取给定值，惯性按视觉包围盒的均匀长方体估计，源接触参数由 `--friction` 替代。用 `--license` 和 `--attribution` 记录源许可与署名；LIBERO 和 RoboCasa 资产均为 CC BY 4.0。
+
+`compose-scene` 与 World Harness 一样摆放资产库中的资产：每个实体给出 `asset`，以及 `at` 或带 `offset` 的 `on`，场景必须通过稳定性检查。可选的 `scenario` 对象（含 `robots` 和 `task`）会保存同名场景任务：
+
+```json
+{"name": "my-kitchen",
+ "entities": [{"id": "w:room", "asset": "kitchen-room", "at": {"x": 0, "y": 0}},
+              {"id": "w:counter-1", "asset": "counter", "at": {"x": 0, "y": 2.18}},
+              {"id": "w:kettle", "asset": "robocasa-kettle", "on": "w:counter-1", "offset": [-0.5, 0]},
+              {"id": "w:robot-1", "asset": "steward-bot", "at": {"x": -1.8, "y": -1.2}}],
+ "scenario": {"robots": ["w:robot-1"], "task": "把水壶放到桌上。"}}
+```
+
+厨房资产需先运行 `build-kitchen` 生成。[assets/open-objects](assets/open-objects/README.zh.md) 收录了十个 LIBERO 和 RoboCasa 物体，以及一次导入全部物体的脚本。`phase1-sam` 词表包含 kettle、pot、tray 和 basket。
 
 ## 导入 USD 机器人
 
@@ -141,6 +172,28 @@ echo 'DEEPSEEK_API_KEY=sk-...' > .env     # 已被 Git 忽略，运行脚本自�
 ./scripts/install-desktop-app.sh          # 在桌面安装 Steward.app：选场景后启动世界、Ego Harness 并打开控制台
 .venv/bin/steward services                # 检查远程感知服务（SAM 3.1、NovelAnything、NVS、SLARM）是否可达
 ```
+
+控制台按场景顺序选择第一个已确认 Ego API 身份的机器人。控制台名称、首轮任务指引和控制请求都使用同一个绑定。机器人、运行时实例或上报能力变化时，下一次任务会开启新会话。外接 API 的要求见 [Ego API 身份信息](../docs/upgrade-guide/v0.2.2-alpha.2/steward-ego-identity/guide.zh.md)。
+
+## Git 版本 A/B 测试
+
+从仓库根目录使用，在 [A/B 配置 TOML](config/examples/batch-ab.toml) 中填写 `[a].commit` 和 `[b].commit`。两个提交都需支持 `steward batch`。运行器将两个提交分别导出到临时目录，并验证两组使用相同的场景、种子和时限。
+
+```sh
+steward batch-ab --config steward/config/examples/batch-ab.toml --dry-run
+```
+
+去掉 `--dry-run` 后，两组会顺序复用本机已安装的 Ego Harness。两个提交的 `steward/dsh` 必须与其一致。默认选择训练集和验证集。设置 `splits = ["validation"]` 可只跑验证集。结果在数据根目录的 `ab/` 下按场景配对写入 `report.json`。
+
+## CI 测试集
+
+在 GitHub 的 `master` 分支保护中，将 Actions 检查 `steward checks passed` 设为 PR 合入必需项。[默认测试清单](tests/core_tests.json)选取 Steward 的 HTTP 和运行时接口、内置场景、感知阶段及机器人资产用例，包括随库提供的 AgileX 网格和原生 USD 导入。toy 测试集运行[装配测试清单](tests/assembly_profile_tests.json)中的专用用例。两个测试集和真实 SAM 检查都必须通过，跳过或预期失败也会阻止合入。
+
+基础场景测试检查加载、仿真推进、任务下发和框架行为。机器人扩展功能和 Skill 执行用例在 `Steward extensions` 中运行。Python 测试套件在 Ubuntu 上使用 Mesa 软件 EGL 进行离屏渲染，并加载原生 USD 插件。
+
+真实 SAM 检查会向[配置中的 SAM 服务](config/perception-services.toml)发送一张合成图，要求 Steward 客户端解码出尺寸与原图一致的非空掩码。客户端在请求掩码时还会请求提示词标签和置信度分数。服务不可达或响应不兼容都会阻止合入。基础测试也验证 Python NovelAnything 客户端调用 `/api/health` 并要求响应明确报告就绪。
+
+`Steward extensions` 独立报告必需清单之外的 Python 用例、RSI、Steward Harness 和 Skill 的测试结果。该检查在分支保护中设为可选。使用真实 SAM 的定位实验和真实 Skill 测试仍需手动启用。[Steward CI 工作流](../.github/workflows/ci-steward.yml)
 
 ## Windows
 

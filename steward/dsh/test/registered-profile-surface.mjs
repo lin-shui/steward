@@ -37,7 +37,7 @@ export async function registeredSurface(moduleUrl, includeBundles = false) {
   const prediction = registry.get('ego_predict')
   const validation = {}
   for (const skill of ['complete_assembly', 'regrasp_upright', 'assemble_onto', 'fasten_onto', 'seat_screw', 'drive_screw',
-    'flip_assembly', 'insert_screw_into_hole', 'navigate', 'pick', 'place', 'pour', 'open', 'close', '__invalid__']) {
+    'flip_assembly', 'insert_screw_into_hole', 'navigate', 'pick', 'place', 'pour', 'wipe', 'open', 'close', '__invalid__']) {
     try {
       await prediction.execute({ skill }, { signal: new AbortController().signal })
       validation[skill] = true

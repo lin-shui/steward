@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import binascii
 import math
+from pathlib import Path
 from typing import Any
 
 from steward.scene.schema import (
@@ -238,6 +239,27 @@ def _check_geometry(g: Any, where: str) -> list[str]:
                 errors.append(f"{where}: {shape} needs {_SHAPE_SIZE_LEN[shape]} positive size values")
         if "texture" in g and (shape != "box" or not _is_png_b64(g["texture"])):
             errors.append(f"{where}: a texture is a base64 PNG on a box")
+        if "textureFile" in g:
+            errors.append(f"{where}: textureFile is only valid on mesh geometry")
+        if "scale" in g:
+            errors.append(f"{where}: scale is only valid on mesh geometry")
+    elif kind == "mesh":
+        if not isinstance(g.get("ref"), str) or not g["ref"]:
+            errors.append(f"{where}: mesh geometry needs a nonempty ref")
+        tex = g.get("textureFile")
+        if tex is not None:
+            if not isinstance(tex, str) or not tex:
+                errors.append(f"{where}: textureFile must be a nonempty path")
+            elif Path(tex).suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+                errors.append(f"{where}: textureFile must be a PNG or JPEG path")
+        scale = g.get("scale")
+        if scale is not None and (
+            not isinstance(scale, list) or len(scale) != 3
+            or any(not isinstance(s, (int, float)) or not math.isfinite(s) or s == 0 for s in scale)
+        ):
+            errors.append(f"{where}: scale needs three finite nonzero numbers")
+        if "texture" in g:
+            errors.append(f"{where}: use textureFile for mesh UV textures, not texture")
     elif not isinstance(g.get("ref"), str):
         errors.append(f"{where}: {kind} geometry needs a ref")
     return errors

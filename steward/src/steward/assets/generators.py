@@ -18,11 +18,17 @@ import math
 if _assembly_enabled():
     import os
 from collections.abc import Callable
+from steward.assets.lab_rack import lab_rack_part
 
 if _assembly_enabled():
     from steward.math3d import quat_from_axis_angle, quat_from_yaw, quat_mul
 else:
     from steward.math3d import quat_from_axis_angle, quat_from_yaw
+from steward.assets.open_meshes import (
+    airplane_mesh, bowl_mesh, chair_mesh, counter_mesh, cup_mesh, mug_mesh,
+    perfume_mesh, pill_mesh, pistol_mesh, plate_mesh, scissors_mesh, screwdriver_mesh, sideboard_mesh,
+    scanned_drawer, split_drawer_front, surface_mesh, table_mesh, teddy_mesh, wine_glass_mesh,
+)
 from steward.scene.schema import Entity, Est, Joint, Link, RigidTree, exact, pose, primitive
 
 TEMPLATE_ID = "w:template"
@@ -78,7 +84,8 @@ def _entity(category: str, role: str, root: str, links: list[Link], joints: list
 def building(width: float = 6.0, depth: float = 5.0, height: float = 2.6, wall: float = 0.1) -> Entity:
     """Floor plus four walls; every wall is a link welded to the floor by a fixed joint."""
     floor = Link(id="floor", name="floor",
-                 geometry={"collision": [primitive("box", [width, depth, 0.1], pose([0, 0, -0.05]), FLOOR)]},
+                 geometry={"collision": [primitive("box", [width, depth, 0.1], pose([0, 0, -0.05]), FLOOR)],
+                           "visual": [surface_mesh([width, depth, 0.1], pose([0, 0, -0.05]), "wood_floor", 1.2)]},
                  material=exact({"friction": 0.9}))
     walls = {
         "wall_north": ([0, depth / 2 + wall / 2, height / 2], [width + 2 * wall, wall, height]),
@@ -89,7 +96,10 @@ def building(width: float = 6.0, depth: float = 5.0, height: float = 2.6, wall: 
     links = [floor]
     joints = []
     for name, (center, size) in walls.items():
-        links.append(Link(id=name, name=name, geometry={"collision": [primitive("box", size, None, WALL)]}))
+        links.append(Link(id=name, name=name, geometry={
+            "collision": [primitive("box", size, None, WALL)],
+            "visual": [surface_mesh(size, pose(), "painted_plaster", 1.5)],
+        }))
         joints.append(_fixed(f"{name}_mount", "floor", name, pose(center)))
     return _entity("building", "environment", "fixed", links, joints)
 
@@ -99,8 +109,9 @@ def counter(width: float = 1.8, depth: float = 0.6, height: float = 0.9) -> Enti
     top = 0.04
     carcass = primitive("box", [width, depth, height - top], pose([0, 0, (height - top) / 2]), COUNTER_WHITE)
     slab = primitive("box", [width + 0.02, depth + 0.02, top], pose([0, 0, height - top / 2]), COUNTER_TOP)
-    link = Link(id="body", name="counter", geometry={"collision": [carcass, slab]},
-                affordances=[exact("support-surface")])
+    link = Link(id="body", name="counter", geometry={
+        "collision": [carcass, slab], "visual": [counter_mesh(width, depth, height)],
+    }, affordances=[exact("support-surface")])
     return _entity("counter", "object", "fixed", [link])
 
 
@@ -118,7 +129,9 @@ def sideboard(width: float = 1.4, depth: float = 0.45, height: float = 0.85, dra
             primitive("box", [depth, width, height - top - plinth], pose([0, 0, plinth + (height - top - plinth) / 2]), WALNUT),
             primitive("box", [depth + 0.02, width + 0.02, top], pose([0, 0, height - top / 2]), WALNUT_DARK),
         ]
-        link = Link(id="body", name="sideboard", geometry={"collision": geoms}, affordances=[exact("support-surface")])
+        link = Link(id="body", name="sideboard", geometry={
+            "collision": geoms, "visual": [sideboard_mesh(width, depth, height)],
+        }, affordances=[exact("support-surface")])
         return _entity("sideboard", "object", "fixed", [link])
     wall = 0.02
     lower_top = height - top - drawer_height
@@ -131,8 +144,16 @@ def sideboard(width: float = 1.4, depth: float = 0.45, height: float = 0.85, dra
         primitive("box", [depth, side_w, drawer_height], pose([0, -drawer_width / 2 - side_w / 2, lower_top + drawer_height / 2]), WALNUT),
         primitive("box", [wall, drawer_width, drawer_height], pose([-depth / 2 + wall / 2, 0, lower_top + drawer_height / 2]), WALNUT),
     ]
-    body = Link(id="body", name="sideboard", geometry={"collision": geoms}, affordances=[exact("support-surface")])
+    origin = (wall / 2 + 0.005, 0.0, lower_top + 0.006)
+    shell, front = split_drawer_front(
+        "modern_cabinet", (width, depth, height), -math.pi / 2,
+        (-drawer_width / 2 + 0.01, drawer_width / 2 - 0.01, lower_top + 0.008, lower_top + drawer_height - 0.008),
+        origin)
+    body = Link(id="body", name="sideboard", geometry={
+        "collision": geoms, "visual": [shell],
+    }, affordances=[exact("support-surface")])
     drawer, slide = _drawer("body", depth, drawer_width, drawer_height, wall, lower_top)
+    drawer.geometry["visual"] = [front, *_open_drawer_boxes(drawer.geometry["collision"])]
     return _entity("sideboard", "object", "fixed", [body, drawer], [slide])
 
 
@@ -161,6 +182,25 @@ def _drawer(parent: str, depth: float, opening_w: float, drawer_height: float, w
     return drawer, slide
 
 
+def _open_drawer_boxes(geoms: list[dict], include_front: bool = False) -> list[dict]:
+    """Drawer cavity, drawn only in the textured picture.
+
+    The front panel and its handle stay collision-only when a scanned front replaces them.
+    ``include_front`` draws that panel too, for a cupboard whose photo has no flat drawer face.
+    The cavity colour is unlisted, so textured mode does not paint it with birch grain.
+    Flat mode never sees these boxes.
+    """
+    front_x = max(g["pose"]["p"][0] for g in geoms)
+    cavity = [0.18, 0.13, 0.09, 1.0]
+    drawn = []
+    for geom in geoms:
+        if not include_front and geom["pose"]["p"][0] >= front_x - 0.03:
+            continue
+        rgba = geom["rgba"] if geom.get("rgba") == STEEL else cavity
+        drawn.append({**geom, "rgba": rgba, "when": "textured"})
+    return drawn
+
+
 def dining_table(width: float = 1.2, depth: float = 0.8, height: float = 0.75, mass: float = 25.0) -> Entity:
     """Free-standing table: heavy but movable."""
     top_t, leg = 0.04, 0.05
@@ -170,9 +210,26 @@ def dining_table(width: float = 1.2, depth: float = 0.8, height: float = 0.75, m
         for sy in (-1, 1):
             at = pose([sx * (width / 2 - leg), sy * (depth / 2 - leg), leg_h / 2])
             geoms.append(primitive("box", [leg, leg, leg_h], at, BIRCH_LEG))
-    link = Link(id="body", name="table", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="table", geometry={
+        "collision": geoms, "visual": [table_mesh(width, depth, height)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.8}), affordances=[exact("support-surface")])
     return _entity("table", "object", "free", [link])
+
+
+def stained_table(stains: list[list[float]], width: float = 0.95, depth: float = 0.85) -> Entity:
+    """A dining table with visible, independently cleanable marks in its surface frame."""
+    table = dining_table(width=width, depth=depth)
+    height = 0.75
+    marks = [dict(xy=xy, clean=False) for xy in stains]
+    table.state_vars["surfaceStains"] = exact({"heightM": height, "marks": marks})
+    geometry = table.rigid.links[0].geometry
+    visual_marks = [
+        primitive("cylinder", [0.027, 0.001], pose([x, y, height + 0.001]), [0.30, 0.13, 0.04, 1.0])
+        for x, y in stains
+    ]
+    geometry["visual"] = [*geometry["collision"], *visual_marks]
+    return table
 
 
 def cabinet_with_drawer(width: float = 0.6, depth: float = 0.5, height: float = 0.8,
@@ -187,14 +244,21 @@ def cabinet_with_drawer(width: float = 0.6, depth: float = 0.5, height: float = 
         primitive("box", [depth, wall, drawer_height], pose([0, -width / 2 + wall / 2, lower_h + drawer_height / 2]), CABINET_BLUE),
         primitive("box", [wall, width, drawer_height], pose([-depth / 2 + wall / 2, 0, lower_h + drawer_height / 2]), CABINET_BLUE),
     ]
-    base = Link(id="carcass", name="carcass", geometry={"collision": carcass}, affordances=[exact("support-surface")])
+    origin = (wall / 2 + 0.005, 0.0, lower_h + 0.006)
+    shell, front = scanned_drawer("nightstand", (width, depth, height), -math.pi / 2, origin)
+    base = Link(id="carcass", name="carcass", geometry={
+        "collision": carcass, "visual": [shell],
+    }, affordances=[exact("support-surface")])
     drawer, slide = _drawer("carcass", depth, width, drawer_height, wall, lower_h)
+    drawer.geometry["visual"] = [front]
     return _entity("cabinet", "object", "fixed", [base, drawer], [slide])
 
 
 def cup(radius: float = 0.04, height: float = 0.10, mass: float = 0.25, fragile: bool = True) -> Entity:
+    rgba = GLASS if fragile else CERAMIC
     link = Link(id="body", name="cup",
-                geometry={"collision": [primitive("cylinder", [radius, height], pose([0, 0, height / 2]), GLASS if fragile else CERAMIC)]},
+                geometry={"collision": [primitive("cylinder", [radius, height], pose([0, 0, height / 2]), rgba)],
+                          "visual": [cup_mesh(radius, height, rgba)]},
                 inertial=exact({"mass": mass}), material=exact({"friction": 1.0, "fragility": 0.8 if fragile else 0.2}),
                 affordances=[exact("graspable"), exact("container")])
     return _entity("cup", "object", "free", [link])
@@ -202,7 +266,8 @@ def cup(radius: float = 0.04, height: float = 0.10, mass: float = 0.25, fragile:
 
 def plate(radius: float = 0.12, height: float = 0.02, mass: float = 0.4) -> Entity:
     link = Link(id="body", name="plate",
-                geometry={"collision": [primitive("cylinder", [radius, height], pose([0, 0, height / 2]), CERAMIC)]},
+                geometry={"collision": [primitive("cylinder", [radius, height], pose([0, 0, height / 2]), CERAMIC)],
+                          "visual": [plate_mesh(radius, height, CERAMIC)]},
                 inertial=exact({"mass": mass}), material=exact({"friction": 0.9, "fragility": 0.6}),
                 affordances=[exact("graspable"), exact("support-surface")])
     return _entity("plate", "object", "free", [link])
@@ -210,7 +275,8 @@ def plate(radius: float = 0.12, height: float = 0.02, mass: float = 0.4) -> Enti
 
 def bowl(radius: float = 0.08, height: float = 0.06, mass: float = 0.3) -> Entity:
     link = Link(id="body", name="bowl",
-                geometry={"collision": [primitive("cylinder", [radius, height], pose([0, 0, height / 2]), CERAMIC)]},
+                geometry={"collision": [primitive("cylinder", [radius, height], pose([0, 0, height / 2]), CERAMIC)],
+                          "visual": [bowl_mesh(radius, height, CERAMIC)]},
                 inertial=exact({"mass": mass}), material=exact({"friction": 0.9, "fragility": 0.6}),
                 affordances=[exact("graspable"), exact("container")])
     return _entity("bowl", "object", "free", [link])
@@ -233,7 +299,9 @@ def nesting_bowl(radius: float = 0.08, height: float = 0.06, mass: float = 0.3, 
         r = radius - wall / 2
         geoms.append(primitive("box", [wall, seg_w, height - lift],
                                pose([r * math.cos(a), r * math.sin(a), lift + (height - lift) / 2], quat_from_yaw(a)), rgba))
-    link = Link(id="body", name="bowl", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="bowl", geometry={
+        "collision": geoms, "visual": [bowl_mesh(radius, height, rgba)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.9, "fragility": 0.6}),
                 affordances=[exact("graspable"), exact("container"), exact("stackable")])
     return _entity("bowl", "object", "free", [link])
@@ -280,7 +348,9 @@ def wine_glass(bowl_radius: float = 0.04, bowl_height: float = 0.09, stem_height
         primitive("cylinder", [stem_r, stem_height], pose([0, 0, 0.006 + stem_height / 2]), CLEAR_GLASS),
         primitive("cylinder", [bowl_radius, bowl_height], pose([0, 0, 0.006 + stem_height + bowl_height / 2]), CLEAR_GLASS),
     ]
-    link = Link(id="body", name="wine glass", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="wine glass", geometry={
+        "collision": geoms, "visual": [wine_glass_mesh(0.006 + stem_height + bowl_height, CLEAR_GLASS)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.8, "fragility": 0.95}), affordances=[exact("graspable"), exact("container")])
     return _entity("wine_glass", "object", "free", [link])
 
@@ -294,7 +364,9 @@ def mug(radius: float = 0.042, height: float = 0.095, mass: float = 0.3, color: 
         primitive("box", [0.012, 0.022, 0.012], pose([0, radius + 0.011, height * 0.25]), rgba),
         primitive("box", [0.012, 0.012, height * 0.65], pose([0, radius + 0.022, height * 0.515]), rgba),
     ]
-    link = Link(id="body", name="mug", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="mug", geometry={
+        "collision": geoms, "visual": [mug_mesh(radius, height, rgba)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.9, "fragility": 0.4}), affordances=[exact("graspable"), exact("container")])
     return _entity("mug", "object", "free", [link])
 
@@ -312,7 +384,9 @@ def teddy_bear(scale: float = 1.0, mass: float = 0.15) -> Entity:
         primitive("sphere", [0.02 * s], pose([0.035 * s, 0.035 * s, 0.02 * s]), TEDDY),
         primitive("sphere", [0.02 * s], pose([0.035 * s, -0.035 * s, 0.02 * s]), TEDDY),
     ]
-    link = Link(id="body", name="teddy bear", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="teddy bear", geometry={
+        "collision": geoms, "visual": [teddy_mesh(0.18 * s)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 1.2, "fragility": 0.0}), affordances=[exact("graspable"), exact("deformable")])
     return _entity("teddy_bear", "object", "free", [link])
 
@@ -328,7 +402,9 @@ def scissors(length: float = 0.17, mass: float = 0.08) -> Entity:
             primitive("box", [length * 0.3, 0.01, t], pose([ring_x / 2, side * 0.008, z]), STEEL),
             primitive("cylinder", [0.018, t * 1.5], pose([ring_x, side * 0.016, z]), SCISSOR_HANDLE),
         ]
-        return Link(id=link_id, name=link_id, geometry={"collision": geoms}, inertial=exact({"mass": mass / 2}),
+        visual = [scissors_mesh(length)] if link_id == "blade_a" else []
+        return Link(id=link_id, name=link_id, geometry={"collision": geoms, "visual": visual},
+                    inertial=exact({"mass": mass / 2}),
                     material=exact({"friction": 0.7, "fragility": 0.0}), affordances=[exact("graspable")])
 
     pivot = Joint(id="pivot", parent="blade_a", child="blade_b", type=exact("revolute"), origin=exact(pose([0, 0, 0])),
@@ -346,7 +422,9 @@ def toy_airplane(length: float = 0.22, span: float = 0.20, mass: float = 0.12) -
         primitive("box", [0.04, span * 0.4, 0.006], pose([-length / 2 + 0.025, 0, body_h * 0.8]), TOY_RED),
         primitive("box", [0.035, 0.006, 0.035], pose([-length / 2 + 0.02, 0, body_h + 0.0175]), TOY_RED),
     ]
-    link = Link(id="body", name="toy airplane", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="toy airplane", geometry={
+        "collision": geoms, "visual": [airplane_mesh(length)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.8, "fragility": 0.1}), affordances=[exact("graspable")])
     return _entity("toy_airplane", "object", "free", [link])
 
@@ -554,7 +632,9 @@ def electric_screwdriver(length: float = 0.16, grip: float = 0.035, mass: float 
         primitive("box", [bit, 0.012, 0.012], pose([body + bit / 2, 0, grip / 2]), STEEL),
         primitive("box", [0.025, grip * 0.7, grip * 0.45], pose([0.05, 0, grip * 0.9]), DRIVER_ORANGE),
     ]
-    link = Link(id="body", name="electric screwdriver", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="electric screwdriver", geometry={
+        "collision": geoms, "visual": [screwdriver_mesh(length)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.8, "fragility": 0.05}),
                 affordances=[exact("graspable"), exact("screwdriver"),
                             exact({"powered-driver": {"axis": [1, 0, 0], "tip": [length, 0, grip / 2]}})])
@@ -569,7 +649,9 @@ def pistol(length: float = 0.18, grip: float = 0.12, thickness: float = 0.028, m
         primitive("box", [0.035, grip - 0.03, t], pose([-length / 2 + 0.03, -(grip - 0.03) / 2 - 0.015, t / 2]), BLACK),
         primitive("box", [0.03, 0.006, t * 0.6], pose([-length / 2 + 0.07, -0.035, t / 2]), BLACK),
     ]
-    link = Link(id="body", name="pistol", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="pistol", geometry={
+        "collision": geoms, "visual": [pistol_mesh(length)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.8, "fragility": 0.0}), affordances=[exact("graspable")])
     return _entity("pistol", "object", "free", [link])
 
@@ -581,7 +663,9 @@ def pill_bottle(radius: float = 0.022, height: float = 0.07, mass: float = 0.06)
         primitive("cylinder", [radius, height], pose([0, 0, height / 2]), PILL_WHITE),
         primitive("cylinder", [radius + 0.002, cap], pose([0, 0, height + cap / 2]), PILL_CAP),
     ]
-    link = Link(id="body", name="pill bottle", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="pill bottle", geometry={
+        "collision": geoms, "visual": [pill_mesh(height)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.8, "fragility": 0.2}), affordances=[exact("graspable"), exact("container")])
     return _entity("pill_bottle", "object", "free", [link])
 
@@ -593,7 +677,9 @@ def perfume_bottle(width: float = 0.065, depth: float = 0.04, height: float = 0.
         primitive("box", [width, depth, height], pose([0, 0, height / 2]), PERFUME_GLASS),
         primitive("cylinder", [0.012, cap], pose([0, 0, height + cap / 2]), GOLD),
     ]
-    link = Link(id="body", name="perfume bottle", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="perfume bottle", geometry={
+        "collision": geoms, "visual": [perfume_mesh(height)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.7, "fragility": 0.8}), affordances=[exact("graspable"), exact("container")])
     return _entity("perfume_bottle", "object", "free", [link])
 
@@ -608,7 +694,9 @@ def chair(seat: float = 0.46, seat_height: float = 0.46, back_height: float = 0.
                                    pose([sx * (seat / 2 - leg / 2), sy * (seat / 2 - leg / 2), (seat_height - t) / 2]), WOOD))
     back_h = back_height - seat_height
     geoms.append(primitive("box", [t, seat, back_h], pose([-seat / 2 + t / 2, 0, seat_height + back_h / 2]), WOOD))
-    link = Link(id="body", name="chair", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
+    link = Link(id="body", name="chair", geometry={
+        "collision": geoms, "visual": [chair_mesh(seat, back_height)],
+    }, inertial=exact({"mass": mass}),
                 material=exact({"friction": 0.8, "fragility": 0.1}),
                 affordances=[exact("graspable"), exact("support-surface")])
     return _entity("chair", "object", "free", [link])
@@ -803,6 +891,8 @@ if _assembly_enabled():
         "counter": counter,
         "sideboard": sideboard,
         "dining_table": dining_table,
+        "stained_table": stained_table,
+        "lab_rack_part": lab_rack_part,
         "cabinet_with_drawer": cabinet_with_drawer,
         "cup": cup,
         "plate": plate,
@@ -835,6 +925,8 @@ else:
         "counter": counter,
         "sideboard": sideboard,
         "dining_table": dining_table,
+        "stained_table": stained_table,
+        "lab_rack_part": lab_rack_part,
         "cabinet_with_drawer": cabinet_with_drawer,
         "cup": cup,
         "plate": plate,

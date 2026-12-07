@@ -18,6 +18,8 @@ A held-driver `drive_screw` plans from the grasp-relative bit endpoint using the
 
 ## Quick start
 
+Use the [robot test scenarios](docs/robot-test-scenarios/README.md) to compare perception, manipulation, and navigation in simulation.
+
 The shared robot Harness session belongs to the scenario’s first robot; thinking previews and full-text reads use that robot’s actual ID. Other robots do not inherit its session.
 
 The optional [segmentation-assisted CPU localization experiment](docs/localization/README.md) uses RGB-D, semantic masks and an EKF. Add `--localization-experiment` to `steward up` or a compatible pytest motion case to enable cumulative odometry drift and fused-pose feedback together. Use `--odom-drift` or `--apply-localization` to enable one independently. Both default to off.
@@ -54,6 +56,8 @@ Focus either preview with a click or Tab: WASD moves the shared view horizontall
 
 The console's current-thinking panel labels each block with its model step, separates the text from subsequent tool calls, and highlights the latest step. The highlight identifies the latest recorded step, not whether the model is still generating. Blocks up to 2,000 characters appear unchanged; longer blocks show the last 2,000 characters with a truncation label and expand/collapse controls. Full text loads on demand from `GET /console/thinking?robot=<id>&entry=<id>`; expansion survives polling for the same entry and clears when that entry leaves the visible window. A failed load retains the preview and offers retry; episode resets exclude old sessions from full-text reads too.
 
+The chat turn budget includes sending the prompt to the Harness process. When the operator cancels a robot turn, Steward requests a motion stop before handing back robot control.
+
 The robot has two head RGB-D cameras: `head_camera` looks ahead; the short-focal-length `wide_camera` sees the nearby worktop and gripper. Both contribute to perception; see [steward.md 13.8](../steward.md#138-机器人本体的双相机).
 
 In `phase1-sam`, the console's SAM segmentation panel shows each camera's latest completed keyframe with coloured instance masks, category scores and source simulation time. It uses the merged and cropped SAM results before depth filling and peeling; instance numbers belong to that frame, not persistent tracks. Preview reads do not invoke SAM. Failures retain the last completed image with an error; phase changes and episode resets clear it. `GET /ego/segmentation?camera=head_camera` serves the preview, relayed by `/console/segmentation?robot=w:robot-1&camera=head_camera`; `after=<frame-id>` omits unchanged image pixels.
@@ -88,7 +92,34 @@ Choose Cobot Magic or Steward in the console body selector, select `merom-house`
 
 `up` starts the Ego Runtime and connects its perception reports and view to the console. Each episode's first successful perception update is reported immediately, including with `--freeze-idle`; later reports follow the configured cadence, and idle waits do not trigger the 60-second motion timeout. Enable **World: object labels** and **Ego: object labels** below the previews to show category names. An unknown task role leaves the perceived category visible. Phase 0 provides ideal detections; recall counts matched objects against all 105 house objects, including rooms outside the cameras' view. These metrics do not measure a learned vision model's accuracy.
 
-Local mesh geometry uses `kind: "mesh"` and a file `ref` in either the visual or collision list. Collision meshes require `link.inertial.value` with positive `mass`, three positive `diagonal` moments and a `pose`; visual meshes remain non-colliding and massless.
+Local mesh geometry uses `kind: "mesh"` and a file `ref` in either the visual or collision list, with an optional mesh `scale` and, for UV-mapped meshes, a PNG or JPEG `textureFile`. Collision meshes require `link.inertial.value` with positive `mass`, three positive `diagonal` moments and a `pose`; visual meshes remain non-colliding and massless.
+
+## Import an MJCF object
+
+`import-mjcf` converts one rigid object in the LIBERO or RoboCasa MJCF layout into a library asset, keeping its textured visual meshes and its source collision decomposition (boxes or convex meshes). From `steward/`:
+
+```sh
+.venv/bin/steward import-mjcf assets/open-objects/robocasa/lightwheel/kettle/Kettle003/model.xml --name robocasa-kettle \
+  --category kettle --mass 0.8 --affordance graspable --affordance container \
+  --attribution 'RoboCasa lightwheel objects' --license CC-BY-4.0
+.venv/bin/steward compose-scene my-kitchen.json
+.venv/bin/steward world --scenario my-kitchen
+```
+
+Import writes `template.json`, copied meshes and textures and `report.json` under `var/steward/imports/<name>/`, then publishes the asset to the library with its previews. Existing names are refused, and mesh references are absolute, so keep the directory in place. The source is rejected, with nothing written, when it has joints, rotated bodies, non-quaternion orientations, or geoms other than visual meshes and box or mesh collisions. The template origin lies under the centre of the visual bounds at the height of the lowest collision point. The mass is the given one, inertia is a uniform box over the visual bounds, and source contact parameters are replaced by `--friction`. Record the source license and attribution with `--license` and `--attribution`; LIBERO and RoboCasa assets are CC BY 4.0.
+
+`compose-scene` places library assets as the World Harness does: each entity gives `asset` and either `at` or `on` with an `offset`, and the scene must pass settling. An optional `scenario` object with `robots` and `task` saves a scenario of the same name:
+
+```json
+{"name": "my-kitchen",
+ "entities": [{"id": "w:room", "asset": "kitchen-room", "at": {"x": 0, "y": 0}},
+              {"id": "w:counter-1", "asset": "counter", "at": {"x": 0, "y": 2.18}},
+              {"id": "w:kettle", "asset": "robocasa-kettle", "on": "w:counter-1", "offset": [-0.5, 0]},
+              {"id": "w:robot-1", "asset": "steward-bot", "at": {"x": -1.8, "y": -1.2}}],
+ "scenario": {"robots": ["w:robot-1"], "task": "把水壶放到桌上。"}}
+```
+
+Run `build-kitchen` first for the kitchen assets. [assets/open-objects](assets/open-objects/README.md) holds ten LIBERO and RoboCasa objects and a script that imports them all. The `phase1-sam` vocabulary names kettles, pots, trays and baskets.
 
 ## Import a USD robot
 
@@ -153,6 +184,28 @@ echo 'DEEPSEEK_API_KEY=sk-...' > .env     # 已被 Git 忽略，运行脚本自�
 ./scripts/install-desktop-app.sh          # 在桌面安装 Steward.app：选场景后启动世界、Ego Harness 并打开控制台
 .venv/bin/steward services                # 检查远程感知服务（SAM 3.1、NovelAnything、NVS、SLARM）是否可达
 ```
+
+The console sends tasks to the first robot in scenario order with an identified Ego API. Its label, first-message instructions, and control requests all use that binding. If the robot, runtime instance, or reported capabilities change, the next task starts a fresh conversation. For external APIs, see [Ego API identity](../docs/upgrade-guide/v0.2.2-alpha.2/steward-ego-identity/guide.md).
+
+## Compare Git revisions
+
+From the repository root, set `[a].commit` and `[b].commit` in a [TOML comparison config](config/examples/batch-ab.toml). Both commits must provide `steward batch`. The runner exports each commit to its own temporary directory and validates that both versions select the same scenes, seed, and time limit.
+
+```sh
+steward batch-ab --config steward/config/examples/batch-ab.toml --dry-run
+```
+
+Remove `--dry-run` to run the two batches sequentially with the installed Ego Harness. Both commits must match its `steward/dsh` tree. The default selects training and validation. Set `splits = ["validation"]` to run validation alone. `report.json` pairs each scene's results under the data root's `ab/` directory.
+
+## CI test suites
+
+On pull requests to `master`, require the GitHub Actions check `steward checks passed` in branch protection. The [default test manifest](tests/core_tests.json) selects the Steward HTTP and runtime interfaces, shipped scenarios, perception phases and robot assets, including the bundled AgileX meshes and native USD import. The toy suite runs the profile-specific tests in [the assembly test manifest](tests/assembly_profile_tests.json). Both suites and the live SAM check must pass without skips or expected failures.
+
+Core scenario tests check loading, simulation, task dispatch and framework behavior. Robot extensions and Skill execution tests run in `Steward extensions`. On Ubuntu, the Python test suites use Mesa software EGL for offscreen rendering alongside the native USD plugin.
+
+The live SAM check sends a synthetic image to the [configured SAM service](config/perception-services.toml) and requires the Steward client to decode a nonempty mask at the original image size. The client requests prompt labels and confidence scores alongside the masks. An outage or incompatible response blocks merging. The core suite also checks that the Python NovelAnything client probes `/api/health` and requires a ready response.
+
+`Steward extensions` reports independent results for Python tests outside the required manifests, RSI, and the Steward Harness and Skill tests. Leave this check optional in branch protection. Live SAM localization experiments and live Skill tests remain opt-in. [Steward CI workflow](../.github/workflows/ci-steward.yml)
 
 ## Windows
 

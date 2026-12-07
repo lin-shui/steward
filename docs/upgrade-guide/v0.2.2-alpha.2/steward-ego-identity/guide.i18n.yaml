@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-alpha.2/steward-ego-identity/guide.md
+/:
+  en: b2491c48e1c3e8e1
+  zh: 77f0b8a22b0b0d8b
+/steward-external-ego-api-identity:
+  en: e5670a89757ce682
+  zh: e7ad877d67025e3c
+/steward-external-ego-api-identity/change:
+  en: a9efa0812e0c7048
+  zh: 9aa22926be91d0bf
+/steward-external-ego-api-identity/migration:
+  en: 30927bda9ed43691
+  zh: 779f270ac62141f3

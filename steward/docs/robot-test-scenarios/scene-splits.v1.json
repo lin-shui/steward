@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "train": [
+    "cobot-errand",
+    "cobot-kitchen",
+    "cobot-screw-board",
+    "cobot-table",
+    "merom-house",
+    "phase0-chores",
+    "phase0-kitchen",
+    "phase0-shuttle",
+    "puzzle-cat",
+    "puzzle-dog",
+    "puzzle-greatwall",
+    "screw-board",
+    "test-buffer-swap",
+    "test-dispatch-round",
+    "test-drawer-retrieval",
+    "test-handle-heading",
+    "test-height-sort",
+    "test-inspection-route",
+    "test-lab-rack-picking",
+    "test-locker-exchange",
+    "test-mixed-order-repair",
+    "test-size-select",
+    "toy-assembly"
+  ],
+  "validation": [
+    "test-covered-stock-replenishment",
+    "test-inspect-and-file",
+    "test-lab-rack-deep-retrieval",
+    "test-lab-rack-sealed-packet",
+    "test-pack-through-gate",
+    "test-pack-two-kits",
+    "test-protected-glass",
+    "test-table-cleanup"
+  ],
+  "test": [
+    "test-lab-rack-sliding-load",
+    "test-obstacle-detour",
+    "test-occluded-search"
+  ]
+}

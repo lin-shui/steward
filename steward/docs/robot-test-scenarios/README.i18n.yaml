@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write steward/docs/robot-test-scenarios/README.md
+/robot-test-scenarios:
+  en: c207560d70994a1f
+  zh: a2a0d6504c3a474f
+/robot-test-scenarios/run-a-test-scenario:
+  en: c9dd7ca784e72e05
+  zh: 82f7d350f88d28ac
+/robot-test-scenarios/training-validation-and-test-splits:
+  en: 4a4fe426cdaa7bce
+  zh: fdfdd4694554a313
+/robot-test-scenarios/scene-previews:
+  en: d30f60fe8535ad0c
+  zh: c52e711efb31acb2
+/robot-test-scenarios/run-a-batch:
+  en: 4f4e07279ca63d5f
+  zh: 1f25214d71009d63
+/robot-test-scenarios/acceptance-criteria:
+  en: 5aa4753535b33a2a
+  zh: 50bbbc2cc375bd6b

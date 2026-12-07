@@ -1,0 +1,188 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_lod_sample",
+ "ir_kernel": "robocasa_batch_lod_sample",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "sf",
+   "ir_name": "sf",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    13,
+    "pitch"
+   ],
+   "output": false
+  },
+  {
+   "name": "si",
+   "ir_name": "si",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "views",
+    5,
+    "pitch"
+   ],
+   "output": false
+  },
+  {
+   "name": "mip_widths",
+   "ir_name": "mip_widths",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "mip_elements"
+   ],
+   "output": false
+  },
+  {
+   "name": "mip_heights",
+   "ir_name": "mip_heights",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "mip_elements"
+   ],
+   "output": false
+  },
+  {
+   "name": "mip_offsets",
+   "ir_name": "mip_offsets",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "mip_elements"
+   ],
+   "output": false
+  },
+  {
+   "name": "level_counts",
+   "ir_name": "level_counts",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "slot_count"
+   ],
+   "output": false
+  },
+  {
+   "name": "atlas",
+   "ir_name": "atlas",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "texture_elements"
+   ],
+   "output": false
+  },
+  {
+   "name": "rgb",
+   "ir_name": "rgb",
+   "kind": "tensor",
+   "dtype": "u8",
+   "dims": [
+    "views",
+    "rgb_pitch"
+   ],
+   "output": true
+  },
+  {
+   "name": "status",
+   "ir_name": "status",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "blocks",
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "pixels",
+   "ir_name": "pixels",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "pitch",
+   "ir_name": "pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "blocks",
+   "ir_name": "blocks",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "mip_elements",
+   "ir_name": "mip_elements",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "slot_count",
+   "ir_name": "slot_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "mip_stride",
+   "ir_name": "mip_stride",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "texture_elements",
+   "ir_name": "texture_elements",
+   "kind": "scalar",
+   "dtype": "i64"
+  },
+  {
+   "name": "rgb_elements",
+   "ir_name": "rgb_elements",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "rgb_pitch",
+   "ir_name": "rgb_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "rgb",
+  "status"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 1166,
+ "files": [
+  "robocasa_batch_lod_sample.cpp",
+  "robocasa_batch_lod_sample_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_lod_sample.cpp"
+}

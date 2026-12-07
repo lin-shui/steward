@@ -18,7 +18,9 @@ import threading
 import uuid
 from typing import TYPE_CHECKING, Callable
 
+from steward.assembly_profile import enabled as _assembly_enabled
 from steward.ego.estimator import EgoEstimator
+from steward.ego.identity import EgoIdentity
 from steward.ego.runtime import PLAN_STEP_STATES
 from steward.ego.view import EgoViewRenderer
 from steward.net import NO_CONTENT, HttpError, JsonServer
@@ -269,13 +271,23 @@ class CobotEgoView:
 
 def cobot_ego_api(estimator: EgoEstimator, port: int = 0, bind_wait_s: float = 0.0,
                   live: Callable[[], dict] | None = None,
-                  skills: CobotSkills | None = None) -> JsonServer:
+                  skills: CobotSkills | None = None, *, robot_id: str | None = None) -> JsonServer:
     """Serve one estimator's belief (and optional skills) on ``port`` (0 picks a free one).
 
-    The returned server exposes ``.cobot_view`` so the mission thread can publish plans.
+    The returned server exposes ``.cobot_view`` so the mission thread can publish plans. A robot id
+    enables identity discovery for the host.
     """
     view = CobotEgoView(estimator, live=live, skills=skills)
-    server = JsonServer(view.routes(), port=port, name="ego", bind_wait_s=bind_wait_s)
+    routes = view.routes()
+    if robot_id is not None:
+        public_skills = ()
+        if skills is not None:
+            public_skills = ("pick", "place", "navigate", "open", "close")
+            if not _assembly_enabled():
+                public_skills += ("insert_screw_into_hole", "drive_screw")
+        identity = EgoIdentity.create(robot_id, "cobot-magic", skills=public_skills)
+        identity.add_routes(routes)
+    server = JsonServer(routes, port=port, name="ego", bind_wait_s=bind_wait_s)
     server.cobot_view = view  # type: ignore[attr-defined]
     server.start()
 

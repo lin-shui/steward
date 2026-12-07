@@ -1,9 +1,8 @@
 """Asset and scene authoring operations used by the World Harness and the CLI.
 
-Scenes are composed from published assets. A placement either gives a floor pose
-(``at``: x, y, yaw) or puts the asset on top of an already placed support entity (``on`` plus an
-``offset`` in the support frame). A composed scene is validated by compiling it, rejecting
-initial interpenetration between entities and letting it settle for one second.
+Scenes are composed from published assets. ``at`` supplies x and y in meters, optional z,
+and optional yaw in radians or a quaternion. ``on`` and ``in`` use an offset relative to a
+placed support or container. Scene validation checks initial contacts and settling.
 """
 
 from __future__ import annotations
@@ -16,6 +15,7 @@ import io
 import json
 import math
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import mujoco
@@ -27,6 +27,7 @@ from steward.assets.library import AssetLibrary, instantiate
 from steward.assets.preview import render_scene, render_template
 from steward.assets.validator import validate_template
 from steward.authoring.merom import build_merom_house, merom_house_spec
+from steward.authoring.robot_tests import RETIRED_ROBOT_TESTS, ROBOT_TESTS, TEST_ASSETS, RobotTest
 from steward.embodiments import EMBODIMENTS, describe, scenario_embodiments
 from steward.math3d import pose_compose, quat_from_yaw, yaw_from_quat
 from steward.scene.extent import entity_obb
@@ -102,7 +103,8 @@ class AuthoringService:
     def _placement_pose(self, scene: SceneState, placement: dict) -> dict:
         if "at" in placement:
             at = placement["at"]
-            return pose([at["x"], at["y"], at.get("z", 0.0)], quat_from_yaw(at.get("yaw", 0.0)))
+            orientation = at["quat"] if "quat" in at else quat_from_yaw(at.get("yaw", 0.0))
+            return pose([at["x"], at["y"], at.get("z", 0.0)], orientation)
         if "on" in placement:
             support = scene.find(placement["on"])
             if support is None:
@@ -216,21 +218,28 @@ class AuthoringService:
         out: dict[str, dict] = {}
         for name in self.list_scenarios():
             scenario = self.load_scenario(name)
+            if name in ROBOT_TESTS and scenario.get("testRevision", 1) < ROBOT_TESTS[name].revision:
+                continue
             out[name] = {"name": name, "task": scenario["task"], "mission": scenario.get("mission"),
                          "robots": scenario_embodiments(scenario), "built": True}
         for name, builtin in BUILTIN_SCENARIOS.items():
             if name in out:
                 continue
-            robots = {e["id"]: describe(e["asset"]) for e in builtin["spec"]()["entities"]
-                      if e["asset"] in EMBODIMENTS}
+            if "robots" in builtin:
+                robots = {entity_id: describe(body) for entity_id, body in builtin["robots"].items()}
+            else:
+                robots = {e["id"]: describe(e["asset"]) for e in builtin["spec"]()["entities"]
+                          if e["asset"] in EMBODIMENTS}
             out[name] = {"name": name, "task": builtin["task"], "mission": builtin.get("mission"),
                          "robots": robots, "built": False}
         return [out[name] for name in sorted(out)]
 
     def ensure_scenario(self, name: str) -> None:
-        """Build a builtin scenario that is not in this root yet; anything else is left to
-        :meth:`load_scenario` to find or report."""
-        if name in BUILTIN_SCENARIOS and name not in self.list_scenarios():
+        """Install missing builtins and refresh older generated robot tests in this data root."""
+        built = name in self.list_scenarios()
+        if built and name in ROBOT_TESTS:
+            built = self.load_scenario(name).get("testRevision", 1) >= ROBOT_TESTS[name].revision
+        if name in BUILTIN_SCENARIOS and not built:
             BUILTIN_SCENARIOS[name]["build"](self)
         if _assembly_enabled():
             if name == "toy-assembly" and name in self.list_scenarios():
@@ -256,14 +265,18 @@ class AuthoringService:
         return {"name": scenario["name"], "path": str(path)}
 
     def load_scenario(self, name: str) -> dict:
+        """Load the scene and the current task for a generated test of this revision."""
         path = self.root / "scenarios" / f"{name}.json"
         if not path.exists():
             raise AuthoringError(f"unknown scenario {name!r}")
         scenario = json.loads(path.read_text(encoding="utf-8"))
+        builtin_test = ROBOT_TESTS.get(name)
+        if builtin_test is not None and scenario.get("testRevision") == builtin_test.revision:
+            scenario["task"] = builtin_test.task
         return scenario | {"sceneState": self.load_scene(scenario["scene"])}
 
     def list_scenarios(self) -> list[str]:
-        return sorted(p.stem for p in (self.root / "scenarios").glob("*.json"))
+        return sorted(p.stem for p in (self.root / "scenarios").glob("*.json") if p.stem not in RETIRED_ROBOT_TESTS)
 
 
 def _inner_floor(model: mujoco.MjModel, data: mujoco.MjData, body_name: str, obb) -> float:
@@ -656,7 +669,7 @@ KITCHEN_ASSETS = {
     "plate": ("plate", {}),
     "steward-bot": ("steward_bot", {}),
     "drawer-sideboard": ("sideboard", {"drawer_width": 0.6, "drawer_height": 0.22}),
-    "tall-drawer-cabinet": ("cabinet_with_drawer", {"drawer_height": 0.24}),
+    "tall-drawer-cabinet": ("cabinet_with_drawer", {"drawer_height": 0.16}),
     # Diameters 30, 20 and 12 cm: nested, each bowl stands well clear of the wall of the one around
     # it, so every bowl can be seen and grasped by itself.
     "bowl-red-large": ("nesting_bowl", {"radius": 0.15, "height": 0.075, "mass": 0.6, "color": "red"}),
@@ -797,24 +810,30 @@ def puzzle_spec(name: str, image: str, seed: int) -> tuple[list[tuple[str, str, 
     return assets, spec, goal
 
 
+def _puzzle_task(puzzle: Puzzle) -> str:
+    return PUZZLE_TASK.format(subject=puzzle.subject, count=puzzle.grid**2,
+                              size_cm=puzzle.grid * PUZZLE_PIECE_M * 100)
+
+
+def _build_puzzle(service: AuthoringService, image: str, seed: int, *, standalone: bool = False) -> str:
+    if standalone:
+        _publish_assets(service, {asset: KITCHEN_ASSETS[asset] for asset in ("kitchen-room", "steward-bot")})
+    name = f"puzzle-{image}"
+    assets, spec, goal = puzzle_spec(name, image, seed)
+    for asset, generator, params in assets:
+        created = service.create_asset(generator=generator, params=params)
+        if not created["validation"]["ok"]:
+            raise AuthoringError(f"generated asset {asset} failed validation: {created['validation']['errors']}")
+        service.publish_asset(asset, created["template"], meta={"generator": generator})
+    service.compose_scene(spec)
+    service.save_scenario({"name": name, "scene": name, "robots": ["w:robot-1"],
+                           "task": _puzzle_task(PUZZLES[image]), "goal": goal, "phase": "phase0"})
+    return name
+
+
 def build_puzzle_scenarios(service: AuthoringService) -> list[str]:
-    """Publish the picture-puzzle assets and save one ``puzzle-<name>`` scenario per entry of ``PUZZLES``."""
-    names = []
-    for seed, (image, puzzle) in enumerate(PUZZLES.items()):
-        name = f"puzzle-{image}"
-        assets, spec, goal = puzzle_spec(name, image, seed)
-        for asset, generator, params in assets:
-            created = service.create_asset(generator=generator, params=params)
-            if not created["validation"]["ok"]:
-                raise AuthoringError(f"generated asset {asset} failed validation: {created['validation']['errors']}")
-            service.publish_asset(asset, created["template"], meta={"generator": generator})
-        service.compose_scene(spec)
-        service.save_scenario({"name": name, "scene": name, "robots": ["w:robot-1"],
-                               "task": PUZZLE_TASK.format(subject=puzzle.subject, count=puzzle.grid**2,
-                                                          size_cm=puzzle.grid * PUZZLE_PIECE_M * 100),
-                               "goal": goal, "phase": "phase0"})
-        names.append(name)
-    return names
+    """Publish all picture puzzles. The kitchen builder supplies the shared room and robot assets."""
+    return [_build_puzzle(service, image, seed) for seed, image in enumerate(PUZZLES)]
 
 
 def build_default_kitchen(service: AuthoringService) -> dict:
@@ -1222,6 +1241,19 @@ def build_screw_board(service: AuthoringService) -> dict:
     return {"assets": {k: v["version"][:12] for k, v in published.items()}, "scene": scene, "scenario": scenario}
 
 
+def _build_robot_test(service: AuthoringService, name: str, case: RobotTest) -> None:
+    scene_name = f"{name}-v{case.revision}"
+    spec = case.spec(scene_name)
+    assets = KITCHEN_ASSETS | TEST_ASSETS
+    used = {placement["asset"] for placement in spec["entities"]}
+    versions = _publish_assets(service, {asset: assets[asset] for asset in sorted(used)})
+    for placement in spec["entities"]:
+        placement["version"] = versions[placement["asset"]]["version"]
+    service.compose_scene(spec)
+    service.save_scenario({"name": name, "scene": scene_name, "robots": ["w:robot-1"], "task": case.task,
+                           "phase": case.phase, "goal": case.goal, "testRevision": case.revision})
+
+
 # The scenarios the CLI and the console can build on demand, with what the catalog says about
 # them before they exist in a root. ``build`` may write several scenarios at once (the kitchen
 # builder saves all three Phase 0 scenarios), so the table names each one it produces.
@@ -1240,4 +1272,10 @@ BUILTIN_SCENARIOS: dict[str, dict] = {
                      "mission": "carry-to-counter"},
     "cobot-screw-board": {"build": build_cobot_screw_board, "spec": cobot_screw_board_spec,
                           "task": COBOT_SCREW_BOARD_TASK, "mission": "drive-screws"},
+    **{f"puzzle-{image}": {"build": partial(_build_puzzle, image=image, seed=seed, standalone=True),
+                          "robots": {"w:robot-1": "steward-bot"}, "task": _puzzle_task(puzzle)}
+       for seed, (image, puzzle) in enumerate(PUZZLES.items())},
+    **{name: {"build": partial(_build_robot_test, name=name, case=case),
+              "spec": partial(case.spec, name), "task": case.task}
+       for name, case in ROBOT_TESTS.items()},
 }

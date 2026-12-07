@@ -1,0 +1,114 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_transform_vertices",
+ "ir_kernel": "robocasa_batch_transform_vertices",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "vertices",
+   "ir_name": "vertices",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "vertex_words"
+   ],
+   "output": false
+  },
+  {
+   "name": "entities",
+   "ir_name": "entities",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "vertex_count"
+   ],
+   "output": false
+  },
+  {
+   "name": "poses",
+   "ir_name": "poses",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "pose_count",
+    16
+   ],
+   "output": false
+  },
+  {
+   "name": "world_from_camera",
+   "ir_name": "world_from_camera",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    1,
+    16
+   ],
+   "output": false
+  },
+  {
+   "name": "camera_vertices",
+   "ir_name": "camera_vertices",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    "vertex_pitch"
+   ],
+   "output": true
+  },
+  {
+   "name": "vertex_count",
+   "ir_name": "vertex_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "vertex_words",
+   "ir_name": "vertex_words",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "pose_count",
+   "ir_name": "pose_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "vertex_pitch",
+   "ir_name": "vertex_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "camera_vertices"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 501,
+ "files": [
+  "robocasa_batch_transform_vertices.cpp",
+  "robocasa_batch_transform_vertices_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_transform_vertices.cpp"
+}

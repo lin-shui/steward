@@ -51,6 +51,13 @@ from steward.ego.kinematics import gripper_pose
 from steward.ego.arm import Arm
 from steward.ego.cobot_arm import PiperArm
 from steward.ego.esim import Esim, EsimConfig, PredictionError
+
+FIXED_BASE_NOTE = ("fixed in place: this robot cannot move its base (navigate is refused); it turns its arm about "
+                   "where it stands and works only within the arm's reach from here; its cameras do not turn with "
+                   "the arm, so there is no look_around")
+FIXED_HEADING_NOTE = ("fixed in place and cannot turn: this robot cannot move or turn its base (navigate is refused); "
+                      "each arm works only along the line it stands with, within its reach from here; pick the arm "
+                      "whose line passes through the target; its cameras are fixed, so there is no look_around")
 from steward.ego.estimator import SELF_ID, EgoEstimator, _CONTENT
 from steward.ego.localization_feedback import LocalizationFeedback
 from steward.ego import reflection
@@ -151,7 +158,9 @@ class RuntimeConfig:
     # camera not in charge of its range only when no camera in charge has it in view (inside its
     # image by ``handoff_margin`` of the image size), so each object is one observation per instant.
     near_camera: str | None = None
-    near_range_m: float = 1.5  # from the head at 1.5 m: a table top up to ~1.3 m ahead
+    # The kitchen robot's: from its head at 1.5 m, a table top up to ~1.3 m ahead. None: the body's own, the distance
+    # from its primary camera to the farthest grasp point its arm reaches (``EgoRuntime._body_near_range``).
+    near_range_m: float | None = 1.5
     handoff_margin: float = 0.05
     esim: EsimConfig = field(default_factory=EsimConfig)
     motion: MotionConfig = field(default_factory=MotionConfig)
@@ -282,11 +291,13 @@ class RobotLink:
         """The registered embodiment on this robot port, without scene or object state."""
         return call("GET", f"{self.url}/identity")
 
-    def require_body(self, body: str) -> None:
-        """Reject a controller whose model does not match the connected robot."""
-        actual = self.identity()["embodiment"]
+    def require_body(self, body: str) -> dict:
+        """Return the connected robot identity after checking its controller model."""
+        identity = self.identity()
+        actual = identity["embodiment"]
         if actual != body:
             raise ValueError(f"Controller for {body!r} cannot drive {actual!r}; use steward ego --body {actual}")
+        return identity
 
     def sensors(self) -> dict:
         if _assembly_enabled():
@@ -530,6 +541,8 @@ class EgoRuntime:
                              "lastError": None}
         self.esim = Esim(robot_model, self.config.esim, arm)
         self.arm = self.esim.arm
+        if self.config.near_range_m is None:
+            self.config = replace(self.config, near_range_m=self._body_near_range())
         self._arm_esims: dict[str, Esim] = {}
         if isinstance(self.arm, PiperArm):
             for side in ("L", "R"):
@@ -1089,6 +1102,14 @@ class EgoRuntime:
                        "运行 steward build-kitchen 重建", "runtime")
         self._missing_cameras = missing
         return [c for c in wanted if c in provided]
+
+    def _body_near_range(self) -> float:
+        """Distance from the primary camera, at the model's initial posture with the base at the origin, to the
+        farthest grasp point the arm reaches: ``tool_offset + reach_max`` ahead, ``lateral`` aside, at ``lift_min``."""
+        g = self.arm.geometry
+        cam = np.asarray(self.estimator.camera_pose({"x": 0.0, "y": 0.0, "yaw": 0.0})["p"], float)
+        far = np.array([g.tool_offset + g.reach_max, g.lateral, g.lift_min], float)
+        return float(np.linalg.norm(far - cam))
 
     def _resolve_near_camera(self) -> str | None:
         """The camera in charge of near regions (:attr:`RuntimeConfig.near_camera`); None when
@@ -1882,6 +1903,27 @@ class EgoRuntime:
             return self.estimator.resettle(drawer_id, np.asarray(delta, float), before)
 
     # ------------------------------------------------------------- Ego API
+    @property
+    def selectable_arms(self) -> tuple[str, ...]:
+        """Arm names accepted by prediction and skill execution."""
+        return tuple(self._arm_esims)
+
+    @property
+    def fixed_base(self) -> bool:
+        """The body's root never moves (``EsimConfig.fixed_root``): navigate is refused."""
+        return bool(self.config.esim.fixed_root)
+
+    @property
+    def fixed_heading(self) -> bool:
+        """The body's root cannot turn either (``EsimConfig.fixed_heading``): every turn is refused."""
+        return bool(self.config.esim.fixed_root and self.config.esim.fixed_heading)
+
+    def _base_view(self) -> dict:
+        """What the model must know about a base that cannot move, in its own state view; nothing otherwise."""
+        if not self.fixed_base:
+            return {}
+        return {"base": FIXED_HEADING_NOTE if self.fixed_heading else FIXED_BASE_NOTE}
+
     def summary(self) -> dict:
         if _assembly_enabled():
             from steward.ego import supply_reliability as sr
@@ -1949,7 +1991,7 @@ class EgoRuntime:
                 **result_fields(self),
                 "version": es.version,
                 "t": round(es.stamp, 3),
-                "self": {"x": round(p["p"][0], 3), "y": round(p["p"][1], 3),
+                "self": {**self._base_view(), "x": round(p["p"][0], 3), "y": round(p["p"][1], 3),
                          "yawDeg": round(math.degrees(yaw_from_quat(p["q"])), 1),
                          "holding": held, "joints": {k: round(v, 3) for k, v in self.arm.joints_of(
                              {j.id: j.q.value[0] for j in me.rigid.joints if j.q.value},
@@ -1970,7 +2012,7 @@ class EgoRuntime:
             return {
                 "version": es.version,
                 "t": round(es.stamp, 3),
-                "self": {"x": round(p["p"][0], 3), "y": round(p["p"][1], 3),
+                "self": {**self._base_view(), "x": round(p["p"][0], 3), "y": round(p["p"][1], 3),
                          "yawDeg": round(math.degrees(yaw_from_quat(p["q"])), 1),
                          "holding": held, "holdingByGripper": holding_by_gripper, "joints": {k: round(v, 3) for k, v in self.arm.joints_of(
                              {j.id: j.q.value[0] for j in me.rigid.joints if j.q.value},

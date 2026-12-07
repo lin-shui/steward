@@ -11,6 +11,18 @@ from steward.math3d import matrix_from_quat, pose_compose, quat_from_axis_angle
 CAMERA_AXES = "opencv_x_right_y_down_z_forward"
 
 
+def reference_camera(model: dict) -> str:
+    """The camera the robot's kinematics packets are relative to: ``head_camera`` when the body has one (the built-in
+    bodies), else the first RGB-D camera its model lists (a generated body's official cameras)."""
+    cams = [sensor["id"] for link in model["body"]["links"] for sensor in link.get("sensors", [])
+            if sensor.get("kind") in ("rgb", "depth", "rgbd")]
+    if "head_camera" in cams:
+        return "head_camera"
+    if not cams:
+        raise ValueError("the body model has no camera")
+    return cams[0]
+
+
 def _link_pose(model: dict, encoders: dict, link: str) -> dict:
     tree = model["body"]
     child_links = {joint["child"] for joint in tree["joints"]}
@@ -57,7 +69,7 @@ if _assembly_enabled():
                       sensor['mount'])) @ flu_from_cv
                       for link in model['body']['links'] for sensor in link.get('sensors', [])
                       if sensor.get('kind') in ('rgb', 'depth', 'rgbd')}
-        inverse = np.linalg.inv(transforms['head_camera'])
+        inverse = np.linalg.inv(transforms[reference_camera(model)])
         return {key: {'camera_to_reference': np.round(inverse @ value, 12).tolist()}
                 for key, value in transforms.items()}
 
@@ -67,8 +79,9 @@ def reference_to_odometry(model: dict, packet: dict) -> np.ndarray:
     odom = packet["odometry"]
     if any(type(odom.get(key)) not in (int, float) or not math.isfinite(odom[key]) for key in ("x", "y", "yaw")):
         raise ValueError("Missing or invalid synchronized robot odometry")
+    ref = reference_camera(model)
     camera_link, camera = next((link["id"], sensor) for link in model["body"]["links"]
-                               for sensor in link.get("sensors", []) if sensor["id"] == "head_camera")
+                               for sensor in link.get("sensors", []) if sensor["id"] == ref)
     camera_base = _matrix(pose_compose(_link_pose(model, packet["joint_encoders"], camera_link), camera["mount"]))
     flu_from_cv = np.array([[0, 0, 1, 0], [-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 0, 1]])
     yaw = odom["yaw"]
@@ -95,15 +108,16 @@ def gripper_pose(model: dict, packet: dict, gripper: str | None = None, joints: 
     No odometry or simulator absolute pose is required.
     """
     gripper = gripper or grasp_link(model)
-    if (packet["reference_camera"] != "head_camera" or packet["camera_axes"] != CAMERA_AXES
+    ref = reference_camera(model)
+    if (packet["reference_camera"] != ref or packet["camera_axes"] != CAMERA_AXES
             or packet["calibration_source"] != "rig_calibration"
             or not math.isfinite(packet["stamp"]) or packet["stamp"] < 0
-            or "head_camera" not in packet["views"]):
+            or ref not in packet["views"]):
         raise ValueError("Invalid robot kinematics packet")
     encoders = packet["joint_encoders"]
     gripper_to_base = _matrix(_link_pose(model, encoders, gripper))
     camera_link, camera = next((link["id"], sensor) for link in model["body"]["links"]
-                               for sensor in link.get("sensors", []) if sensor["id"] == "head_camera")
+                               for sensor in link.get("sensors", []) if sensor["id"] == ref)
     reference_to_base = _matrix(pose_compose(_link_pose(model, encoders, camera_link), camera["mount"]))
     flu_from_cv = np.array([[0, 0, 1, 0], [-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 0, 1]])
     reference_to_base = reference_to_base @ flu_from_cv

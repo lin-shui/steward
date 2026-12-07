@@ -1,0 +1,86 @@
+<mujoco model="model">
+  <compiler angle="radian"/>
+  <asset>
+    <mesh file="visual/Tray002.obj" name="Tray002_vis"/>
+    <texture file="visual/T_Tray002_BC001.png" name="Tray002_material" type="2d"/>
+    <material name="Tray002_material" rgba="1 1 1 1.0" texture="Tray002_material" shininess="0.141421377658844" specular="0.3103448502657381"/>
+    <mesh file="collision/Tray002_collision_4_0.obj" name="Tray002_collision_4_0"/>
+    <mesh file="collision/Tray002_collision_4_1.obj" name="Tray002_collision_4_1"/>
+    <mesh file="collision/Tray002_collision_4_2.obj" name="Tray002_collision_4_2"/>
+    <mesh file="collision/Tray002_collision_5_0.obj" name="Tray002_collision_5_0"/>
+    <mesh file="collision/Tray002_collision_5_1.obj" name="Tray002_collision_5_1"/>
+    <mesh file="collision/Tray002_collision_5_2.obj" name="Tray002_collision_5_2"/>
+    <mesh file="collision/Tray002_collision_5_3.obj" name="Tray002_collision_5_3"/>
+    <mesh file="collision/Tray002_collision_7_0.obj" name="Tray002_collision_7_0"/>
+    <mesh file="collision/Tray002_collision_7_1.obj" name="Tray002_collision_7_1"/>
+    <mesh file="collision/Tray002_collision_7_2.obj" name="Tray002_collision_7_2"/>
+    <mesh file="collision/Tray002_collision_7_3.obj" name="Tray002_collision_7_3"/>
+    <mesh file="collision/Tray002_collision_6_0.obj" name="Tray002_collision_6_0"/>
+    <mesh file="collision/Tray002_collision_6_1.obj" name="Tray002_collision_6_1"/>
+    <mesh file="collision/Tray002_collision_6_2.obj" name="Tray002_collision_6_2"/>
+    <mesh file="collision/Tray002_collision_2_0.obj" name="Tray002_collision_2_0"/>
+    <mesh file="collision/Tray002_collision_2_1.obj" name="Tray002_collision_2_1"/>
+    <mesh file="collision/Tray002_collision_2_2.obj" name="Tray002_collision_2_2"/>
+    <mesh file="collision/Tray002_collision_2_3.obj" name="Tray002_collision_2_3"/>
+    <mesh file="collision/Tray002_collision_3_0.obj" name="Tray002_collision_3_0"/>
+    <mesh file="collision/Tray002_collision_3_1.obj" name="Tray002_collision_3_1"/>
+    <mesh file="collision/Tray002_collision_3_2.obj" name="Tray002_collision_3_2"/>
+    <mesh file="collision/Tray002_collision_1_0.obj" name="Tray002_collision_1_0"/>
+    <mesh file="collision/Tray002_collision_1_1.obj" name="Tray002_collision_1_1"/>
+    <mesh file="collision/Tray002_collision_1_2.obj" name="Tray002_collision_1_2"/>
+    <mesh file="collision/Tray002_collision_0_0.obj" name="Tray002_collision_0_0"/>
+    <mesh file="collision/Tray002_collision_0_1.obj" name="Tray002_collision_0_1"/>
+    <mesh file="collision/Tray002_collision_0_2.obj" name="Tray002_collision_0_2"/>
+    <mesh file="collision/Tray002_collision_0_3.obj" name="Tray002_collision_0_3"/>
+  </asset>
+  <default>
+    <default class="visual">
+      <geom conaffinity="0" contype="0" group="1" type="mesh" density="100"/>
+    </default>
+    <default class="collision">
+      <geom group="0" rgba="1 1 1 0.25" density="100" solimp="0.95 0.98 0.001" solref="0.004 1"/>
+    </default>
+  </default>
+  <worldbody>
+    <body>
+      <site rgba="0 0 0 1" size="0.01" pos="-0.19809497499716017 -0.1980949345302457 0.0" name="ext_p0"/>
+      <site rgba="1 0 0 1" size="0.01" pos="0.1980949345302457 -0.1980949345302457 0.0" name="ext_px"/>
+      <site rgba="0 1 0 1" size="0.01" pos="-0.19809497499716017 0.1980949345302457 0.0" name="ext_py"/>
+      <site rgba="0 0 1 1" size="0.01" pos="-0.19809497499716017 -0.1980949345302457 0.039671028875534135" name="ext_pz"/>
+      <body name="object">
+        <geom mesh="Tray002_vis" type="mesh" class="visual" material="Tray002_material"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_4_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_4_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_4_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_5_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_5_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_5_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_5_3"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_7_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_7_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_7_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_7_3"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_6_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_6_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_6_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_2_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_2_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_2_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_2_3"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_3_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_3_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_3_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_1_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_1_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_1_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_0_0"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_0_1"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_0_2"/>
+        <geom class="collision" type="mesh" mesh="Tray002_collision_0_3"/>
+      </body>
+      <site name="bottom_site" size="0.01" group="0" pos="0 0 0.0"/>
+      <site name="top_site" size="0.01" group="0" pos="0 0 0.039671028875534135"/>
+      <site name="horizontal_radius_site" size="0.01" group="0" pos="0.19809497499716017 0.1980949345302457 0.019835514437767068"/>
+    </body>
+  </worldbody>
+</mujoco>

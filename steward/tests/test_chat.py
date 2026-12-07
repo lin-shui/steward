@@ -11,9 +11,13 @@ from pathlib import Path
 import pytest
 
 from steward.assets.generators import steward_bot
+from steward.authoring.robot_tests import ROBOT_TESTS
+from steward.authoring.service import AuthoringService
+from steward.ego.identity import EgoIdentity, EgoTarget
+from steward.ego.skill_catalog import PUBLIC_SKILLS
 from steward.ego.runtime import EgoRuntime, RobotLink
-from steward.net import JsonServer
-from steward.world.chat import ChatConfig, HarnessChat, ROBOT_BRIEF, capabilities_digest, robot_brief
+from steward.net import HttpError, JsonServer, call
+from steward.world.chat import ChatConfig, HarnessChat, capabilities_digest, robot_brief
 from steward.world.server import StewardHost
 
 EVENTS = [
@@ -123,10 +127,15 @@ def test_robot_chat_takes_control_for_the_turn_and_gives_it_back(tmp_path):
         assert b["owner"] == "operator"
         return {"owner": "operator" if b["action"] == "acquire" else None}
 
-    ego = JsonServer({("POST", "/ego/control"): control, ("GET", "/ego/control"): lambda q, b: {"owner": None}}).start()
+    identity = EgoIdentity.create("w:robot-1", "steward-bot", skills=PUBLIC_SKILLS,
+                                  head_recording=True, prediction=True)
+    routes = {("POST", "/ego/control"): control, ("GET", "/ego/control"): lambda q, b: {"owner": None}}
+    identity.add_routes(routes)
+    ego = JsonServer(routes).start()
     try:
         chat = HarnessChat(ChatConfig(dsh=_fake_dsh(tmp_path), cwd=tmp_path, env_file=tmp_path / ".env",
-                                      robot_home=robot, ego_api=ego.url), lambda: "unused")
+                                      robot_home=robot), lambda: "unused")
+        chat.bind_robot(EgoTarget(ego.url, identity))
         chat.send("robot", "把杯子放到餐桌上")
         _wait_idle(chat, "robot")
     finally:
@@ -141,27 +150,25 @@ def test_robot_chat_takes_control_for_the_turn_and_gives_it_back(tmp_path):
     assert "Steward 单手" in stdin and "充分利用这一只手" in stdin
     assert "flip_flat_objects_face_up（skill，verified）" in stdin
     assert stdin.endswith("\n\n操作员任务：把杯子放到餐桌上"), "the capability list precedes the instruction marker"
-    assert "interiorSpread" in ROBOT_BRIEF and "相关系数" in ROBOT_BRIEF
-    assert "双手" in robot_brief("cobot-magic") and "arm: \"L\"" in robot_brief("cobot-magic")
-    assert "单手" in robot_brief("steward-bot") and robot_brief(None) == ROBOT_BRIEF
+    assert "interiorSpread" in stdin and "相关系数" in stdin
+    assert "单手" not in robot_brief(None)
     assert capabilities_digest(None) == "" and capabilities_digest(tmp_path / "empty") == ""
     assert [m["agent"] for m in chat.state()["messages"]] == ["robot"] * 3
 
 
-def test_stopping_a_robot_turn_ends_the_run_and_releases_control(tmp_path):
+@pytest.mark.parametrize("bound", [False, True], ids=["standalone", "bound-runtime"])
+def test_stopping_a_robot_turn_ends_the_run_and_releases_control(tmp_path, bound):
     robot = _home(tmp_path, "robot-1", "ego")
     script = _launcher(tmp_path, "sys.stdin.read()\nprint('{\"type\": \"session\", \"sessionId\": \"s-1\"}', flush=True)\ntime.sleep(30)\n")
     calls = []
 
-    def control(q, b):
-        calls.append(b["action"])
-        return {"owner": None}
-
-    ego = JsonServer({("POST", "/ego/control"): control, ("GET", "/ego/control"): lambda q, b: {"owner": None},
-                      ("POST", "/skill/stop"): lambda q, b: calls.append("stop") or {"stopped": None}}).start()
+    identity = EgoIdentity.create("w:bench", "agilex-usd", skills=("pick",))
+    ego = _robot_ego(calls, (lambda: identity) if bound else None)
     try:
         chat = HarnessChat(ChatConfig(dsh=script, cwd=tmp_path, env_file=tmp_path / ".env", robot_home=robot,
-                                      ego_api=ego.url), lambda: "unused")
+                                      ego_api=None if bound else ego.url), lambda: "unused")
+        if bound:
+            chat.bind_robot(EgoTarget(ego.url, identity))
         chat.send("robot", "去拿椅子")
         deadline = time.time() + 5
         while chat.agents["robot"].session_id is None and time.time() < deadline:
@@ -236,10 +243,88 @@ def _turns(home: Path) -> list[dict]:
     return [json.loads(line) for line in (home / "turns").read_text(encoding="utf-8").splitlines()]
 
 
-def _robot_ego(calls: list) -> JsonServer:
-    return JsonServer({("POST", "/ego/control"): lambda q, b: calls.append(b["action"]) or {"owner": None},
-                       ("GET", "/ego/control"): lambda q, b: {"owner": None},
-                       ("POST", "/skill/stop"): lambda q, b: calls.append("stop") or {"stopped": None}}).start()
+def _robot_ego(calls: list, identity=None) -> JsonServer:
+    routes = {("POST", "/ego/control"): lambda q, b: calls.append(b["action"]) or {"owner": None},
+              ("GET", "/ego/control"): lambda q, b: {"owner": None},
+              ("POST", "/skill/stop"): lambda q, b: calls.append("stop") or {"stopped": None}}
+    if identity is not None:
+        identity().add_routes(routes)
+    return JsonServer(routes).start()
+
+
+@pytest.mark.parametrize("embodiment", ["agilex-usd", "cobot-magic", "unregistered-twin"])
+def test_brief_describes_the_bound_body_and_only_advertised_controls(embodiment):
+    identity = EgoIdentity.create("w:alternate", embodiment, skills=("pick",), arms=("R",))
+    brief = robot_brief(identity)
+    assert "机器人 alternate" in brief and "Steward 单手" not in brief
+    assert "当前运行时技能：pick" in brief and "可选值：R" in brief
+    assert "ego_predict" not in brief and "head_camera" not in brief and "drive_screw" not in brief
+    if embodiment == "unregistered-twin":
+        assert "本体：" not in brief
+    else:
+        assert "AgileX" in brief
+
+
+def test_switching_robot_changes_control_endpoint_prompt_and_session(tmp_path):
+    from steward.embodiments import describe
+
+    robot = _home(tmp_path, "operator", "ego")
+    config = ChatConfig(dsh=_fake_dsh(tmp_path), cwd=tmp_path, env_file=tmp_path / ".env", robot_home=robot)
+    host = StewardHost(tmp_path, run_dir=tmp_path / "run", chat=config)
+    first = EgoIdentity.create("w:kitchen", "steward-bot", skills=PUBLIC_SKILLS,
+                               head_recording=True, prediction=True)
+    second = EgoIdentity.create("w:bench", "agilex-usd", skills=("pick",), arms=("L", "R"), prediction=True)
+    host.embodiments = {first.robot_id: describe(first.embodiment), second.robot_id: describe(second.embodiment)}
+    first_calls, second_calls = [], []
+    first_api = _robot_ego(first_calls, lambda: first)
+    second_api = _robot_ego(second_calls, lambda: second)
+    chat = host.chat
+    try:
+        with pytest.raises(HttpError, match="expected 'w:kitchen'"):
+            host.attach_ego_api(first.robot_id, second_api.url)
+
+        host.attach_ego_api(second.robot_id, second_api.url)
+        host.attach_ego_api(first.robot_id, first_api.url)
+        chat.send("robot", "收拾餐桌")
+        _wait_idle(chat, "robot")
+        assert chat.state()["agents"]["robot"]["label"] == "kitchen"
+        assert "Steward 单手" in (robot / "stdin").read_text(encoding="utf-8")
+        assert EgoTarget(first_api.url, first).task_url in (robot / "patch.yml").read_text(encoding="utf-8")
+        assert chat.turn_status("robot")[-1] == "session-1"
+
+        host.detach_ego_api(first.robot_id)
+        assert chat.turn_status("robot")[-1] is None
+        chat.send("robot", "拿起零件")
+        _wait_idle(chat, "robot")
+        assert chat.state()["agents"]["robot"]["label"] == "bench"
+        brief = (robot / "stdin").read_text(encoding="utf-8")
+        assert "AgileX USD 双 Piper" in brief and "Steward 单手" not in brief
+        old_url = EgoTarget(second_api.url, second).task_url
+        assert old_url in (robot / "patch.yml").read_text(encoding="utf-8")
+        assert "--session-id" not in (robot / "argv").read_text(encoding="utf-8")
+        assert first_calls == second_calls == ["acquire", "release"]
+
+        second = EgoIdentity.create(second.robot_id, second.embodiment, skills=second.skills,
+                                    arms=second.arms, prediction=second.prediction)
+        root_routes = {(method, path): handler for (method, path), handler in second_api.routes.items()
+                       if not path.startswith("/instance/")}
+        second.add_routes(root_routes)
+        second_api.routes = root_routes
+        with pytest.raises(HttpError, match="no route"):
+            call("POST", f"{old_url}/skill/stop", {})
+        chat.send("robot", "继续")
+        _wait_idle(chat, "robot")
+        assert "identity or capabilities changed" in chat.turn_status("robot")[1]
+        assert second_calls == ["acquire", "release"]
+        host.attach_ego_api(second.robot_id, second_api.url)
+        assert chat.turn_status("robot")[-1] is None
+        chat.send("robot", "重新开始")
+        _wait_idle(chat, "robot")
+        assert second_calls == ["acquire", "release"] * 2
+    finally:
+        first_api.stop()
+        second_api.stop()
+        host.stop()
 
 
 def test_a_task_given_anew_stops_the_running_turn_and_starts_a_new_conversation(tmp_path):
@@ -259,45 +344,60 @@ def test_a_task_given_anew_stops_the_running_turn_and_starts_a_new_conversation(
         ego.stop()
     turns = _turns(robot)
     assert [t["resumed"] for t in turns] == [False, False], "the new task opens a new conversation"
-    assert turns[1]["text"].startswith("你是家用服务机器人") and turns[1]["text"].endswith("把拼图拼好")
+    assert turns[1]["text"].startswith("你是当前连接的机器人") and turns[1]["text"].endswith("把拼图拼好")
     assert calls == ["acquire", "stop", "release", "acquire", "release"]
 
 
-def test_the_host_gives_the_scenario_task_to_the_robot_whenever_an_episode_loads_or_resets(kitchen_root, tmp_path):
-    import threading
-
-    from steward.net import call
+@pytest.mark.parametrize("scenario_name", ["phase0-kitchen", "phase0-chores", "test-pack-through-gate"])
+def test_the_host_gives_the_scenario_task_to_the_robot_whenever_an_episode_loads_or_resets(
+    kitchen_root, tmp_path, scenario_name,
+):
+    from concurrent.futures import ThreadPoolExecutor
 
     robot = _home(tmp_path, "robot-1", "ego")
     calls = []
-    ego = _robot_ego(calls)
+    root = kitchen_root
+    builtin_test = ROBOT_TESTS.get(scenario_name)
+    if builtin_test is not None:
+        root = tmp_path / "world"
+        authoring = AuthoringService(root)
+        authoring.ensure_scenario(scenario_name)
+        path = root / "scenarios" / f"{scenario_name}.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        authoring.save_scenario({**record, "task": "旧版任务"})
+    identity = EgoIdentity.create("w:robot-1", "steward-bot", skills=PUBLIC_SKILLS,
+                                  head_recording=True, prediction=True)
+    ego = _robot_ego(calls, lambda: identity)
 
     def over_wca(host: StewardHost, body: dict) -> dict:
-        out: dict = {}
-        worker = threading.Thread(target=lambda: out.update(call("POST", f"{host.wca.url}/wca/episode", body)))
-        worker.start()
-        while worker.is_alive():
-            host.pump(0.05)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            response = executor.submit(call, "POST", f"{host.wca.url}/wca/episode", body)
+            while not response.done():
+                host.pump(0.05)
+            out = response.result()
         _wait_idle(host.chat, "robot")
         return out
 
     def host(dispatch: bool) -> StewardHost:
         config = ChatConfig(dsh=_recording_dsh(tmp_path), cwd=tmp_path, env_file=tmp_path / ".env",
-                            robot_home=robot, ego_api=ego.url)
-        return StewardHost(kitchen_root, scenario="phase0-kitchen", run_dir=tmp_path, chat=config,
-                           dispatch_task=dispatch).start()
+                            robot_home=robot)
+        result = StewardHost(root, scenario=scenario_name, run_dir=tmp_path, chat=config, dispatch_task=dispatch)
+        result.attach_ego_api(identity.robot_id, ego.url)
+        return result.start()
 
     try:
         quiet = host(False)
         try:
-            over_wca(quiet, {"action": "load", "scenario": "phase0-kitchen"})
+            over_wca(quiet, {"action": "load", "scenario": scenario_name})
         finally:
             quiet.stop()
         assert not (robot / "turns").exists(), "without dispatch_task the robot waits for the operator"
         steward = host(True)
         try:
             task = steward.scenario["task"]
-            over_wca(steward, {"action": "load", "scenario": "phase0-kitchen"})
+            if builtin_test is not None:
+                assert task == builtin_test.task
+            over_wca(steward, {"action": "load", "scenario": scenario_name})
             before = [m["text"] for m in steward.chat.state()["messages"]]
             over_wca(steward, {"action": "reset"})
             after = [m["text"] for m in steward.chat.state()["messages"]]
@@ -307,16 +407,14 @@ def test_the_host_gives_the_scenario_task_to_the_robot_whenever_an_episode_loads
         ego.stop()
     turns = _turns(robot)
     assert [t["resumed"] for t in turns] == [False, False], "each episode starts a new conversation"
-    assert all(t["text"].endswith(task) for t in turns)
+    assert all(t["text"].replace("\r\n", "\n").endswith(task) for t in turns)
     assert calls == ["acquire", "release"] * 2
     assert after.count(task) == 1 and len(after) < len(before) + 2, "a reset empties the transcript before the new task"
 
 
 def test_a_turn_ended_by_the_budget_reports_a_designed_stop_not_a_failure(tmp_path):
-    """The wall-clock budget ends long turns by design: ``_terminate`` kills the harness process, and
-    on Windows that exit is non-zero with a stderr tail holding only the node startup warning, which
-    used to be reported as a run failure and alarmed the operator. A budget timeout (like an operator
-    cancel) must read as a designed end: no error entry, no failure alert."""
+    """A launcher with unread input cannot block the turn budget. A budget stop produces a system
+    message without a failure alert even when the process exits with a nonzero status."""
     script = _launcher(tmp_path, "time.sleep(30)\n")
     calls = []
 
@@ -328,7 +426,7 @@ def test_a_turn_ended_by_the_budget_reports_a_designed_stop_not_a_failure(tmp_pa
     try:
         chat = HarnessChat(ChatConfig(dsh=script, cwd=tmp_path, env_file=tmp_path / ".env", robot_home=_home(tmp_path, "robot-1", "ego"),
                                       ego_api=ego.url, timeout_s=0.4), lambda: "unused")
-        chat.send("robot", "慢慢来")
+        chat.send("robot", "慢慢来" + "x" * (1024 * 1024))
         _wait_idle(chat, "robot")
     finally:
         ego.stop()

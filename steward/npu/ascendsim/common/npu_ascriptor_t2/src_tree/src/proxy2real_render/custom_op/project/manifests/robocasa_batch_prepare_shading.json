@@ -1,0 +1,282 @@
+{
+ "backend": "cce",
+ "arch": "c220",
+ "kernel": "robocasa_batch_prepare_shading",
+ "ir_kernel": "robocasa_batch_prepare_shading",
+ "device": "b3",
+ "mode": "vec",
+ "task_type": "KERNEL_TYPE_AIV_ONLY",
+ "block_dim": 40,
+ "params": [
+  {
+   "name": "triangles",
+   "ir_name": "triangles",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "pixel_pitch"
+   ],
+   "output": false
+  },
+  {
+   "name": "vertices",
+   "ir_name": "vertices",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    "vertex_pitch"
+   ],
+   "output": false
+  },
+  {
+   "name": "faces",
+   "ir_name": "faces",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "face_count",
+    3
+   ],
+   "output": false
+  },
+  {
+   "name": "rgba",
+   "ir_name": "rgba",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "attribute_count",
+    4
+   ],
+   "output": false
+  },
+  {
+   "name": "mode",
+   "ir_name": "mode",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "attribute_count"
+   ],
+   "output": false
+  },
+  {
+   "name": "textures",
+   "ir_name": "textures",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "attribute_count"
+   ],
+   "output": false
+  },
+  {
+   "name": "uv",
+   "ir_name": "uv",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "attribute_count",
+    6
+   ],
+   "output": false
+  },
+  {
+   "name": "directions",
+   "ir_name": "directions",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "attribute_count",
+    9
+   ],
+   "output": false
+  },
+  {
+   "name": "slots",
+   "ir_name": "slots",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "texture_count",
+    6
+   ],
+   "output": false
+  },
+  {
+   "name": "rays",
+   "ir_name": "rays",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    "ray_count"
+   ],
+   "output": false
+  },
+  {
+   "name": "light",
+   "ir_name": "light",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    8
+   ],
+   "output": false
+  },
+  {
+   "name": "sf",
+   "ir_name": "sf",
+   "kind": "tensor",
+   "dtype": "f32",
+   "dims": [
+    "views",
+    13,
+    "pitch"
+   ],
+   "output": true
+  },
+  {
+   "name": "si",
+   "ir_name": "si",
+   "kind": "tensor",
+   "dtype": "i64",
+   "dims": [
+    "views",
+    5,
+    "pitch"
+   ],
+   "output": true
+  },
+  {
+   "name": "status",
+   "ir_name": "status",
+   "kind": "tensor",
+   "dtype": "i32",
+   "dims": [
+    "views",
+    "blocks",
+    8
+   ],
+   "output": true
+  },
+  {
+   "name": "pixels",
+   "ir_name": "pixels",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "vertex_count",
+   "ir_name": "vertex_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "face_count",
+   "ir_name": "face_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "attribute_count",
+   "ir_name": "attribute_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "texture_count",
+   "ir_name": "texture_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "ray_count",
+   "ir_name": "ray_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "pitch",
+   "ir_name": "pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "blocks",
+   "ir_name": "blocks",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "width",
+   "ir_name": "width",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "triangle_count",
+   "ir_name": "triangle_count",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "triangle_base",
+   "ir_name": "triangle_base",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "face_base",
+   "ir_name": "face_base",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "attribute_base",
+   "ir_name": "attribute_base",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "pixel_pitch",
+   "ir_name": "pixel_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "vertex_pitch",
+   "ir_name": "vertex_pitch",
+   "kind": "scalar",
+   "dtype": "i32"
+  },
+  {
+   "name": "views",
+   "ir_name": "views",
+   "kind": "scalar",
+   "dtype": "i32"
+  }
+ ],
+ "outputs": [
+  "sf",
+  "si",
+  "status"
+ ],
+ "specialized_scalars": {},
+ "workspaces": [],
+ "sides": [
+  "vec"
+ ],
+ "vf": [],
+ "simt": {},
+ "ops": 1266,
+ "files": [
+  "robocasa_batch_prepare_shading.cpp",
+  "robocasa_batch_prepare_shading_vec.h",
+  "scalar_math.h",
+  "tensorutils_cce.h"
+ ],
+ "entry": "robocasa_batch_prepare_shading.cpp"
+}

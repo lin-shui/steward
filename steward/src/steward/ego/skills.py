@@ -40,6 +40,10 @@ if _assembly_enabled():
 if TYPE_CHECKING:
     from steward.ego.runtime import RobotLink
 
+FIXED_ROOT_LOOK = ("no look: this robot's base is fixed and its cameras do not turn with the arm; "
+                   "every view it has is already in the current observation")
+
+
 
 @dataclass
 class MotionConfig:
@@ -81,6 +85,7 @@ class MotionConfig:
     # back: drawn back at once, a box tipped over a table caught its edge and turned the table over.
     failure_raise: float = 0.08
     reach_max: float = 0.70  # the wrist slide's upper joint limit; asking beyond it only fails
+    reach_min: float = 0.05  # the wrist slide's lower joint limit; a generated body takes its arm's own
     stow_lift: float = 0.60
     # Exit / carry floors queried against the USD envelope: a tilted short retract needs the higher
     # one; an untilted long place tops out near 0.50 m reach so it must draw back while still tilted.
@@ -151,6 +156,21 @@ class MotionConfig:
     pour_tip_s: float = 2.5
     """Robot time to tip a container over and to set it upright again: slow, so the contents slide
     out rather than fly."""
+    fixed_root: bool = False
+    """The body's root never moves (a table-mounted arm): the base only turns the arm's plane about where it
+    stands. A base translation beyond ``fixed_root_tol`` fails at once with that reason instead of stalling,
+    a shorter one holds the standing point, and a sideways alignment is a turn."""
+    fixed_root_tol: float = 0.02
+    fixed_heading: bool = False
+    """A fixed root that cannot turn either (``EsimConfig.fixed_heading``): every base turn beyond ``yaw_tol`` fails
+    at once with that reason, and an alignment only checks that the target lies on the arm's line within
+    ``fixed_heading_capture``."""
+    fixed_heading_capture: float = 0.05
+    """The lateral miss an alignment on a fixed heading accepts (set from ``EsimConfig.capture_radius``)."""
+    held_lifts: tuple = ()
+    """The lifts the arm's table holds with the tool level, per reach row: ``((reach, (lift, ...)), ...)`` in metres
+    (``bodies._fixed_root_motion``). An unfurl then rises only to a lift the table holds across the reaches it extends
+    through. Empty: the unfurl uses the configured heights."""
 
 
 class TimedLog(list):
@@ -593,6 +613,8 @@ class SkillExecutor:
                     self._close(job, plan)
                 elif skill == "pour":
                     self._pour(job, plan)
+                elif skill == "wipe":
+                    self._wipe(job, plan)
                 elif skill == "tighten":
                     self._tighten(job, plan)
                 elif skill == "drive_screw":
@@ -676,6 +698,8 @@ class SkillExecutor:
                     self._close(job, plan)
                 elif skill == "pour":
                     self._pour(job, plan)
+                elif skill == "wipe":
+                    self._wipe(job, plan)
                 else:
                     raise SkillFailed(f"unknown skill {skill}")
                 if self._home_empty is not None and skill != 'complete_assembly':
@@ -838,6 +862,8 @@ class SkillExecutor:
             o = st["odometry"]
             x, y, yaw0 = o["x"], o["y"], o["yaw"]
             delta = wrap_angle(yaw_target - yaw0)
+            if self.config.fixed_heading:
+                return self._hold_heading(delta)
             if self._look and self._keyframed:
                 # A closed look turns half as fast. The cup is only a few pixels wide, and a
                 # tenth of a radian steps over the heading that separates it from the counter.
@@ -868,6 +894,8 @@ class SkillExecutor:
             o = st["odometry"]
             x, y, yaw0 = o["x"], o["y"], o["yaw"]
             delta = wrap_angle(yaw_target - yaw0)
+            if self.config.fixed_heading:
+                return self._hold_heading(delta)
             if self._look and self._keyframed:
                 # A closed look turns half as fast. The cup is only a few pixels wide, and a
                 # tenth of a radian steps over the heading that separates it from the counter.
@@ -904,6 +932,9 @@ class SkillExecutor:
                 # Ordinary navigation retains its odometry-based unwrapped heading.
                 current = st["odometry"]["yaw"]
                 yaw = current + wrap_angle(yaw - current)
+                if self.config.fixed_heading:
+                    self._hold_heading(yaw - current)
+                    yaw = current
             else:
                 # Precision only: both ends and the unwrapped heading belong to the
                 # same command frame. Sensor noise must not enter any interpolation.
@@ -914,6 +945,8 @@ class SkillExecutor:
                 x0, y0, held_yaw = expected['base']
                 if yaw != held_yaw:
                     raise SkillFailed('precision translation cannot turn the base')
+            if self.config.fixed_root:
+                x1, y1 = self._fixed_root_goal(x0, y0, x1, y1)
             length = math.hypot(x1 - x0, y1 - y0)
             duration = length / (speed or (self.config.gentle_speed if self._gentle else self.config.linear_speed))
             t0 = st["stamp"]
@@ -947,6 +980,11 @@ class SkillExecutor:
             # odometry, otherwise the position controller spins the base by a full turn.
             current = st["odometry"]["yaw"]
             yaw = current + wrap_angle(yaw - current)
+            if self.config.fixed_heading:
+                self._hold_heading(yaw - current)
+                yaw = current
+            if self.config.fixed_root:
+                x1, y1 = self._fixed_root_goal(x0, y0, x1, y1)
             length = math.hypot(x1 - x0, y1 - y0)
             duration = length / (speed or (self.config.gentle_speed if self._gentle else self.config.linear_speed))
             t0 = st["stamp"]
@@ -1171,6 +1209,22 @@ class SkillExecutor:
             (a tool tilted forward cannot come all the way back without turning the wrist over)."""
             self._set_joint("reach", max(self.config.retract_reach, plan.get("retractReach", 0.0)))
 
+    def _lift_to_floor(self, lift: float, plan: dict, job=None) -> None:
+        """Raise a held load to ``lift``, a body floor above the plan's ``carryLift``; where the arm cannot hold that
+        height at its current reach, stay at ``carryLift``, the height ESim checked for this plan."""
+        planned = float(plan["carryLift"])
+        if lift <= planned + 1e-9:
+            self._set_joint("lift", planned)
+            return
+        try:
+            self._set_joint("lift", lift)
+        except OutOfReach as exc:
+            if not self.config.fixed_root:
+                raise
+            if job is not None:
+                job.log.append(f"kept the planned carry height {planned:.2f} m: {exc}")
+            self._set_joint("lift", planned)
+
     if _assembly_enabled():
         @timed("fixed_wait")
         def _wait(self, seconds: float) -> None:
@@ -1242,6 +1296,8 @@ class SkillExecutor:
 
             A long unfurl that creeps the base forward can leave 10+ cm of lateral error; step in
             ``align_max`` chunks so a single large correction is not skipped."""
+            if self.config.fixed_root:
+                return self._align_by_turning(target_xy, tol)
             for _ in range(6):
                 st = self._state()
                 o = st["odometry"]
@@ -1259,6 +1315,8 @@ class SkillExecutor:
 
             A long unfurl that creeps the base forward can leave 10+ cm of lateral error; step in
             ``align_max`` chunks so a single large correction is not skipped."""
+            if self.config.fixed_root:
+                return self._align_by_turning(target_xy, tol)
             for _ in range(6):
                 st = self._state()
                 o = st["odometry"]
@@ -1270,6 +1328,38 @@ class SkillExecutor:
                 self._translate_to(o["x"] + step * left[0], o["y"] + step * left[1], o["yaw"], tol=tol)
                 if abs(lateral) <= self.config.align_max:
                     return
+
+    def _fixed_root_goal(self, x0: float, y0: float, x1: float, y1: float) -> tuple[float, float]:
+        """A fixed root's base goal: the standing point, or why it cannot get there."""
+        d = math.hypot(x1 - x0, y1 - y0)
+        if d > self.config.fixed_root_tol:
+            raise SkillFailed(f"this robot's base is fixed in place: it cannot move {d:.2f} m")
+        return x0, y0
+
+    def _hold_heading(self, delta: float) -> None:
+        """A root that cannot turn (``fixed_heading``) keeps its heading: a turn of ``delta`` beyond ``yaw_tol`` fails."""
+        if abs(wrap_angle(delta)) > self.config.yaw_tol:
+            raise SkillFailed(f"this robot's base is fixed in place and cannot turn ({wrap_angle(delta):.2f} rad asked); "
+                              "each arm works only along the line it stands with")
+
+    def _align_by_turning(self, target_xy: list[float], tol: float | None = None) -> None:
+        """A fixed root cannot shift sideways: turn about the standing point until the target lies on the
+        arm's line of reach. A root that cannot turn either only checks the target is on the line."""
+        st = self._state()
+        o, side = st["odometry"], st.get("armLateral", 0.0)
+        dx, dy = float(target_xy[0]) - o["x"], float(target_xy[1]) - o["y"]
+        dist = math.hypot(dx, dy)
+        left = (-math.sin(o["yaw"]), math.cos(o["yaw"]))
+        off = dx * left[0] + dy * left[1] - side
+        if abs(off) <= (self.config.align_min if tol is None else tol):
+            return
+        if self.config.fixed_heading:
+            if abs(off) <= self.config.fixed_heading_capture:
+                return
+            raise SkillFailed(f"this robot's base cannot turn, and the target is {abs(off):.2f} m off the arm's line")
+        if dist <= abs(side):
+            raise SkillFailed(f"the target is {dist:.2f} m from the turning axis, nearer than the arm's line")
+        self._turn_to(math.atan2(dy, dx) - math.asin(side / dist))
 
     def _backoff(self, plan: dict) -> None:
         self._translate_to(plan["predock"][0], plan["predock"][1], plan["yaw"])
@@ -1326,6 +1416,9 @@ class SkillExecutor:
             return self._look_sweep(job)
     else:
         def _look_around(self, job: Job) -> None:
+            if self.config.fixed_root:
+                job.log.append(FIXED_ROOT_LOOK)
+                return
             st = self._state()
             # Odometry stays at the origin until the first body frame. A look that commands that point
             # drives the base there. A state without the flag (a test double) is already a pose.
@@ -1341,6 +1434,9 @@ class SkillExecutor:
 
     if _assembly_enabled():
         def _look_sweep(self, job: Job) -> None:
+            if self.config.fixed_root:
+                job.log.append(FIXED_ROOT_LOOK)
+                return
             st = self._state()
             # Odometry stays at the origin until the first body frame. A look that commands that point
             # drives the base there. A state without the flag (a test double) is already a pose.
@@ -1630,8 +1726,9 @@ class SkillExecutor:
         # asks 0.55 m at the close height with approach tilt — no USD IK (needs ~0.70 m+ at that pitch).
         if float(plan.get("wristPitch") or 0.0) > 0.2 or float(plan.get("closePitch") or 0.0) > 0.2:
             self._restore_planned_reach(plan, target["p"][:2])
-            # Hard cap: deep-drawer approaches were sized ≤0.50 m; never extend past that while tilted.
-            for _ in range(8):
+            # Hard cap: deep-drawer approaches were sized ≤0.50 m; never extend past that while tilted. A fixed root
+            # cannot shorten its reach by moving: its tilted reach is the one the plan checked on the arm's table.
+            for _ in range(0 if self.config.fixed_root else 8):
                 if self._reach_to(target["p"][:2]) <= 0.50:
                     break
                 o = self._state()["odometry"]
@@ -1721,7 +1818,7 @@ class SkillExecutor:
                     try:
                         live_pitch = abs(float(self._state()["joints"].get("wrist_pitch", 0.0)))
                         floor = float(plan["lift"]) if live_pitch > 0.5 else float(plan["lift"]) + dz
-                        need = max(0.05, self._reach_to(goal.tolist()))
+                        need = max(self.config.reach_min, self._reach_to(goal.tolist()))
                         # Drawer closes only: 0.52 m @ ~0.65 m @ mild tilt packs joint2. Table / flip
                         # picks keep the planned reach (high tilt at elevated lift needs the full dock).
                         td_cap = self.config.tool_down_reach_mid
@@ -1733,7 +1830,7 @@ class SkillExecutor:
                                     break
                                 self._translate_to(o2["x"] + 0.03 * fwd[0], o2["y"] + 0.03 * fwd[1], o2["yaw"])
                                 o2 = self._state()["odometry"]
-                            need = max(0.05, min(td_cap, self._reach_to(goal.tolist())))
+                            need = max(self.config.reach_min, min(td_cap, self._reach_to(goal.tolist())))
                         # Shorten / untilt before lowering: lift-first at long reach sits in the USD hole.
                         # Keep a mild tilt under a rim — full untilt at drawer-close height fails IK.
                         if dz < 0.0 and live_pitch >= self.config.joint_tol:
@@ -1747,7 +1844,7 @@ class SkillExecutor:
                                 self._untilt()
                                 live_pitch = 0.0
                             floor = float(plan["lift"]) + dz
-                            need = max(0.05, min(td_cap, self._reach_to(goal.tolist())))
+                            need = max(self.config.reach_min, min(td_cap, self._reach_to(goal.tolist())))
                         self._set_joint("reach", need, ramp=False)
                         self._set_joint("lift", max(float(latest["p"][2] + dz), floor))
                     except (OutOfReach, SkillFailed) as e:
@@ -1777,7 +1874,7 @@ class SkillExecutor:
                     try:
                         live_pitch = abs(float(self._state()["joints"].get("wrist_pitch", 0.0)))
                         floor = float(plan["lift"]) if live_pitch > 0.5 else float(plan["lift"]) + dz
-                        need = max(0.05, self._reach_to(goal.tolist()))
+                        need = max(self.config.reach_min, self._reach_to(goal.tolist()))
                         # Drawer closes only: 0.52 m @ ~0.65 m @ mild tilt packs joint2. Table / flip
                         # picks keep the planned reach (high tilt at elevated lift needs the full dock).
                         td_cap = self.config.tool_down_reach_mid
@@ -1789,7 +1886,7 @@ class SkillExecutor:
                                     break
                                 self._translate_to(o2["x"] + 0.03 * fwd[0], o2["y"] + 0.03 * fwd[1], o2["yaw"])
                                 o2 = self._state()["odometry"]
-                            need = max(0.05, min(td_cap, self._reach_to(goal.tolist())))
+                            need = max(self.config.reach_min, min(td_cap, self._reach_to(goal.tolist())))
                         # Shorten / untilt before lowering: lift-first at long reach sits in the USD hole.
                         # Keep a mild tilt under a rim — full untilt at drawer-close height fails IK.
                         if dz < 0.0 and live_pitch >= self.config.joint_tol:
@@ -1803,7 +1900,7 @@ class SkillExecutor:
                                 self._untilt()
                                 live_pitch = 0.0
                             floor = float(plan["lift"]) + dz
-                            need = max(0.05, min(td_cap, self._reach_to(goal.tolist())))
+                            need = max(self.config.reach_min, min(td_cap, self._reach_to(goal.tolist())))
                         self._set_joint("reach", need, ramp=False)
                         lift_goal = max(float(latest["p"][2] + dz), floor)
                         if plan.get("liftMax") is not None:
@@ -1875,7 +1972,7 @@ class SkillExecutor:
             if not plan.get("keepReach"):
                 if pitched:
                     # Short retract while most-tilted needs the exit floor; keep tilt for pour/flip carry.
-                    self._set_joint("lift", max(carry, self.config.tilted_exit_lift, self.config.stow_lift))
+                    self._lift_to_floor(max(carry, self.config.tilted_exit_lift, self.config.stow_lift), plan)
                     self._retract(plan)
                 elif mild_tilt:
                     self._exit_long_reach({**plan, "wristPitch": plan.get("wristPitch") or plan.get("closePitch")
@@ -1897,7 +1994,7 @@ class SkillExecutor:
             if not plan.get("keepReach"):
                 if pitched:
                     # Short retract while most-tilted needs the exit floor; keep tilt for pour/flip carry.
-                    self._set_joint("lift", max(carry, self.config.tilted_exit_lift, self.config.stow_lift))
+                    self._lift_to_floor(max(carry, self.config.tilted_exit_lift, self.config.stow_lift), plan)
                     self._retract(plan)
                 elif mild_tilt:
                     self._exit_long_reach({**plan, "wristPitch": plan.get("wristPitch") or plan.get("closePitch")
@@ -1916,7 +2013,7 @@ class SkillExecutor:
         landed long. A long dock asks past the tilted envelope the receipt checked (e.g. 0.55 m at
         a pitch that only holds through ~0.50 m)."""
         want = plan.get("reach")
-        if want is None:
+        if want is None or self.config.fixed_root:  # a fixed root's reach is where it stands
             return
         for _ in range(12):
             live = self._reach_to(xy)
@@ -2447,6 +2544,11 @@ class SkillExecutor:
         job.message = f"tightened {plan['target']} into {plan['part']}"
         self._report_posterior(job, plan["part"], plan)
 
+    def _wipe(self, job: Job, plan: dict) -> None:
+        from steward.ego.wiping import execute
+
+        execute(self, job, plan)
+
     def _pour(self, job: Job, plan: dict) -> None:
         """Hold the container low over the spot, tip it slowly about the arm, wait for the contents
         to fall out, raise it ``rise`` off the pile, set it upright again and back away still holding it."""
@@ -2532,7 +2634,7 @@ class SkillExecutor:
                         heading = (math.cos(o["yaw"]), math.sin(o["yaw"]))
                         self._translate_to(o["x"] + heading[0] * 0.08, o["y"] + heading[1] * 0.08, o["yaw"])
                         self._align_lateral(handle[:2])
-                        reach = max(0.05, min(tip_cap, self._reach_to(handle[:2])))
+                        reach = max(self.config.reach_min, min(tip_cap, self._reach_to(handle[:2])))
                         self._set_joint("reach", reach)
                     else:
                         self._set_joint("reach", max(0.02, min(tip_cap, reach + delta)))
@@ -2553,7 +2655,7 @@ class SkillExecutor:
                 self._command({"gripper": "open"})
                 try:
                     self._translate_to(o["x"] + left[0] * side, o["y"] + left[1] * side, o["yaw"])
-                    self._set_joint("reach", max(0.05, min(tip_cap, self._reach_to(handle[:2]))))
+                    self._set_joint("reach", max(self.config.reach_min, min(tip_cap, self._reach_to(handle[:2]))))
                 except (SkillFailed, OutOfReach):
                     continue
                 self._command({"gripper": "close"})
@@ -2571,7 +2673,7 @@ class SkillExecutor:
                 self._translate_to(o["x"] + heading[0] * 0.10, o["y"] + heading[1] * 0.10, o["yaw"])
                 self._align_lateral(handle[:2])
                 self._set_joint("lift", grip_lift)
-                self._set_joint("reach", max(0.05, min(tip_cap, self._reach_to(handle[:2]))))
+                self._set_joint("reach", max(self.config.reach_min, min(tip_cap, self._reach_to(handle[:2]))))
                 self._command({"gripper": "close"})
                 self._wait(self.config.grasp_wait_s)
             except (SkillFailed, OutOfReach):
@@ -2579,13 +2681,13 @@ class SkillExecutor:
             if self._state()["gripper"].get("holdingHandle"):
                 job.log.append("came closer again for the handle")
         if not self._state()["gripper"].get("holdingHandle"):
-            here = max(0.05, min(tip_cap, float(self._state()["joints"].get("reach", reach))))
+            here = max(self.config.reach_min, min(tip_cap, float(self._state()["joints"].get("reach", reach))))
             for dz, dr in ((-0.03, 0.0), (-0.05, 0.0), (0.03, 0.0), (0.0, -0.03), (0.0, -0.06),
                            (-0.03, -0.04), (-0.05, -0.06)):
                 self._command({"gripper": "open"})
                 try:
                     self._set_joint("lift", max(self.config.handle_lift_floor - 0.02, grip_lift + dz))
-                    self._set_joint("reach", max(0.05, min(tip_cap, here + dr)))
+                    self._set_joint("reach", max(self.config.reach_min, min(tip_cap, here + dr)))
                 except (SkillFailed, OutOfReach):
                     continue
                 self._command({"gripper": "close"})
@@ -2603,14 +2705,23 @@ class SkillExecutor:
                 f"missed the handle of {plan['drawer']} at ({handle[0]:.2f}, {handle[1]:.2f}, {handle[2]:.2f}),"
                 f" gripper ({grip[0]:.2f}, {grip[1]:.2f})")
         job.log.append(f"grasped the handle of {plan['drawer']}")
-        start = self._state()["odometry"]
-        travel = plan['distance'] * plan['direction']
-        self._translate_to(start['x'] + travel * plan['axis'][0], start['y'] + travel * plan['axis'][1],
-                           plan["yaw"], self.config.drawer_speed)
-        end = self._state()["odometry"]
-        self._command({"gripper": "open"})
-        self._wait(self.config.handle_release_wait_s)
-        moved = (end["x"] - start["x"]) * plan["axis"][0] + (end["y"] - start["y"]) * plan["axis"][1]
+        if plan.get("pullReach") is not None:
+            # A fixed root pulls with the arm along its own line (``Esim._predict_drawer_in_place``).
+            g0 = self._gripper_xy()
+            self._ramp_joint("reach", float(plan["pullReach"]), plan["distance"] / self.config.drawer_speed)
+            g1 = self._gripper_xy()
+            self._command({"gripper": "open"})
+            self._wait(self.config.handle_release_wait_s)
+            moved = float((g1[0] - g0[0]) * plan["axis"][0] + (g1[1] - g0[1]) * plan["axis"][1])
+        else:
+            start = self._state()["odometry"]
+            travel = plan['distance'] * plan['direction']
+            self._translate_to(start['x'] + travel * plan['axis'][0], start['y'] + travel * plan['axis'][1],
+                               plan["yaw"], self.config.drawer_speed)
+            end = self._state()["odometry"]
+            self._command({"gripper": "open"})
+            self._wait(self.config.handle_release_wait_s)
+            moved = (end["x"] - start["x"]) * plan["axis"][0] + (end["y"] - start["y"]) * plan["axis"][1]
         if self._shift is not None:
             self._shift(plan["drawer"], [moved * plan["axis"][0], moved * plan["axis"][1], 0.0])
         verb = "opened" if plan["direction"] > 0 else "closed"

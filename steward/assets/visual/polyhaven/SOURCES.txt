@@ -1,0 +1,15 @@
+CC0 scans from Poly Haven (https://polyhaven.com), fitted to this scene's sizes.
+The assets themselves are CC0. Download used the public files API.
+
+wooden_table_02                  https://polyhaven.com/a/wooden_table_02
+dining_chair_02                  https://polyhaven.com/a/dining_chair_02
+modern_cabinet    modern_wooden_cabinet     https://polyhaven.com/a/modern_wooden_cabinet
+nightstand        painted_wooden_nightstand https://polyhaven.com/a/painted_wooden_nightstand
+wood_floor                                      https://polyhaven.com/a/wood_floor
+painted_plaster   painted_plaster_wall        https://polyhaven.com/a/painted_plaster_wall
+service_pistol                                  https://polyhaven.com/a/service_pistol
+  Body only: slide, frame, trigger and hammer. Loose magazine and cartridge parts are not in the mesh.
+  The chair is turned so its back sits on local -x, the same way the collision chair faces.
+
+Diffuse textures are the 1k photographs shipped with those models.
+Normal and roughness maps are not used: MuJoCo does not apply them.
