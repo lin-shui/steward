@@ -107,6 +107,10 @@ class EpisodePlan:
     up_cmd: list[str]
     task_file: Path
     harness_patch: str = ""  # home-level cordis.patch.yml written into the per-episode Harness copy
+    world_icl_overlay: str = ""
+    world_icl_guidance: dict | None = None
+    world_icl_version: int | None = None
+    world_icl_ids: list[str] = dataclasses.field(default_factory=list)
 
     def to_dict(self) -> dict:
         """JSON-ready plan with secret-looking environment values redacted."""
@@ -141,6 +145,9 @@ def plan(cfg: Config, round_dir: Path) -> list[EpisodePlan]:
         env = {"STEWARD_ASSEMBLY_PROFILE": "toy", "STEWARD_FASTEN_MODE": "seat", "STEWARD_NOSLIP": "5",
                "STEWARD_RECEIPT_LOG_DIR": str(ep_dir / "receipts"), "PYTHONUNBUFFERED": "1",
                **device_env(cfg, device), **m.env}
+        # Always explicit, so a disabled round is immune to inherited STEWARD_WORLD_ICL*.
+        env["STEWARD_WORLD_ICL"] = cfg.world_icl.ledger_env(cfg.world_icl.enabled)
+        env["STEWARD_WORLD_ICL_ACTIVATION"] = cfg.world_icl.activation_env(cfg.world_icl.enabled)
         unset = []
         if cfg.task.start_state_dir:
             env["STEWARD_START_STATE_DIR"] = str(cfg.task.start_state_dir)
@@ -232,7 +239,11 @@ class Episode:
         self.cfg, self.p, self.recorder, self.stop = cfg, p, recorder, stop
         self.meta: dict = {"seed": p.seed, "task": cfg.task.name, "device": p.device, "slot": p.slot,
                            "ports": p.ports, "startStateDir": str(cfg.task.start_state_dir or "") or None,
-                           "backend": cfg.machine.backend, "wallLimitS": cfg.machine.wall_minutes * 60}
+                           "backend": cfg.machine.backend, "wallLimitS": cfg.machine.wall_minutes * 60,
+                           "egoLedger": p.env_set.get("STEWARD_WORLD_ICL", "0")}
+        if p.world_icl_version is not None:
+            self.meta["worldIclVersion"] = p.world_icl_version
+            self.meta["worldIclIds"] = list(p.world_icl_ids)
         self.wca = f"http://127.0.0.1:{p.ports['wca']}"
 
     def save_meta(self, **update):
@@ -241,6 +252,9 @@ class Episode:
 
     def env(self) -> dict:
         env = dict(os.environ)
+        env.pop("STEWARD_WORLD_ICL_CONTEXT", None)  # only this episode's own overlay, never an inherited one
+        env.pop("STEWARD_WORLD_ICL_GUIDANCE", None)
+        env.pop("STEWARD_WORLD_ICL_ACTIVE_PARAMS", None)
         env.update(self.p.env_set)
         for key in self.p.env_unset:
             env.pop(key, None)
@@ -279,6 +293,14 @@ class Episode:
     def run(self):
         p = self.p
         (p.dir / "logs").mkdir(parents=True, exist_ok=True)
+        if p.world_icl_guidance is not None:
+            guidance_path = p.dir / "wicl_guidance.json"
+            guidance_path.write_text(json.dumps(p.world_icl_guidance, indent=1) + "\n", encoding="utf-8")
+            p.env_set["STEWARD_WORLD_ICL_GUIDANCE"] = str(guidance_path)
+        if p.world_icl_overlay:
+            overlay_path = p.dir / "wicl_context.md"
+            overlay_path.write_text(p.world_icl_overlay + "\n", encoding="utf-8")
+            p.env_set["STEWARD_WORLD_ICL_CONTEXT"] = str(overlay_path)
         self.save_meta(status="starting", startedAt=time.time())
         if self.cfg.run.isolate_harness:
             template = self.cfg.run.robot_harness_template
@@ -463,3 +485,6 @@ def execute(cfg: Config, plans: list[EpisodePlan], round_dir: Path) -> None:
             t.join()
     finally:
         signal.signal(signal.SIGTERM, previous)
+    if stop.is_set():
+        # Episodes are stopped and recorded; callers must not score/review/rehearse a cut round.
+        raise KeyboardInterrupt("round interrupted")

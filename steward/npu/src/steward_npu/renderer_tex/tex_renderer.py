@@ -108,6 +108,15 @@ def _scene_for(model, option):
     return export
 
 
+def clear_scene_cache():
+    """Release all exported World models and device scenes between independent previews."""
+    with _lock:
+        _loaded.clear()
+        _models.clear()
+        if _worker is not None and _worker.owner_pid == os.getpid() and _worker.alive():
+            _worker.request({"op": "clear"})
+
+
 def shutdown_worker():
     global _worker
     with _lock:

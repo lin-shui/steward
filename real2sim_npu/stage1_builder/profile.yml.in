@@ -1,0 +1,20 @@
+- id: llm-pi-ai
+  config:
+    providers:
+      dsfwd:
+        api: openai-completions
+        baseURL: $PROVIDER
+        apiKeyEnv: PROBE_FORWARD_TOKEN
+        compat: {thinkingFormat: deepseek, supportsDeveloperRole: false}
+        retryPolicy: {mode: normal, maxRetries: 2}
+        requestImagePixelBudget: 786432
+        models:
+          - {id: $MODEL, name: $MODEL, contextWindow: 1048576, maxTokens: 65536, input: [text, image], reasoningEfforts: {low: low, medium: medium, high: high}}
+- id: agent-default-model
+  config: {provider: dsfwd, model: $MODEL, reasoningEffort: medium}
+- insert:
+    - id: steward-tool-real2sim
+      name: "@steward/dsh-tool-real2sim"
+      config:
+        endpoint: $SERVICE
+        timeoutMs: 240000

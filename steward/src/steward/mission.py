@@ -242,6 +242,29 @@ def _safe_receipt(api: str, skill: str, params: dict, observe: dict, log: list) 
     return _predict_until_safe(api, skill, params)
 
 
+def _surface_id(summary: dict, obj: dict) -> str | None:
+    """Resolve a drawer overlap to the furniture top only for a load above that top."""
+    holder = obj["on"]
+    drawer = next((o for o in summary["objects"] if o["id"] == holder and o["category"] == "drawer"), None)
+    if drawer is None:
+        return holder
+    x, y, z = obj["position"]
+    for surface in summary["objects"]:
+        if surface["category"] not in ("cabinet", "sideboard"):
+            continue
+        sx, sy, sz = surface["position"]
+        width, depth, height = surface.get("extentM") or surface["sizeM"]
+        top = sz + height / 2
+        if not drawer["position"][2] < top <= z:
+            continue
+        yaw = math.radians(surface["yawDeg"])
+        c, s = math.cos(yaw), math.sin(yaw)
+        dx, dy = x - sx, y - sy
+        if abs(c * dx + s * dy) <= width / 2 and abs(c * dy - s * dx) <= depth / 2:
+            return surface["id"]
+    return holder
+
+
 def _move(api: str, obj: dict, support: dict, log: list, timeout_s: float) -> None:
     try:
         _approach_to_observe(api, obj, distance=0.9)  # look before moving: fresh look needs the distance
@@ -253,8 +276,9 @@ def _move(api: str, obj: dict, support: dict, log: list, timeout_s: float) -> No
     log.append({"step": "place", "on": support["id"], "risk": place["risk"], "spot": place["plan"]["spot"],
                 "message": _run(api, place, timeout_s)["message"]})
     simtime_sleep(api, 1.0)
-    placed = next((o for o in call("GET", f"{api}/ego/summary")["objects"] if o["id"] == obj["id"]), None)
-    if placed is None or placed["on"] != support["id"]:
+    summary = call("GET", f"{api}/ego/summary")
+    placed = next((o for o in summary["objects"] if o["id"] == obj["id"]), None)
+    if placed is None or _surface_id(summary, placed) != support["id"]:
         where = "lost" if placed is None else f"on {placed['on']} at {placed['position']}"
         raise MissionFailed(f"after placing, {obj['id']} is not on {support['id']} in the ego state ({where})")
 
@@ -325,7 +349,7 @@ def _recover(api: str, supports: tuple[str, ...], objects: tuple[str, ...], log:
         summary = call("GET", f"{api}/ego/summary")
         held = summary["self"].get("holding")
         if held is not None:
-            occupied = {o["on"] for o in summary["objects"] if o["on"] and o["id"] != held
+            occupied = {_surface_id(summary, o) for o in summary["objects"] if o["on"] and o["id"] != held
                         and any(o["categories"].get(c, 0.0) >= 0.25 for c in objects)}
             free = [s for s in (_find(summary, c) for c in supports) if s is not None and s["id"] not in occupied]
             if free:
@@ -354,13 +378,14 @@ def _shuttle_step(api: str, index: int, supports: tuple[str, ...], objects: tupl
         if missing:
             raise MissionFailed(f"step {index + 1}: cannot find {missing} in the ego state")
     support_cat = {v["id"]: cat for cat, v in found_supports.items()}
-    location = {cat: support_cat.get(obj["on"]) for cat, obj in found_objects.items()}
+    location = {cat: support_cat.get(_surface_id(summary, obj)) for cat, obj in found_objects.items()}
     for cat in [c for c, loc in location.items() if loc is None]:
         _approach_to_observe(api, found_objects[cat])
-        refreshed = _find(call("GET", f"{api}/ego/summary"), cat)
+        summary = call("GET", f"{api}/ego/summary")
+        refreshed = _find(summary, cat)
         if refreshed is not None:
             found_objects[cat] = refreshed
-            location[cat] = support_cat.get(refreshed["on"])
+            location[cat] = support_cat.get(_surface_id(summary, refreshed))
         log.append({"step": "observe-closer", "target": cat, "foundOn": location[cat]})
     occupied = {loc for loc in location.values() if loc is not None}
     choice = None

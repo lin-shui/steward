@@ -12,6 +12,7 @@ from steward.assembly_profile import enabled as _assembly_enabled
 
 
 import math
+import os
 if _assembly_enabled():
     from copy import deepcopy
 from dataclasses import dataclass
@@ -79,6 +80,7 @@ class GeometricMaskConfig:
     # and signed height along gravity from cloud percentile
     elevated_min_inlier_z_pct: float = 35.0  # plane mean cam-z above this pct of cloud
     seed: int = 0
+    fixed_base: bool = False
 
 
 def _backproject(depth: np.ndarray, fovy_deg: float, valid: np.ndarray):
@@ -294,6 +296,30 @@ def _voxel_components(pts: np.ndarray, cell: float, min_voxels: int, min_points:
     return comps
 
 
+def _elevation_ref(
+    h_ref: float,
+    planes: list,
+    up: np.ndarray,
+    *,
+    fixed_base: bool = False,
+) -> float:
+    """Compute the height reference a support plane must clear by 8 cm to count as raised.
+
+    On a fixed-base tabletop embodiment (``fixed_base=True``) when only a single dominant
+    horizontal plane is visible (``len(planes) == 1``), no lower floor plane is in view, so
+    lower the reference below that plane to keep tabletop objects resting on it.
+
+    Opt-in, ``STEWARD_TABLETOP_FILL_FIX=1``: with a second, lower horizontal plane in view,
+    the reference is at most 25 cm above the lowest plane."""
+    if fixed_base and len(planes) == 1:
+        plane_h = float(np.asarray(planes[0][1]) @ up)
+        return min(h_ref, plane_h - 0.15)
+    if os.environ.get("STEWARD_TABLETOP_FILL_FIX") != "1" or len(planes) < 2:
+        return h_ref
+    heights = [float(np.asarray(center) @ up) for _n, center, _inl in planes]
+    return min(h_ref, min(heights) + 0.25)
+
+
 if _assembly_enabled():
     class _DepthGeometry:
         """Lazy geometry shared only by consumers of one immutable depth frame.
@@ -369,6 +395,7 @@ if _assembly_enabled():
         *,
         min_pixels: int,
         max_pixels: int,
+        fixed_base: bool = False,
         _geometry: _DepthGeometry | None = None,
     ) -> list[tuple[int, int, int, int]]:
         """Image windows around compact clusters above a support that are smaller than ``max_pixels``.
@@ -390,6 +417,7 @@ if _assembly_enabled():
         geometry = _geometry or _DepthGeometry(depth, fovy_deg, up_cam)
         pts, ys, xs, up, planes, _rng_state = geometry.prepare(cfg, valid)
         h_ref = geometry.height_reference(cfg, valid)
+        h_ref = _elevation_ref(h_ref, planes, up, fixed_base=bool(fixed_base or cfg.fixed_base))
         found: list[tuple[int, tuple[int, int, int, int]]] = []
         claimed = np.zeros(len(pts), dtype=bool)
         for plane_index, (n, center, inl) in enumerate(planes):
@@ -431,6 +459,7 @@ else:
         *,
         min_pixels: int,
         max_pixels: int,
+        fixed_base: bool = False,
     ) -> list[tuple[int, int, int, int]]:
         """Image windows around compact clusters above a support that are smaller than ``max_pixels``.
 
@@ -460,6 +489,7 @@ else:
                 up = grav / np.linalg.norm(grav)
         h_along = pts @ up
         h_ref = float(np.percentile(h_along, cfg.elevated_min_inlier_z_pct))
+        h_ref = _elevation_ref(h_ref, planes, up, fixed_base=bool(fixed_base or cfg.fixed_base))
         found: list[tuple[int, tuple[int, int, int, int]]] = []
         claimed = np.zeros(len(pts), dtype=bool)
         for n, center, inl in planes:
@@ -511,6 +541,7 @@ if _assembly_enabled():
         up_cam: np.ndarray | None = None,
         supports_only: bool = False,
         *,
+        fixed_base: bool = False,
         _geometry: _DepthGeometry | None = None,
     ) -> np.ndarray:
         """Instance ids (H, W) uint8 of the depth clusters of one frame, 0 where there is none.
@@ -541,6 +572,7 @@ if _assembly_enabled():
 
         # height along gravity for elevation test
         h_ref = geometry.height_reference(cfg, valid)
+        h_ref = _elevation_ref(h_ref, planes, up, fixed_base=bool(fixed_base or cfg.fixed_base))
 
         for plane_index, (n, center, inl) in enumerate(planes):
             plane_h = float(center @ up)
@@ -569,6 +601,22 @@ if _assembly_enabled():
                     continue
                 if max(float(span_uv[0]), float(span_uv[1]), height) < cfg.above_min_extent_m:
                     continue
+                if (os.environ.get("STEWARD_TABLETOP_FILL_FIX") == "1"
+                        and max(float(span_uv[0]), float(span_uv[1])) > 0.30):
+                    # Opt-in, STEWARD_TABLETOP_FILL_FIX=1: a 4.5 cm cell joins a bowl
+                    # and the plate 2 cm beside it into one 0.4 m cluster; split only an oversized
+                    # cluster at 1.5 cm so a single bowl (0.16 m) is not cut across a grid line.
+                    parts = [cidx[sub] for sub in _uv_clusters(cuv, min(cfg.above_cluster_m, 0.015), cfg.above_min_points)
+                             if max(float((cuv[sub].max(0) - cuv[sub].min(0))[0]),
+                                    float((cuv[sub].max(0) - cuv[sub].min(0))[1]),
+                                    float(signed[local_ids[cidx[sub]]].max() - signed[local_ids[cidx[sub]]].min()))
+                             >= cfg.above_min_extent_m]
+                    if len(parts) >= 2:
+                        for sub in parts:
+                            sub_idx = local_ids[sub]
+                            instances.append(sub_idx)
+                            claimed[sub_idx] = True
+                        continue
                 instances.append(idx)
                 claimed[idx] = True
 
@@ -637,6 +685,8 @@ else:
         config: GeometricMaskConfig | None = None,
         up_cam: np.ndarray | None = None,
         supports_only: bool = False,
+        *,
+        fixed_base: bool = False,
     ) -> np.ndarray:
         """Instance ids (H, W) uint8 of the depth clusters of one frame, 0 where there is none.
 
@@ -674,6 +724,7 @@ else:
         # height along gravity for elevation test
         h_along = pts @ up
         h_ref = float(np.percentile(h_along, cfg.elevated_min_inlier_z_pct))
+        h_ref = _elevation_ref(h_ref, planes, up, fixed_base=bool(fixed_base or cfg.fixed_base))
 
         for n, center, inl in planes:
             plane_h = float(center @ up)
@@ -710,6 +761,22 @@ else:
                     continue
                 if max(float(span_uv[0]), float(span_uv[1]), height) < cfg.above_min_extent_m:
                     continue
+                if (os.environ.get("STEWARD_TABLETOP_FILL_FIX") == "1"
+                        and max(float(span_uv[0]), float(span_uv[1])) > 0.30):
+                    # Opt-in, STEWARD_TABLETOP_FILL_FIX=1: a 4.5 cm cell joins a bowl
+                    # and the plate 2 cm beside it into one 0.4 m cluster; split only an oversized
+                    # cluster at 1.5 cm so a single bowl (0.16 m) is not cut across a grid line.
+                    parts = [cidx[sub] for sub in _uv_clusters(cuv, min(cfg.above_cluster_m, 0.015), cfg.above_min_points)
+                             if max(float((cuv[sub].max(0) - cuv[sub].min(0))[0]),
+                                    float((cuv[sub].max(0) - cuv[sub].min(0))[1]),
+                                    float(signed[local_ids[cidx[sub]]].max() - signed[local_ids[cidx[sub]]].min()))
+                             >= cfg.above_min_extent_m]
+                    if len(parts) >= 2:
+                        for sub in parts:
+                            sub_idx = local_ids[sub]
+                            instances.append(sub_idx)
+                            claimed[sub_idx] = True
+                        continue
                 instances.append(idx)
                 claimed[idx] = True
 
@@ -773,7 +840,12 @@ else:
         return mask
 
 
-def replace_frame_mask(frame: dict, config: GeometricMaskConfig | None = None) -> dict:
+def replace_frame_mask(
+    frame: dict,
+    config: GeometricMaskConfig | None = None,
+    *,
+    fixed_base: bool = False,
+) -> dict:
     out = dict(frame)
-    out["mask"] = masks_from_depth(frame["depth"], float(frame["fovy"]), config)
+    out["mask"] = masks_from_depth(frame["depth"], float(frame["fovy"]), config, fixed_base=fixed_base)
     return out

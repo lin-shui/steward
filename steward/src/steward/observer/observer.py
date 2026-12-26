@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import threading
 from pathlib import Path
 
@@ -129,6 +131,27 @@ class Observer:
             "wallsMatched": len(matches) - len(obj_matches),
             "matches": {e["id"]: g["id"] for e, g, _ in matches},
         })
+        if os.environ.get("STEWARD_OBSERVER_GT_FIX") == "1":
+            # Observer-only diagnostic: record true object centres, match errors and the robot pose
+            # without sending them to the Ego.
+            record["gt"] = {g["id"]: [round(float(v), 3) for v in g["center"]] for g in gt
+                            if not g["env"] and max(float(g["size"][0]), float(g["size"][1])) < 0.6}
+            record["matchErr"] = {g["id"]: [e["id"], round(d, 3)] for e, g, d in obj_matches
+                                  if g["id"] in record["gt"]}
+            # The robot base and its gripper too, so a seated screw that leaves its hole can be told
+            # apart: contact (the hand passing by) from slow drift.
+            if robot_pose is not None:
+                record["gt"]["robot"] = [round(float(v), 3) for v in robot_pose["p"]]
+            try:
+                record["gt"]["gripper"] = [round(float(v), 3) for v in sim.grasp_point(robot_id)["p"]]
+            except Exception:  # noqa: BLE001 - diagnosis only; a robot without one sole gripper has none
+                # Robots with multiple grippers have a separate pinch point for each hand.
+                for link in ("L_link6", "R_link6"):
+                    try:
+                        record["gt"][f"gripper:{link}"] = [round(float(v), 3)
+                                                           for v in sim.grasp_point(robot_id, link)["p"]]
+                    except Exception:  # noqa: BLE001
+                        pass
         record.update(stack_drawer_metrics(ego, sim.world_state(), record["matches"]))
         anomalies = _anomalies(es_objs, {e["id"] for e, _, _ in matches}, gt, robot_pose, ego.get("stamp"))
         if anomalies:
@@ -250,8 +273,11 @@ def _anomalies(es_objs: list[dict], matched: set[str], gt: list[dict], robot_pos
     for ent in es_objs:
         if ent.get("role") == "environment":
             continue
-        centre, size, yaw = _box(ent)
         cat = ent["category"]["value"]
+        # RoboCasa numbers floor slabs and their backing, and exposes both as objects.
+        if cat in {"floor", "floor_backing"} or re.match(r"floor_\d+(?:_|$)", cat):
+            continue
+        centre, size, yaw = _box(ent)
         name = f"{NAMES_ZH.get(cat, cat)} {ent['id']}"
         footprint = max(size[0], size[1])
         if robot_pose is not None and _within(centre, size, yaw, robot_pose["p"], -0.05):

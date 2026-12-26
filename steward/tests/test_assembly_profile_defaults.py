@@ -42,10 +42,18 @@ from steward.ego.runtime import RuntimeConfig
 from steward.scene.fasteners import FastenConfig
 actual = dict(robot=steward_bot().to_dict(), cobot=cobot_magic().to_dict(), runtime=asdict(RuntimeConfig()), fasten=asdict(FastenConfig.from_env({})),
               sideboard=sideboard(drawer_width=0.5).to_dict())
+from pathlib import Path
+from steward import assets
+asset_root = Path(assets.__file__).resolve().parents[3] / 'assets'
+for link in actual['sideboard']['body']['links']:
+    for visual in link['geometry'].get('visual', []):
+        for key in ('ref', 'textureFile'):
+            if key in visual:
+                visual[key] = Path(visual[key]).relative_to(asset_root).as_posix()
 from types import SimpleNamespace
 def drive_trace(module):
     trace = []
-    ex = SimpleNamespace(config=module.MotionConfig())
+    ex = SimpleNamespace(config=module.MotionConfig(), _verify_screw_seat=None)
     for method in ('_dock', '_align_lateral', '_restore_planned_reach', '_ramp_joint', '_set_joint',
                    '_reach_out', '_wait', '_exit_long_reach', '_backoff'):
         setattr(ex, method, lambda *args, method=method: trace.append((method, args[1:] if method=='_dock' else args)))
@@ -59,6 +67,11 @@ print(json.dumps(dict(values=actual, drive_trace=drive_trace(skills))))
 '''
     actual = run(script)
     reference = upstream_reference()
+    # Capsule orientations computed from the link axes vary by one ulp across CPUs.
+    for link in reference['values']['cobot']['body']['links']:
+        for geom in link['geometry'].get('collision', []):
+            if geom.get('shape') == 'capsule':
+                geom['pose']['q'] = pytest.approx(geom['pose']['q'], abs=sys.float_info.epsilon, rel=0)
     assert actual['values'] == reference['values']
     assert actual['drive_trace'] == reference['drive_trace']
 
@@ -166,3 +179,13 @@ def test_harness_default_and_profile_match_reference_sources():
     assert actual == expected
     recorded = json.loads(Path(__file__).with_name('expected').joinpath('assembly-tool-surface.json').read_text())
     assert surface(ROOT / relative_tools, ROOT / relative_parser, STEWARD_ASSEMBLY_PROFILE='toy') == recorded
+
+
+def test_doro_call_budget_tracks_the_selected_profile():
+    script = """
+import json
+from steward.doro import DEFAULT_MAX_MODEL_CALLS, DoroTask
+print(json.dumps([DEFAULT_MAX_MODEL_CALLS, DoroTask.__dataclass_fields__['max_model_calls'].default]))
+"""
+    assert run(script) == [100, 100]
+    assert run(script, STEWARD_ASSEMBLY_PROFILE="toy") == [300, 300]

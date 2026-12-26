@@ -4,3 +4,20 @@ robocasa/sketchfab/
 robocasa/objaverse/
 robocasa/.*.extract_ok
 MANIFEST.json
+download.log
+
+# EmbodiedGen normalised objects (~11 GB MJCF+GS); catalog.json + SOURCES.txt stay tracked.
+# Restore: build_library.py --embodiedgen-only then rsync objects/eg_* into embodiedgen/objects/.
+embodiedgen/objects/
+
+# DISCOVERSE normalised objects (~0.5 GB with GS); catalog.json + SOURCES.txt stay tracked.
+discoverse/objects/
+
+# Full LIBERO arena / unused scene trees. Tracked kitchen furniture lives in libero/furniture/.
+libero/scenes/
+
+# Tool scratch
+tools/__pycache__/
+**/scaled-libero/
+renders/
+logs/

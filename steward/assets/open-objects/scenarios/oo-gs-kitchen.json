@@ -1,0 +1,114 @@
+{
+  "name": "oo-gs-kitchen",
+  "entities": [
+    {
+      "id": "w:room",
+      "asset": "kitchen-room",
+      "at": { "x": 0.0, "y": 0.0 }
+    },
+    {
+      "id": "w:counter-1",
+      "asset": "counter",
+      "at": { "x": 0.0, "y": 2.18 }
+    },
+    {
+      "id": "w:cabinet-1",
+      "asset": "drawer-cabinet",
+      "at": { "x": 2.70, "y": 0.6, "yaw": 3.1416 }
+    },
+    {
+      "id": "w:table-1",
+      "asset": "dining-table",
+      "at": { "x": 0.6, "y": -0.9 }
+    },
+    {
+      "id": "w:cup-1",
+      "asset": "ds-coffeecup",
+      "on": "w:counter-1",
+      "offset": [-0.55, 0.0]
+    },
+    {
+      "id": "w:bowl-1",
+      "asset": "ds-bowl",
+      "on": "w:counter-1",
+      "offset": [0.50, 0.02]
+    },
+    {
+      "id": "w:flower-bowl-1",
+      "asset": "ds-flower-bowl",
+      "on": "w:counter-1",
+      "offset": [-0.25, 0.05]
+    },
+    {
+      "id": "w:pot-1",
+      "asset": "eg-pot",
+      "on": "w:counter-1",
+      "offset": [0.15, 0.0]
+    },
+    {
+      "id": "w:plate-1",
+      "asset": "ds-plate",
+      "on": "w:table-1",
+      "offset": [-0.35, 0.12]
+    },
+    {
+      "id": "w:board-1",
+      "asset": "ds-wood",
+      "on": "w:table-1",
+      "offset": [0.32, -0.12]
+    },
+    {
+      "id": "w:kiwi-1",
+      "asset": "ds-kiwi",
+      "on": "w:table-1",
+      "offset": [0.05, 0.22]
+    },
+    {
+      "id": "w:jujube-1",
+      "asset": "ds-jujube",
+      "on": "w:table-1",
+      "offset": [-0.08, -0.22]
+    },
+    {
+      "id": "w:spoon-1",
+      "asset": "ds-spoon",
+      "on": "w:table-1",
+      "offset": [-0.18, 0.0]
+    },
+    {
+      "id": "w:box-1",
+      "asset": "ds-box",
+      "on": "w:cabinet-1",
+      "offset": [0.0, 0.0]
+    },
+    {
+      "id": "w:pawn-1",
+      "asset": "eg-pawn",
+      "on": "w:table-1",
+      "offset": [0.40, 0.08]
+    },
+    {
+      "id": "w:robot-1",
+      "asset": "steward-bot",
+      "at": { "x": -1.8, "y": -1.2, "yaw": 0.0 }
+    }
+  ],
+  "regions": [
+    {
+      "id": "kitchen",
+      "label": "kitchen",
+      "polygon": [[-3, -2.5], [3, -2.5], [3, 2.5], [-3, 2.5]]
+    }
+  ],
+  "scenario": {
+    "robots": ["w:robot-1"],
+    "task": "厨房里有杯子、碗、锅和餐桌上的盘子水果。用 3DGS hybrid 渲染道具外观。",
+    "phase": "phase0",
+    "view": {
+      "lookat": [0.2, 0.4, 0.85],
+      "distance": 5.5,
+      "azimuth": 140,
+      "elevation": -28
+    }
+  }
+}

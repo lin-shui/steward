@@ -70,7 +70,7 @@ steward batch --manifest docs/robot-test-scenarios/scene-splits.v1.json --splits
 | `test-pack-two-kits` | 交叉配套与整盘配送 | 每套杯碗搭配不同颜色。先把第一套连托盘送上高柜，再开始第二套并整盘送到矮桌。 |
 | `test-inspection-route` | RGB-D 巡检与异常取回 | 按顺序靠近四个工位，让主相机看到各工位指定目标。巡检完成后再取回误放的杯子、归盘并返回起点。 |
 | `test-table-cleanup` | 移杯、擦净桌面并复位 | 先暂存杯子，持布擦掉四处污渍，再依次归还抹布和杯子。高脚杯保持直立原位，全程避开接触。 |
-| `test-covered-stock-replenishment` | 开盖出货、补货并重新封盒 | 暂存盒盖，交付红碗，开抽屉取绿碗填补空位，随后关抽屉并盖回盒盖。蓝碗始终留在原位。 |
+| `test-covered-stock-replenishment` | 开盖出货、补货并重新封盒 | 将盒盖放稳在绿标桌任意位置并留至抽屉关闭，将红碗交付到红标盘中央，开抽屉取绿碗填补空位，随后关抽屉并盖回盒盖。蓝碗始终留在原位。 |
 | `test-lab-rack-picking` | 实验室货架按单配料 | 先把橙色方块送进红标接料盒，再抓取电路板。把电路板送到蓝标盘后返回开局位姿。 |
 | `test-lab-rack-sealed-packet` | 实验室货架取封袋并验收 | 从左箱前方看见封袋，再抓取整袋，沿接料盘长边平放，最后返回开局位姿。 |
 | `test-lab-rack-deep-retrieval` | 移开遮挡并从深箱取件 | 暂存盖板，观察并交付电路板，再复位盖板。红色封签留在原位且全程未被碰触。 |

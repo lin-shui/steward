@@ -18,6 +18,7 @@ if _assembly_enabled():
 
 import itertools
 import math
+import os
 import threading
 import time
 if _assembly_enabled():
@@ -31,6 +32,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from steward.math3d import wrap_angle
+from steward.ego.arm import pour_lift
 from steward.ego.motion_errors import OutOfReach, SkillFailed, SkillStopped
 from steward.ego.motion_policy import MotionPolicy, PlanarMotionPolicy
 
@@ -43,6 +45,9 @@ if TYPE_CHECKING:
 FIXED_ROOT_LOOK = ("no look: this robot's base is fixed and its cameras do not turn with the arm; "
                    "every view it has is already in the current observation")
 
+
+
+INSERT_HOVER_SETTLE_S = 3.0  # STEWARD_INSERT_REACH_FIRST_FIX: seconds of robot time to settle over the hole
 
 
 @dataclass
@@ -133,6 +138,8 @@ class MotionConfig:
         insert_release_wait_s: float = 0.75
         insert_clear_dz: float = 0.05
         """Metres to raise the gripper (still tip-down) after insert release before drawing back."""
+        insert_lift_clear_m: float = 0.12
+        """STEWARD_INSERT_LIFT_CLEAR_FIX: straight rise after an insert release (clears a 6.6 cm board screw)."""
     handle_release_wait_s: float = 0.08
     look_dwell_s: float = 0.6
     inspect_closed_drawers: bool = False
@@ -200,6 +207,9 @@ class Job:
     postcondition: dict | None = None
 
     def to_dict(self) -> dict:
+        identifiers = {"id": self.id, "skill": self.skill}
+        if self.skill != "work_block":
+            identifiers["receipt"] = self.receipt
         if _assembly_enabled():
             from steward.ego.preconditions import publish
             from steward.ego.phase_timing import snapshot
@@ -215,13 +225,13 @@ class Job:
                 postcondition = dict(postcondition)
                 if 'executed' in postcondition:
                     postcondition['actuatorSequenceExecuted'] = postcondition.pop('executed')
-            return public_json({"id": self.id, "skill": self.skill, "receipt": self.receipt, "state": self.state,
+            return public_json({**identifiers, "state": self.state,
                     "message": message, "started": self.started, "finished": self.finished, "log": self.log[-log_limit:],
                     "timing": getattr(self.log, "events", [])[-(4 if precision and hasattr(self, "phaseTiming") else log_limit):],
                     **({"phaseTiming": snapshot(self)} if hasattr(self, "phaseTiming") else {}),
                     **({"postcondition": postcondition} if postcondition is not None else {})})
         else:
-            return {"id": self.id, "skill": self.skill, "receipt": self.receipt, "state": self.state,
+            return {**identifiers, "state": self.state,
                     "message": self.message, "started": self.started, "finished": self.finished, "log": self.log[-20:],
                     "timing": getattr(self.log, "events", [])[-20:],
                     **({"posterior": self.posterior} if self.posterior else {}),
@@ -251,6 +261,8 @@ class _Stall:
 
 class SkillExecutor:
     """Runs at most one skill at a time in a worker thread."""
+
+    run_work_block: Callable[[Job, list[dict]], None] | None = None
 
     if _assembly_enabled():
         def __init__(self, command: Callable[[dict], None], state: Callable[[], dict], mark_held: Callable[[str], str],
@@ -448,6 +460,19 @@ class SkillExecutor:
             self.current: Job | None = None
             self._pulls: dict[str, dict] = {}  # drawer id -> the pull that left it open (:meth:`pull_of`)
 
+    # Capture under the skill's clock hold before waiters see a terminal state.
+    capture_after_motion: Callable[[Job], None] | None = None
+
+    def _publish_motion_result(self, job: Job, state: str) -> None:
+        if self.capture_after_motion is not None:
+            try:
+                self.capture_after_motion(job)
+            except Exception as exc:
+                detail = f"Post-action camera observation unavailable: {exc}"
+                job.message = f"{job.message}. {detail}"
+                job.log.append(detail)
+        job.state = state
+
     # ------------------------------------------------------------------ public
     def pull_of(self, drawer_id: str) -> dict:
         """The pull that left ``drawer_id`` open, as close parameters, or ``{}`` when the robot has
@@ -501,15 +526,15 @@ class SkillExecutor:
             from steward.ego.base_command_ledger import invalidate
             invalidate(self, 'executor_cancel_or_reset')
 
-    def stop(self) -> dict:
+    def stop(self, *, hold_base: bool = True) -> dict:
         self._stop.set()
         running = self.current if self.current and self.current.state == "running" else None
         if running is not None and self._clock is not None:
             # A skill waiting on a paused world clock ends now instead of when the world resumes.
             self._release_clock(f"skill/{running.id}")
-        st = self._state()
-        o = st["odometry"]
-        self._command({"base": [o["x"], o["y"], o["yaw"]]})
+        if hold_base:
+            o = self._state()["odometry"]
+            self._command({"base": [o["x"], o["y"], o["yaw"]]})
         return {"stopped": running.id if running else None}
 
     def wait(self, job_id: str, timeout: float) -> Job:
@@ -575,6 +600,7 @@ class SkillExecutor:
                 append(job, receipt, wall_started)
                 self._observation_thread = None
         else:
+            state = "failed"
             homing = False
             self._stamp_watchdog = (None, time.monotonic())
             self._job_deadline = time.monotonic() + 14400
@@ -590,6 +616,8 @@ class SkillExecutor:
                     raise SkillStopped()
                 self._gentle = bool(plan.get("gentle"))
                 if skill == "look_around":
+                    if plan.get("turnBlocked") is not None or plan.get("unbookedHold"):
+                        self._look_clear(job, plan)
                     self._look = True
                     try:
                         self._look_around(job)
@@ -599,6 +627,8 @@ class SkillExecutor:
                     self._fasten(job, plan)
                 elif skill == "assemble_onto" and self._assemble_onto is not None:
                     self._assemble_onto(job, plan)
+                elif skill == "work_block" and self.run_work_block is not None:
+                    self.run_work_block(job, plan["actions"])
                 elif skill == "navigate":
                     self._drive(job, plan["path"], plan["yaw"])
                 elif skill == "pick":
@@ -627,28 +657,29 @@ class SkillExecutor:
                     self._insert_screw_into_hole(job, plan)
                 else:
                     raise SkillFailed(f"unknown skill {skill}")
-                if self._home_empty is not None:
+                if skill != "work_block" and self._home_empty is not None:
                     homing = True
                     if self._home_empty(self._tick):
                         self._setpoints.clear()
                         job.log.append("both empty arms returned to zero")
-                job.state, job.message = "succeeded", job.message or f"{skill} completed"
+                state, job.message = "succeeded", job.message or f"{skill} completed"
             except SkillStopped:
-                job.state, job.message = "stopped", "stopped on request"
+                state, job.message = "stopped", "stopped on request"
             except SkillFailed as exc:
-                job.state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {exc}"
+                state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {exc}"
                                                     if homing else str(exc))
                 if not homing and self._arm_engaged:
                     self._safe_retract()
             except Exception as exc:  # noqa: BLE001 - surfaced to the caller through the job record
                 detail = f"{type(exc).__name__}: {exc}"
-                job.state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {detail}"
+                state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {detail}"
                                                     if homing else detail)
                 if self._on_error is not None:
                     self._on_error(f"技能 {skill}（{job.id}）出现未预料的异常：{type(exc).__name__}: {exc}")
                 if not homing and self._arm_engaged:
                     self._safe_retract()
             finally:
+                self._publish_motion_result(job, state)
                 job.finished = self._state()["stamp"]
                 if self._clock is not None:
                     self._release_clock(f"skill/{job.id}")
@@ -660,6 +691,7 @@ class SkillExecutor:
             if skill == 'look_around' and '_lookDeadline' in receipt.get('plan', {}):
                 from steward.ego.look_timeout import run
                 return run(self, job, receipt)
+            state = "failed"
             homing = False
             self._stamp_watchdog = (None, time.monotonic())
             self._job_deadline = ab.watchdog(self, 14400)
@@ -675,6 +707,8 @@ class SkillExecutor:
                     raise SkillStopped()
                 self._gentle = bool(plan.get("gentle"))
                 if skill == "look_around":
+                    if plan.get("turnBlocked") is not None or plan.get("unbookedHold"):
+                        self._look_clear(job, plan)
                     self._look = True
                     try:
                         self._look_around(job)
@@ -684,6 +718,8 @@ class SkillExecutor:
                     self._fasten(job, plan)
                 elif skill == "assemble_onto" and self._assemble_onto is not None:
                     self._assemble_onto(job, plan)
+                elif skill == "work_block" and self.run_work_block is not None:
+                    self.run_work_block(job, plan["actions"])
                 elif skill == "navigate":
                     self._drive(job, plan["path"], plan["yaw"])
                 elif skill == "pick":
@@ -702,23 +738,23 @@ class SkillExecutor:
                     self._wipe(job, plan)
                 else:
                     raise SkillFailed(f"unknown skill {skill}")
-                if self._home_empty is not None and skill != 'complete_assembly':
+                if self._home_empty is not None and skill not in ('complete_assembly', 'work_block'):
                     homing = True
                     with observation_scope(self, skill, transport=True):
                         if self._home_empty(self._tick):
                             self._setpoints.clear()
                             job.log.append("both empty arms returned to zero")
-                job.state, job.message = "succeeded", job.message or f"{skill} completed"
+                state, job.message = "succeeded", job.message or f"{skill} completed"
             except SkillStopped:
-                job.state, job.message = "stopped", "stopped on request"
+                state, job.message = "stopped", "stopped on request"
             except SkillFailed as exc:
-                job.state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {exc}"
+                state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {exc}"
                                                     if homing else str(exc))
                 if not homing and self._arm_engaged:
                     self._safe_retract()
             except Exception as exc:  # noqa: BLE001 - surfaced to the caller through the job record
                 detail = f"{type(exc).__name__}: {exc}"
-                job.state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {detail}"
+                state, job.message = "failed", (f"{job.message or skill + ' completed'}; homing failed: {detail}"
                                                     if homing else detail)
                 if self._on_error is not None:
                     self._on_error(f"技能 {skill}（{job.id}）出现未预料的异常：{type(exc).__name__}: {exc}")
@@ -726,6 +762,7 @@ class SkillExecutor:
                     self._safe_retract()
             finally:
                 observe_decision(self, 'action_end', skill)
+                self._publish_motion_result(job, state)
                 job.finished = self._state()["stamp"]
                 if self._clock is not None:
                     self._release_clock(f"skill/{job.id}")
@@ -1189,7 +1226,239 @@ class SkillExecutor:
                 self._set_joint('reach', self._reach_to(xy))
                 self._set_joint('lift', lift)
                 return
+        over = plan.get("approachLift")
+        reach_first = (bool(plan.get("insert")) and os.environ.get("STEWARD_INSERT_REACH_FIRST_FIX") == "1"
+                       and not (over is not None and over > lift))
+        if reach_first:
+            # Reaching sideways at seat height can push the board. Settle over the hole before descending.
+            self._reach_out(xy, plan.get("wristPitch"))
+            self._wait(INSERT_HOVER_SETTLE_S)
+            for attempt in range(9):
+                try:
+                    self._set_joint("lift", lift)
+                    break
+                except OutOfReach:
+                    if attempt == 8:
+                        raise
+                    pitch_now = float(self._state()["joints"].get("wrist_pitch", 0.0))
+                    if abs(pitch_now) >= self.config.joint_tol:
+                        td_cap = self.config.tool_down_reach_mid
+                        reach_now = float(self._state()["joints"].get("reach", 0.0))
+                        if reach_now > td_cap:
+                            try:
+                                self._set_joint("reach", td_cap, ramp=False)
+                            except OutOfReach:
+                                pass
+                        self._set_joint("wrist_pitch", max(0.0, abs(pitch_now) - 0.2) * (1.0 if pitch_now >= 0 else -1.0))
+                        continue
+                    lift = min(1.28, lift + 0.03)
+                    o = self._state()["odometry"]
+                    back = (-math.cos(o["yaw"]), -math.sin(o["yaw"]))
+                    self._translate_to(o["x"] + 0.04 * back[0], o["y"] + 0.04 * back[1], o["yaw"])
+                    try:
+                        td_cap = self.config.tool_down_reach_mid
+                        self._set_joint("reach", max(self.config.reach_min, min(td_cap, self._reach_to(xy))), ramp=False)
+                    except OutOfReach:
+                        pass
+            return
         self.motion_policy.approach(self, plan, xy, lift)
+
+    HIGH_CLOSE_M = 0.035  # STEWARD_HIGH_CLOSE_FIX: a pinch this far over a small part's centre closed on air
+    BOARD_GRIP_PAD_M = 0.02  # STEWARD_BOARD_GRIP_FIX: a pinch this near a board's footprint counts as over it
+    BOARD_GRIP_UNDER_M = 0.002  # ... and this far under the board's top as closing on the board itself
+
+    def _board_grip(self, job: Job, plan: dict, n: int) -> bool:
+        """Skip a close when the pinch point lies over a board at its top rather than on the target
+        part."""
+        import sys
+        st = self._state()
+        lift = (st.get("joints") or {}).get("lift")
+        if lift is None:
+            return False
+        g = self._gripper_xy()
+        for box in plan["boardBoxes"]:
+            dx, dy = float(g[0]) - box["cx"], float(g[1]) - box["cy"]
+            c, s = math.cos(-box["yaw"]), math.sin(-box["yaw"])
+            lx, ly = abs(c * dx - s * dy), abs(s * dx + c * dy)
+            pad = self.BOARD_GRIP_PAD_M
+            if lx <= box["hx"] + pad and ly <= box["hy"] + pad and float(lift) < box["top"] - self.BOARD_GRIP_UNDER_M:
+                text = (f"[BOARD_GRIP] skipped probe {n} for {plan['target']}: the pinch at ({g[0]:.3f}, {g[1]:.3f}, "
+                        f"{float(lift):.3f}) would close on board {box['id']} (top {box['top']:.3f} m, "
+                        f"{max(lx - box['hx'], ly - box['hy']) * 100:+.1f} cm from its edge)")
+                job.log.append(text)
+                print(text, file=sys.stderr, flush=True)
+                return True
+        return False
+
+    def _release_lost_grasp(self, job: Job, plan: dict, why: str) -> None:
+        """Open an unbooked grasp and fail the pick. Report the release even if the arm cannot
+        withdraw."""
+        import sys
+        self._command({"gripper": "open"})
+        self._wait(0.2)
+        notes = []
+        for name, step in (("withdraw", lambda: self._withdraw(plan)), ("untilt", self._untilt),
+                           ("back off", lambda: self._backoff(plan))):
+            try:
+                step()
+            except SkillFailed as exc:
+                notes.append(f"{name} failed: {exc}")
+        text = f"[LOST_GRASP] {why}; the gripper reported a hold: released it where it closed"
+        job.log.append(text + ("" if not notes else f" ({'; '.join(notes)})"))
+        print(text + ("" if not notes else f" ({'; '.join(notes)})"), file=sys.stderr, flush=True)
+        raise SkillFailed(f"{why}; the gripper had closed on something: released it where it lay")
+
+    def _high_close_guard(self, job: Job, plan: dict) -> None:
+        """Retry a high close nearer the screw, or release it if the pinch remains too high. Only log the
+        height over a screw board."""
+        import sys
+        st = self._state()
+        seen = (st.get("entities") or {}).get(plan["target"])
+        lift = (st.get("joints") or {}).get("lift")
+        if not seen or not seen.get("p") or lift is None:
+            return
+        z, lift = float(seen["p"][2]), float(lift)
+        over = lift - z
+        act = plan.get("highCloseGuard") == "act"
+        print(f"[HIGH_CLOSE] {plan['target']} closed with the pinch {over * 100:+.1f} cm over its centre (lift "
+              f"{lift:.3f} m, estimate {z:.3f} m, planned lift {float(plan.get('lift', lift)):.3f} m, graspDz "
+              f"{float(plan.get('graspDz', 0.0)):.3f} m, {'guarded' if act else 'logged only'})", file=sys.stderr, flush=True)
+        if not act or over <= self.HIGH_CLOSE_M:
+            return
+        self._command({"gripper": "open"})
+        self._wait(self.config.grasp_wait_s)
+        reached = None
+        for target in (z, z + over / 4, z + over / 2):
+            if target - z > self.HIGH_CLOSE_M:
+                break
+            try:
+                self._set_joint("lift", target)
+            except SkillFailed:  # OutOfReach included: the arm cannot go that low here
+                continue
+            reached = target
+            break
+        why = "the arm cannot go lower here"
+        if reached is not None:
+            self._command({"gripper": "close"})
+            self._wait(self.config.grasp_wait_s)
+            if self._state()["gripper"]["holding"]:
+                text = (f"[HIGH_CLOSE] {plan['target']}: opened, lowered the pinch {(lift - reached) * 100:.1f} cm to "
+                        f"{reached:.3f} m and closed again")
+                job.log.append(text)
+                print(text, file=sys.stderr, flush=True)
+                return
+            self._command({"gripper": "open"})
+            self._wait(0.2)
+            why = f"lowered {(lift - reached) * 100:.1f} cm to it, the hand closed on nothing"
+        notes = []
+        for name, step in (("withdraw", lambda: self._withdraw(plan)), ("untilt", self._untilt),
+                           ("back off", lambda: self._backoff(plan))):
+            try:
+                step()
+            except SkillFailed as exc:
+                notes.append(f"{name} failed: {exc}")
+        text = f"[HIGH_CLOSE] {plan['target']}: closed {over * 100:.1f} cm over it; {why}; released it"
+        job.log.append(text + ("" if not notes else f" ({'; '.join(notes)})"))
+        print(text, file=sys.stderr, flush=True)
+        raise SkillFailed(f"the hand closed {over * 100:.1f} cm above {plan['target']} ({why}); released it where it lay")
+
+    def _look_clear(self, job: Job, plan: dict) -> None:
+        """Release an unbooked load on an extended arm and move clear of furniture before turning."""
+        import sys
+        st = self._state()
+        if st.get("posed") is False:
+            return
+        if plan.get("unbookedHold"):
+            reach = float((st.get("joints") or {}).get("reach", 0.0))
+            if reach > self.config.retract_reach + 0.05:
+                self._command({"gripper": "open"})
+                self._wait(0.2)
+                note = ""
+                try:
+                    self._withdraw({})
+                    self._untilt()
+                except SkillFailed as exc:
+                    note = f" (drawing the arm back failed: {exc})"
+                text = (f"[LOST_GRASP] look-around: the gripper held something the belief books nowhere, arm "
+                        f"{reach:.2f} m out; released it and drew the arm back{note}")
+            else:
+                text = ("[LOST_GRASP] look-around: the gripper holds something the belief books nowhere; arm "
+                        f"retracted ({reach:.2f} m), left as it is")
+            job.log.append(text)
+            print(text, file=sys.stderr, flush=True)
+        if plan.get("turnBlocked") is None:
+            return
+        spot = plan.get("clearTo")
+        if spot is None:
+            text = f"[LOOK_CLEAR] turning here sweeps {plan['turnBlocked']}; no straight way clear of it, looking anyway"
+        else:
+            o = self._state()["odometry"]
+            try:
+                self._translate_to(float(spot[0]), float(spot[1]), o["yaw"])
+                text = (f"[LOOK_CLEAR] turning at ({o['x']:.2f}, {o['y']:.2f}) sweeps {plan['turnBlocked']}; moved "
+                        f"{float(plan.get('moveM') or 0.0):.2f} m to ({float(spot[0]):.2f}, {float(spot[1]):.2f}) first")
+            except SkillFailed as exc:
+                text = f"[LOOK_CLEAR] turning here sweeps {plan['turnBlocked']}; the move clear of it failed ({exc}), looking anyway"
+        job.log.append(text)
+        print(text, file=sys.stderr, flush=True)
+
+    def _lower_to_insert_release(self, job: Job, plan: dict) -> None:
+        """``_reach_out`` raises a tool-down reach into the
+        0.85 m safe band and nothing lowers it again, so a tip-down screw insert planned at ~0.81 m
+        was released 6-7 cm above the hole and fell onto the boss rim. Step back down to the planned
+        lift; if the arm cannot hold it there, take the lowest of a few heights in between."""
+        want = float(plan["lift"])
+        now = float(self._state()["joints"].get("lift", want))
+        if now <= want + self.config.joint_tol:
+            return
+        for target in [want + (now - want) * k / 4 for k in range(4)]:
+            try:
+                self._set_joint("lift", target)
+            except OutOfReach:
+                continue
+            job.log.append(f"[INSERT_RELEASE_FIX] lowered insert release lift {now:.3f} -> {target:.3f} m "
+                           f"(planned {want:.3f})")
+            return
+        try:
+            self._set_joint("lift", now)
+        except (OutOfReach, SkillFailed):
+            pass
+        job.log.append(f"[INSERT_RELEASE_FIX] could not lower insert release below {now:.3f} m "
+                       f"(planned {want:.3f})")
+
+    def _stow_after_insert(self, job: Job, plan: dict) -> None:
+        """Draw back after the insert. When exit clearance is enabled, back off before lowering to stow
+        height."""
+        self._exit_long_reach(plan)
+        clear_first = os.environ.get("STEWARD_INSERT_EXIT_CLEAR_FIX") == "1"
+        if clear_first:
+            self._backoff(plan)
+            job.log.append("[INSERT_EXIT_CLEAR] backed off before lowering to stow height")
+        self._set_joint("lift", self.config.stow_lift)
+        if "wristYaw" in plan:
+            self._set_joint("wrist_yaw", 0.0)
+        if not clear_first:
+            self._backoff(plan)
+
+    def _rise_clear_of_insert(self, job: Job) -> float:
+        """Raise the open fingers straight above the screw before drawing back. Return the highest
+        reachable rise in metres."""
+        start = float(self._state()["joints"].get("lift", 0.0))
+        speed = max(self.config.gentle_lift_speed, 0.05)
+        best = 0.0
+        for dz in (self.config.insert_lift_clear_m, 0.09, 0.07, self.config.insert_clear_dz):
+            if dz <= best + 1e-3:
+                break
+            try:
+                self._ramp_joint("lift", start + dz, dz / speed)
+            except (SkillFailed, OutOfReach):
+                pass
+            best = max(best, float(self._state()["joints"].get("lift", start)) - start)
+            if best >= dz - self.config.joint_tol:
+                break
+        self._wait(0.3)
+        job.log.append(f"[INSERT_LIFT_CLEAR] rose {best:.3f} m straight up from {start:.3f} m before drawing back")
+        return best
 
     def _creep_to(self, xy: list[float], capture: float, reach_cap: float | None = None) -> None:
         self.motion_policy.creep(self, xy, capture, reach_cap)
@@ -1420,6 +1689,11 @@ class SkillExecutor:
             # Centre on the mate, with a short capture slack for dock error.
             slack = 0.02
             return abs(lx) <= box["hx"] + slack and abs(ly) <= box["hy"] + slack
+        if plan.get("edgeKeep") is not None:
+            # With edgeKeep only the load centre must stay
+            # edgeKeep inside the support (1 cm dock slack); the load and the gripper may overhang.
+            keep = max(0.0, float(plan["edgeKeep"]) - 0.01)
+            return abs(lx) <= box["hx"] - keep and abs(ly) <= box["hy"] - keep
         margin = plan.get("heldHalf", 0.05) * 0.6
         if abs(lx) > box["hx"] - margin or abs(ly) > box["hy"] - margin:
             return False
@@ -1595,6 +1869,10 @@ class SkillExecutor:
             "handle": [float(handle[0]) + opened * float(axis[0]), float(handle[1]) + opened * float(axis[1]),
                        float(handle[2])],
             "axis": [float(axis[0]), float(axis[1])], "distance": abs(opened)}
+        released = plan.get("releasedAt")
+        if released is not None:
+            # A grasp probe can find the handle away from its planned position.
+            self._pulls[plan["drawer"]]["handle"][:2] = [float(released[0]), float(released[1])]
 
     def _close(self, job: Job, plan: dict) -> None:
         """The ``close`` skill: push the drawer back and bring its contents with it.
@@ -1672,6 +1950,119 @@ class SkillExecutor:
                 self._pin(tid, False)
             self._pin(drawer_id, False)
 
+    @staticmethod
+    def _z_extent(ent) -> tuple[float, float]:
+        """World z range of a single-link entity's collision box, rotated by its pose."""
+        from steward.math3d import matrix_from_quat as _mq
+        size = np.asarray(ent.rigid.links[0].geometry["collision"][0]["size"], float)
+        rot = _mq(ent.pose.value["q"])
+        half = 0.5 * float(np.abs(rot[2]) @ size)
+        z = float(ent.pose.value["p"][2])
+        return z - half, z + half
+
+    def _carried_body_probe(self, job: Job, plan: dict) -> None:
+        """Opt-in, STEWARD_CARRIED_BODY_FIX=1: right after the close,
+        raise 12 cm and watch the holed bodies the target rests on or lies over. A part welded to a body
+        (whatever the weld proxy said) lifts that body; then lower it back, release, remember the
+        target as fastened to it, and fail instead of carrying the whole assembly away."""
+        rt = getattr(self._verify_screw_seat, "__self__", None)
+        if rt is None or not hasattr(rt, "estimator") or not hasattr(rt, "esim"):
+            return
+        from steward.ego.planner import entity_box
+        target = plan["target"]
+        try:
+            es = rt.ego_state()
+            tgt = es.find(target)
+            tp = np.asarray(tgt.pose.value["p"], float) if tgt is not None else None
+            bodies = []
+            for ent in es.entities if tp is not None else []:
+                if ent.id == target or ent.category.value == "toy_screw" or not rt.esim._screw_holes(ent):
+                    continue
+                box, _bottom, _top = entity_box(ent)
+                _tbox = entity_box(tgt)[0]
+                _tgt_area = _tbox.hx * _tbox.hy
+                if box.hx * box.hy < 0.8 * _tgt_area:
+                    continue  # the target's own part (a wheel under a car body), not a body under it
+                c, s_ = math.cos(-box.yaw), math.sin(-box.yaw)
+                dx, dy = tp[0] - box.cx, tp[1] - box.cy
+                over = abs(c * dx - s_ * dy) <= box.hx + 0.01 and abs(s_ * dx + c * dy) <= box.hy + 0.01
+                _rests_on = float(tp[2]) >= self._z_extent(ent)[1] - 0.015
+                if (over or ent.id == plan.get("support")) and _rests_on:
+                    bodies.append(ent)
+        except Exception as exc:  # noqa: BLE001
+            job.log.append(f"[CARRIED_BODY_FIX] no probe: {exc}")
+            return
+        if not bodies:
+            return
+        def _probe_z(t, since=None):
+            raw = getattr(t, "raw_det", None) or {}
+            if raw.get("pos") is not None and (since is None or float(raw.get("stamp", -1.0)) >= since):
+                return float(raw["pos"][2]), "raw"
+            if since is None or t.last_seen >= since:
+                return float(t.pos[2]), "track"
+            return None, None
+
+        with rt._lock:
+            est = rt.estimator
+            before = {}
+            for b in bodies:
+                t = est.tracks.get(b.id)
+                if t is not None:
+                    before[b.id] = (np.asarray(t.pos, float).copy(), _probe_z(t)[0], t.category)
+        if not before:
+            return
+        lift0 = float(self._state()["joints"].get("lift", plan.get("lift", 0.0)))
+        raise_m = float(os.environ.get("CARRIED_PROBE_RAISE_M", "0.12"))
+        self._set_joint("lift", lift0 + raise_m)
+        with rt._lock:
+            t_up = float(rt.estimator.stamp)
+        self._wait(1.0)
+        rose, seen = None, []
+        with rt._lock:
+            for bid, (p0, z0, cat) in before.items():
+                cands = [rt.estimator.tracks.get(bid)] + [
+                    t for t in rt.estimator.tracks.values()
+                    if t.id != bid and t.first_seen >= t_up - 0.05 and t.category == cat
+                    and float(np.hypot(*(np.asarray(t.pos[:2], float) - p0[:2]))) <= 0.25]
+                best = None
+                for t in cands:
+                    if t is None or t.held:
+                        continue
+                    z1, how = _probe_z(t, t_up)
+                    if z1 is None:
+                        continue
+                    dz = z1 - z0
+                    if best is None or dz > best[0]:
+                        best = (dz, t.id, how)
+                seen.append(f"{bid} " + ("no fresh view" if best is None
+                                         else f"dz {best[0] * 1000:+.0f} mm ({best[2]} {best[1]})"))
+                if best is not None and best[0] >= 0.6 * raise_m and (rose is None or best[0] > rose[1]):
+                    rose = (bid, best[0], best[1])
+        job.log.append(f"[CARRIED_BODY_FIX] raised {target} {raise_m * 100:.0f} cm: {'; '.join(seen)}"
+                       + (f" -> {rose[0]} rose with it" if rose else ""))
+        if rose is None:
+            return
+        try:
+            self._set_joint("lift", lift0)
+        finally:
+            self._command({"gripper": "open"})
+            self._wait(0.3)
+        with rt._lock:
+            fixed = getattr(rt.estimator, "fastened_to", None)
+            if fixed is None:
+                fixed = rt.estimator.fastened_to = {}
+            fixed[target] = rose[0]
+            if os.environ.get("STEWARD_STACK_TOP_FASTENED_FIX") == "1":
+                rt.esim.fastened_parts = set(getattr(rt.esim, "fastened_parts", None) or ()) | {target}
+        try:
+            self._withdraw(plan)
+            self._untilt()
+            self._backoff(plan)
+        except (SkillFailed, OutOfReach) as exc:
+            job.log.append(f"exit after probe: {exc}")
+        raise SkillFailed(f"[CARRIED_BODY_FIX] lifting {target} lifted {rose[0]} by {rose[1] * 1000:.0f} mm: "
+                          f"{target} is fastened to {rose[0]} (not loose); set it back and released it")
+
     if _assembly_enabled():
         @timed("pick")
         @observation_action('pick')
@@ -1740,15 +2131,20 @@ class SkillExecutor:
         def aimed(entity: dict) -> dict:
             return {"p": [entity["p"][0] + ox, entity["p"][1] + oy, entity["p"][2] + dz]}
 
+        if plan.get("piperRim"):
+            target = {"p": list(plan["targetP"])}
         target = aimed(target)
         self._align_lateral(target["p"][:2])
         # Match the planned dock reach before the arm moves. A long live reach (base stopped short)
         # asks 0.55 m at the close height with approach tilt — no USD IK (needs ~0.70 m+ at that pitch).
-        if float(plan.get("wristPitch") or 0.0) > 0.2 or float(plan.get("closePitch") or 0.0) > 0.2:
+        tilted = float(plan.get("wristPitch") or 0.0) > 0.2 or float(plan.get("closePitch") or 0.0) > 0.2
+        # A refined lid position can put the near edge inside the arm's minimum reach.
+        if tilted or plan.get("piperFlatEdge"):
             self._restore_planned_reach(plan, target["p"][:2])
+        if tilted:
             # Hard cap: deep-drawer approaches were sized ≤0.50 m; never extend past that while tilted. A fixed root
             # cannot shorten its reach by moving: its tilted reach is the one the plan checked on the arm's table.
-            for _ in range(0 if self.config.fixed_root else 8):
+            for _ in range(0 if self.config.fixed_root or plan.get("piperRim") else 8):
                 if self._reach_to(target["p"][:2]) <= 0.50:
                     break
                 o = self._state()["odometry"]
@@ -1769,11 +2165,20 @@ class SkillExecutor:
                 and close_pitch >= 0.15):
             pick_lift = max(pick_lift, min(float(plan["approachLift"]), float(plan.get("lift", pick_lift) + 0.12)))
         self._reach_over(plan, target["p"][:2], pick_lift)
+        if (os.environ.get("STEWARD_PICK_LOWER_FIX") == "1" and plan.get("approachLift") is None
+                and abs(float(plan.get("wristPitch") or 0.0)) < 0.15):
+            # _reach_out left the hand in the 0.85 m band.
+            self._lower_to_insert_release(job, {"lift": pick_lift})
         self._wait(self.config.settle_s)
         if _assembly_enabled():
             supply_check = getattr(self, '_supply_pregrasp_before_pick', None)
             if supply_check is not None:
                 supply_check(plan)
+        if plan.get("piperRim"):
+            # A shallow pitch limits the pour angle. The normal reach tolerance is wider than the rim.
+            self._set_joint("wrist_pitch", plan["wristPitch"], tol=0.02, ramp=False)
+            self._set_joint("reach", self._reach_to(target["p"][:2]), tol=self.config.release_joint_tol, ramp=False)
+            self._wait(self.config.grasp_wait_s)
         miss = float(np.linalg.norm(self._gripper_xy() - np.array(target["p"][:2])))
         # Tool-down drawer closes creep under a short reach cap; allow a centimetre more than the
         # plan's capture so TCP settle noise does not refuse a grasp that probes would find.
@@ -1831,6 +2236,17 @@ class SkillExecutor:
                 heading = np.array([math.cos(o["yaw"]), math.sin(o["yaw"])])
                 left = np.array([-heading[1], heading[0]])
                 goal = np.array(latest["p"][:2]) + forward * heading + sideways * left
+                if n and os.environ.get("STEWARD_PICK_LOWER_FIX") == "1":
+                    # Never feel for the target on a neighbour.
+                    own = float(np.linalg.norm(goal - np.array(latest["p"][:2])))
+                    ents = self._state().get("entities") or {}
+                    other = min(((float(np.linalg.norm(goal - np.array(e["p"][:2]))), eid) for eid, e in ents.items()
+                                 if eid not in (plan.get("target"), plan.get("support")) and e and e.get("p")),
+                                default=None)
+                    if other is not None and other[0] < min(own, 0.05):
+                        job.log.append(f"[PICK_LOWER_FIX] skipped probe {n}: {other[1]} lies {other[0] * 100:.1f} cm "
+                                       f"from it, nearer than {plan['target']}")
+                        continue
                 if n:
                     self._command({"gripper": "open"})
                     self._wait(self.config.grasp_wait_s)
@@ -1870,6 +2286,8 @@ class SkillExecutor:
                     except (OutOfReach, SkillFailed) as e:
                         job.log.append(f"skipped probe {n}: {e}")
                         continue
+                if plan.get("boardBoxes") and self._board_grip(job, plan, n):
+                    continue
                 self._command({"gripper": "close"})
                 self._wait(self.config.grasp_wait_s)
                 if self._state()["gripper"]["holding"]:
@@ -1887,6 +2305,17 @@ class SkillExecutor:
                 heading = np.array([math.cos(o["yaw"]), math.sin(o["yaw"])])
                 left = np.array([-heading[1], heading[0]])
                 goal = np.array(latest["p"][:2]) + forward * heading + sideways * left
+                if n and os.environ.get("STEWARD_PICK_LOWER_FIX") == "1":
+                    # Never feel for the target on a neighbour.
+                    own = float(np.linalg.norm(goal - np.array(latest["p"][:2])))
+                    ents = self._state().get("entities") or {}
+                    other = min(((float(np.linalg.norm(goal - np.array(e["p"][:2]))), eid) for eid, e in ents.items()
+                                 if eid not in (plan.get("target"), plan.get("support")) and e and e.get("p")),
+                                default=None)
+                    if other is not None and other[0] < min(own, 0.05):
+                        job.log.append(f"[PICK_LOWER_FIX] skipped probe {n}: {other[1]} lies {other[0] * 100:.1f} cm "
+                                       f"from it, nearer than {plan['target']}")
+                        continue
                 if n:
                     self._command({"gripper": "open"})
                     self._wait(self.config.grasp_wait_s)
@@ -1929,6 +2358,8 @@ class SkillExecutor:
                     except (OutOfReach, SkillFailed) as e:
                         job.log.append(f"skipped probe {n}: {e}")
                         continue
+                if plan.get("boardBoxes") and self._board_grip(job, plan, n):
+                    continue
                 self._command({"gripper": "close"})
                 self._wait(self.config.grasp_wait_s)
                 if self._state()["gripper"]["holding"]:
@@ -1946,6 +2377,28 @@ class SkillExecutor:
             self._untilt()
             self._backoff(plan)
             raise SkillFailed(f"grasp missed {plan['target']} ({len(probes)} probes)")
+        if os.environ.get("STEWARD_PICK_LOWER_FIX") == "1" and not plan.get("assemblyGrip"):
+            # The World attaches whatever lies under the hand;
+            # do not book a neighbour as the target.
+            ents = self._state().get("entities") or {}
+            gxy = self._gripper_xy()
+            own = ents.get(plan["target"])
+            d_own = float(np.linalg.norm(gxy - np.array(own["p"][:2]))) if own and own.get("p") else None
+            other = min(((float(np.linalg.norm(gxy - np.array(e["p"][:2]))), eid) for eid, e in ents.items()
+                         if eid not in (plan.get("target"), plan.get("support")) and e and e.get("p")),
+                        default=None)
+            if d_own is not None and other is not None and d_own > 0.03 and other[0] + 0.02 < d_own:
+                self._command({"gripper": "open"})
+                self._wait(0.2)
+                self._withdraw(plan)
+                self._untilt()
+                self._backoff(plan)
+                raise SkillFailed(f"closed on {other[1]} ({other[0] * 100:.1f} cm from the hand), not "
+                                  f"{plan['target']} ({d_own * 100:.1f} cm); released it")
+        if os.environ.get("STEWARD_HIGH_CLOSE_FIX") == "1" and plan.get("highCloseGuard"):
+            self._high_close_guard(job, plan)
+        if os.environ.get("STEWARD_CARRIED_BODY_FIX") == "1" and not plan.get("assemblyGrip"):
+            self._carried_body_probe(job, plan)
         if _assembly_enabled():
             pickup_state = deepcopy(self._state())
             try:
@@ -1953,6 +2406,8 @@ class SkillExecutor:
                     probeForwardM=forward, probeLeftM=sideways, probeHeightM=dz)
                 held = self._mark_held(plan["target"])
             except KeyError as exc:
+                if os.environ.get("STEWARD_LOST_GRASP_FIX") == "1":
+                    self._release_lost_grasp(job, plan, str(exc).strip("'"))
                 raise SkillFailed(str(exc).strip("'")) from None
             finally:
                 self._active_grasp_diagnostic = None
@@ -1960,6 +2415,8 @@ class SkillExecutor:
             try:
                 held = self._mark_held(plan["target"])
             except KeyError as exc:
+                if os.environ.get("STEWARD_LOST_GRASP_FIX") == "1":
+                    self._release_lost_grasp(job, plan, str(exc).strip("'"))
                 raise SkillFailed(str(exc).strip("'")) from None
         job.log.append(f"grasped {held}")
         # Rise at the grasp reach first. Stretching back to the planned dock reach at the low close
@@ -2083,6 +2540,23 @@ class SkillExecutor:
                 return True
             return False
 
+    def _raise_load_for(self, job: Job, plan: dict) -> None:
+        """Opt-in, STEWARD_PLACE_RAISE_FIRST=1: lift a held load to the release
+        height before driving to the dock. The dock drives with the arm unchanged and the torso only
+        rises over the spot, so a load carried below a higher top (the Cobot Magic carries at stow
+        height to a 0.9 m counter) is driven into the top's front edge and knocked off the gripper."""
+        if "turnLift" in plan or "assemblyTurnLift" in plan or not self._state()["gripper"].get("holding"):
+            return
+        want = float(plan["lift"]) + 0.03
+        now = float(self._state()["joints"].get("lift", want))
+        if want <= now + 0.05:
+            return
+        try:
+            self._set_joint("lift", want)
+            job.log.append(f"raised the load from {now:.2f} m to {want:.2f} m before docking")
+        except (SkillFailed, OutOfReach) as exc:
+            job.log.append(f"could not raise the load before docking: {exc}")
+
     if _assembly_enabled():
         @timed("place")
         @observation_action('place')
@@ -2106,6 +2580,8 @@ class SkillExecutor:
                     plan["wristPitch"] = self.config.wrist_pitch_max
             from steward.ego import placement_xy_compensation
             placement_xy_compensation.clear_before_dock(self, plan)
+            if os.environ.get("STEWARD_PLACE_RAISE_FIRST") == "1":
+                self._raise_load_for(job, plan)
             self._dock(job, plan)
             if "wristYaw" in plan:
                 self._ramp_joint("wrist_yaw", plan["wristYaw"], self.config.wrist_turn_s)
@@ -2280,10 +2756,15 @@ class SkillExecutor:
                 self._exit_long_reach(plan)
                 if "wristRoll" in plan and abs(float(self._state()["joints"].get("wrist_roll", 0.0))) >= self.config.joint_tol:
                     self._set_joint("wrist_roll", 0.0)
+                clear_first = os.environ.get("STEWARD_PLACE_EXIT_CLEAR") == "1"
+                if clear_first:
+                    self._backoff(plan)
+                    job.log.append("backed off before lowering to stow height")
                 self._set_joint("lift", self.config.stow_lift)
                 if "wristYaw" in plan:
                     self._set_joint("wrist_yaw", 0.0)
-                self._backoff(plan)
+                if not clear_first:
+                    self._backoff(plan)
             except (SkillFailed, OutOfReach) as exc:
                 job.log.append(f"exit after place: {exc}")
                 try:
@@ -2302,6 +2783,8 @@ class SkillExecutor:
                                        float(plan["lift"]) + 0.2, self.config.tilted_carry_floor + 0.15)
                 if plan.get("wristPitch") is None:
                     plan["wristPitch"] = self.config.wrist_pitch_max
+            if os.environ.get("STEWARD_PLACE_RAISE_FIRST") == "1":
+                self._raise_load_for(job, plan)
             self._dock(job, plan)
             if "wristYaw" in plan:
                 self._ramp_joint("wrist_yaw", plan["wristYaw"], self.config.wrist_turn_s)
@@ -2330,6 +2813,12 @@ class SkillExecutor:
                 self._align_lateral(grip)
             self._restore_planned_reach(plan, grip)
             self._reach_over(plan, grip, plan["lift"])
+            if (((plan.get("insert") or "assemblyTurnLift" in plan)
+                    and os.environ.get("STEWARD_INSERT_RELEASE_FIX") == "1")
+                    or (plan.get("lowerRelease") and os.environ.get("STEWARD_PLACE_LOWER_FIX") == "1")):
+                # Also the flip of a stationary assembly: released from the 0.85 m band, a car body
+                # fell 86 mm onto the table.
+                self._lower_to_insert_release(job, plan)
             self._settle_for_release()
             if not self._over_support(plan):
                 error = float(np.linalg.norm(self._gripper_xy() - np.asarray(grip))) if "placementToleranceM" in plan else None
@@ -2339,7 +2828,14 @@ class SkillExecutor:
                           f"limit {plan['placementToleranceM']:.3f} m or release outside support" if error is not None else "")
                 raise SkillFailed(f"gripper is not over {plan['support']}; keeping {plan['object']}" + detail)
             if self._validate_placement is not None:
-                self._validate_placement(plan)
+                try:
+                    self._validate_placement(plan)
+                except SkillFailed:
+                    if os.environ.get("STEWARD_PRE_RELEASE_SEAT_FIX") == "1":
+                        # A refused release keeps the load; withdraw before propagating the failure.
+                        self._withdraw(plan)
+                        self._backoff(plan)
+                    raise
             self._command({"gripper": "open"})
             tip = float(plan["wristRoll"]) if "wristRoll" in plan else None
             self._released(plan["object"], plan["spot"], target=plan.get("placementTarget"), tip_roll=tip)
@@ -2370,11 +2866,14 @@ class SkillExecutor:
                 if insert_release:
                     # Tip-down insert: linger, rise clear while still rolled, then draw back — do not
                     # snap-retract or unroll beside the screw (that tips it out of the hole).
-                    try:
-                        lift_now = float(self._state()["joints"].get("lift", plan["lift"]))
-                        self._set_joint("lift", lift_now + self.config.insert_clear_dz)
-                    except (SkillFailed, OutOfReach):
-                        pass
+                    if os.environ.get("STEWARD_INSERT_LIFT_CLEAR_FIX") == "1":
+                        self._rise_clear_of_insert(job)
+                    else:
+                        try:
+                            lift_now = float(self._state()["joints"].get("lift", plan["lift"]))
+                            self._set_joint("lift", lift_now + self.config.insert_clear_dz)
+                        except (SkillFailed, OutOfReach):
+                            pass
                     self._wait(0.25)
                     reach_now = float(self._state()["joints"].get("reach", 0.0))
                     target_reach = max(self.config.retract_reach, reach_now - 0.18)
@@ -2388,11 +2887,7 @@ class SkillExecutor:
                             pass
                     if "wristRoll" in plan and abs(float(self._state()["joints"].get("wrist_roll", 0.0))) >= self.config.joint_tol:
                         self._ramp_joint("wrist_roll", 0.0, self.config.wrist_turn_s)
-                    self._exit_long_reach(plan)
-                    self._set_joint("lift", self.config.stow_lift)
-                    if "wristYaw" in plan:
-                        self._set_joint("wrist_yaw", 0.0)
-                    self._backoff(plan)
+                    self._stow_after_insert(job, plan)
                 elif "turnLift" in plan:
                     # Drive the base clear before any arm motion: tip retract/lift/unroll over the
                     # release pose shoved flipped pieces onto neighbours on the table.
@@ -2427,7 +2922,21 @@ class SkillExecutor:
                         self._set_joint("wrist_yaw", 0.0)
                     self._backoff(plan)
                 else:
-                    self.motion_policy.after_place(self, plan)
+                    if os.environ.get("STEWARD_PLACE_EXIT_CLEAR") == "1":
+                        # Opt-in: drive back to the pre-dock pose before lowering to
+                        # the stow height. On a top higher than stow (the Cobot's 0.75 m stow at a 0.9 m
+                        # counter) the retracted gripper is still over the top, and lowering it there
+                        # knocks the object just released off the top.
+                        self._exit_long_reach(plan)
+                        if "wristRoll" in plan and abs(float(self._state()["joints"].get("wrist_roll", 0.0))) >= self.config.joint_tol:
+                            self._set_joint("wrist_roll", 0.0)
+                        self._backoff(plan)
+                        job.log.append("backed off before lowering to stow height")
+                        self._set_joint("lift", self.config.stow_lift)
+                        if "wristYaw" in plan:
+                            self._set_joint("wrist_yaw", 0.0)
+                    else:
+                        self.motion_policy.after_place(self, plan)
             except (SkillFailed, OutOfReach) as exc:
                 job.log.append(f"exit after place: {exc}")
                 try:
@@ -2491,6 +3000,10 @@ class SkillExecutor:
             Predict refuses an end-on grasp (shaft on the wrist-roll axis). Re-assert wrist roll after
             reaching out (dock/reach can clear the wrist).
             """
+            if plan.get("pitchedDrive"):
+                # Opt-in, STEWARD_DRIVE_PITCHED: receipt.
+                from steward.ego import pitched_drive
+                return pitched_drive.execute(self, job, plan)
             if plan.get('armApproach'):
                 self._drive_checked_screw(job, plan)
                 return
@@ -2511,6 +3024,34 @@ class SkillExecutor:
                 self._set_joint("wrist_yaw", plan["wristYaw"])
             if "wristRoll" in plan:
                 self._set_joint("wrist_roll", plan["wristRoll"])
+            honest_rt = getattr(self._verify_screw_seat, "__self__", None)
+            honest = os.environ.get("STEWARD_HONEST_RECEIPTS") == "1" and hasattr(honest_rt, "honest_seat")
+            before_raw = None
+            if honest:
+                with honest_rt._lock:
+                    track = honest_rt.estimator.tracks.get(plan["target"])
+                    before_raw = dict(getattr(track, "raw_det", None) or {}) or None
+            fastened_fix = os.environ.get("STEWARD_FASTENED_PARTS_FIX") == "1" and honest
+            pre_mate = None
+            pre_stack: list[str] = []
+            if fastened_fix:
+                # The holed part the screw stands in before the press.
+                try:
+                    es0 = honest_rt.ego_state()
+                    t0 = es0.find(plan["target"])
+                    m0 = honest_rt.esim._holed_part_under_screw(es0, t0) if t0 is not None else None
+                    pre_mate = m0.id if m0 is not None else None
+                    from steward.math3d import matrix_from_quat as _mq
+                    sp = np.asarray(t0.pose.value["p"], float) if t0 is not None else None
+                    for ent in es0.entities if sp is not None else []:
+                        if ent.id == plan["target"] or ent.category.value == "toy_screw":
+                            continue
+                        ep, er = np.asarray(ent.pose.value["p"], float), _mq(ent.pose.value["q"])
+                        if any(float(np.hypot(*((ep + er @ np.asarray(h["p"][:3], float))[:2] - sp[:2]))) <= 0.015
+                               for h in honest_rt.esim._screw_holes(ent)):
+                            pre_stack.append(ent.id)
+                except Exception:  # noqa: BLE001 - the record then names no part
+                    pre_mate = None
             self._set_joint("lift", plan["pressLift"])
             self._wait(float(plan.get("driveS", 1.5)))
             job.log.append(f"drove {plan['target']} with {plan['object']}")
@@ -2522,6 +3063,66 @@ class SkillExecutor:
                 job.log.append(f"exit after drive_screw: {exc}")
             self._backoff(plan)
             job.message = f"drove {plan['target']} with {plan['object']}"
+            if honest:
+                # Opt-in, STEWARD_HONEST_RECEIPTS=1: reports what a view
+                # after the press shows; the Ego side cannot see a weld, so headDropM is its proxy.
+                with honest_rt._lock:
+                    after = float(honest_rt.estimator.stamp)
+                state, msg, raw = honest_rt.honest_seat(plan["target"], after - 1e-6)
+                if state is None and fastened_fix:
+                    # Y(c) look again before giving up.
+                    o = self._state()["odometry"]
+                    looks = [("raised the hand", None)] + [(f"turned {d:+.1f} rad", d) for d in (0.3, -0.3)]
+                    for what, turn in looks:
+                        try:
+                            if turn is None:
+                                self._set_joint("lift", float(plan["lift"]) + 0.10)
+                            else:
+                                self._turn_to(wrap_angle(o["yaw"] + turn))
+                        except (SkillFailed, OutOfReach) as exc:
+                            job.log.append(f"[FASTENED_PARTS_FIX] fresh look ({what}) failed: {exc}")
+                            continue
+                        with honest_rt._lock:
+                            after2 = float(honest_rt.estimator.stamp)
+                        state, msg, raw = honest_rt.honest_seat(plan["target"], min(after, after2) - 1e-6)
+                        job.log.append(f"[FASTENED_PARTS_FIX] fresh look ({what}): {msg}")
+                        if state is not None:
+                            break
+                    try:
+                        self._turn_to(o["yaw"])
+                    except (SkillFailed, OutOfReach):
+                        pass
+                drop = (float(before_raw["pos"][2]) - float(raw["pos"][2])
+                        if before_raw and raw and before_raw.get("pos") and raw.get("pos") else None)
+                if (state is True and os.environ.get("STEWARD_HONEST_WELD_FIX") == "1"
+                        and not (drop is not None and drop >= 0.010)):
+                    # Upright is not welded; only a sunk head says so.
+                    state = None
+                    msg = (f"{msg}, but its head did not sink (headDropM="
+                           f"{'unknown' if drop is None else f'{drop * 1000:.1f} mm'}): weld unconfirmed")
+                job.postcondition = {**(job.postcondition or {}), "verified": state, "status": msg,
+                                     "seatAfterDrive": state, "headDropM": drop,
+                                     "weldProxy": True if (drop is not None and drop >= 0.010) else None}
+                job.log.append(f"[HONEST] after drive: {msg}; headDropM={drop}")
+                if fastened_fix:
+                    # Remember the press for loose_on_body.
+                    with honest_rt._lock:
+                        est = honest_rt.estimator
+                        if getattr(est, "driven_screws", None) is None:
+                            est.driven_screws = {}
+                        est.driven_screws[plan["target"]] = {
+                            "mate": pre_mate, "seenOver": (raw or {}).get("mateId"), "stack": pre_stack,
+                            "state": state, "status": msg, "stamp": after,
+                            "weldProxy": job.postcondition.get("weldProxy"),
+                            "lying": state is False and "lying or upside down" in msg}
+                        if (os.environ.get("STEWARD_STACK_TOP_FASTENED_FIX") == "1"
+                                and job.postcondition.get("weldProxy") and hasattr(honest_rt, "esim")):
+                            # A sunk head fastens these parts.
+                            fp = set(getattr(honest_rt.esim, "fastened_parts", None) or ())
+                            fp.update(x for x in (plan["target"], pre_mate, (raw or {}).get("mateId"), *pre_stack) if x)
+                            honest_rt.esim.fastened_parts = fp
+                if state is False:
+                    raise SkillFailed(f"drive_screw: {msg}")
 
     def _drive_checked_screw(self, job: Job, plan: dict) -> None:
         """Execute the same loaded approach, press and reverse route checked by prediction."""
@@ -2591,12 +3192,13 @@ class SkillExecutor:
                 self._set_joint("wrist_pitch", float(pitch))
             except OutOfReach:
                 pass
-        self._tip(plan["lift"], plan["pivot"], 0.0, plan["roll"])
+        forward_drop = plan.get("forwardDrop", 0.0)
+        self._tip(plan["lift"], plan["pivot"], 0.0, plan["roll"], forward_drop)
         self._wait(plan["pourS"])
         job.log.append(f"poured {plan['object']} over {plan['support']}")
         raised = plan["lift"] + plan["rise"]
-        self._set_joint("lift", raised + plan["pivot"] * abs(math.sin(plan["roll"])))
-        self._tip(raised, plan["pivot"], plan["roll"], 0.0)
+        self._set_joint("lift", raised + pour_lift(plan["pivot"], plan["roll"], forward_drop))
+        self._tip(raised, plan["pivot"], plan["roll"], 0.0, forward_drop)
         # A rim-tilted pour still sits past the tool-down envelope; exit like place.
         if pitch is not None and "wristPitch" not in plan:
             plan = {**plan, "wristPitch": pitch}
@@ -2605,10 +3207,8 @@ class SkillExecutor:
         self._backoff(plan)
         job.message = f"poured {plan['object']} over {plan['support']}"
 
-    def _tip(self, lift0: float, pivot: float, roll0: float, roll1: float) -> None:
-        """Turn the wrist roll from ``roll0`` to ``roll1`` about the held container's lower edge, ``pivot``
-        metres from the gripper: the lift rises by pivot * |sin roll|, so that edge stays just above
-        the surface and the contents slide out from low down instead of dropping."""
+    def _tip(self, lift0: float, pivot: float, roll0: float, roll1: float, forward_drop: float = 0.0) -> None:
+        """Roll the container while following the same edge clearances the planner checked."""
         # Hold the pour dock's pitch in setpoints while tipping: omitting pitch can let the next
         # whole-body solve drift tool-down and leave rim-held contents in the box.
         pitch = float(self._setpoints.get("wrist_pitch",
@@ -2620,7 +3220,7 @@ class SkillExecutor:
             st = self._tick()
             frac = min(1.0, (st["stamp"] - t0) / self.config.pour_tip_s)
             roll = roll0 + (roll1 - roll0) * frac * frac * (3.0 - 2.0 * frac)
-            cmd = {"wrist_roll": roll, "lift": lift0 + pivot * abs(math.sin(roll))}
+            cmd = {"wrist_roll": roll, "lift": lift0 + pour_lift(pivot, roll, forward_drop)}
             if abs(pitch) >= self.config.joint_tol:
                 cmd["wrist_pitch"] = pitch
             self._command(cmd)
@@ -2732,6 +3332,7 @@ class SkillExecutor:
             g0 = self._gripper_xy()
             self._ramp_joint("reach", float(plan["pullReach"]), plan["distance"] / self.config.drawer_speed)
             g1 = self._gripper_xy()
+            plan["releasedAt"] = [float(v) for v in g1]
             self._command({"gripper": "open"})
             self._wait(self.config.handle_release_wait_s)
             moved = float((g1[0] - g0[0]) * plan["axis"][0] + (g1[1] - g0[1]) * plan["axis"][1])
@@ -2741,6 +3342,7 @@ class SkillExecutor:
             self._translate_to(start['x'] + travel * plan['axis'][0], start['y'] + travel * plan['axis'][1],
                                plan["yaw"], self.config.drawer_speed)
             end = self._state()["odometry"]
+            plan["releasedAt"] = [float(v) for v in self._gripper_xy()]
             self._command({"gripper": "open"})
             self._wait(self.config.handle_release_wait_s)
             moved = (end["x"] - start["x"]) * plan["axis"][0] + (end["y"] - start["y"]) * plan["axis"][1]

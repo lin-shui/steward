@@ -1,0 +1,4 @@
+{
+  "tools": ["Execute", "Exit", "Explore", "Observe", "Plan", "Reflect"],
+  "planParameters": ["actions", "expected", "memoryStep", "skill", "verify"]
+}

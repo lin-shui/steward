@@ -1,0 +1,9 @@
+Built from a local EmbodiedGenData download.
+
+Selection: every asset that ships both ``mjcf/*.xml`` and ``mesh/*_gs.ply``.
+Normalise with ``build_library.py --embodiedgen-only`` into
+``embodiedgen/objects/<id>/{object.xml,assets/,gaussians.ply,metadata.json}``.
+Gaussians are rotated Rx(+90°) from glTF Y-up into MuJoCo Z-up and bbox-fitted
+to the visual mesh. The ``objects/`` tree is gitignored (~11 GB).
+
+Upstream: https://huggingface.co/datasets/HorizonRobotics/EmbodiedGenData  (Apache-2.0)

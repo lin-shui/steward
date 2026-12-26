@@ -101,6 +101,9 @@ PLACE_DRAWER_TRIES = 3  # align + up to two retreat/re-align cycles for drawer p
 # Close skill can report success from base travel while the slide is still ajar. Re-read
 # openingM and retry while above the world gate (:func:`drawers_closed` uses 0.02 m).
 DRAWER_CLOSE_OK_M = 0.02  # match :func:`drawers_closed` tolerance in chores_check
+# Phase 0 detections enclose the whole handle. The panel is 5 mm proud of the
+# cabinet and the handle projects a further 30 mm. RGB-D measures the panel.
+DRAWER_HANDLE_OVERHANG_M = 0.035
 DRAWER_CLOSE_TRIES = 3  # first close + up to two verify/retry cycles
 # ES openingM can sit under the world gate while the joint is still a few centimetres out
 # (seed2: verified at 0.5 cm, world ``drawer_slide`` still > 2 cm). One explicit seat push
@@ -190,6 +193,25 @@ def _near_support_surface(obj: dict, summary: dict, margin: float = 0.15) -> boo
         if abs(local_x) <= e[0] / 2 + margin and abs(local_y) <= e[1] / 2 + margin:
             return True
     return False
+
+
+def _refresh_tableware(api: str, planned: dict) -> dict:
+    """Rematch a planned item when its id has moved to a nearby piece of another kind."""
+    live = _refresh_or_recover(api, planned)
+    role = planned.get("role") or planned["category"]
+    if (role in (live.get("role"), live["category"]) or not planned.get("color")
+            or live.get("color") == planned["color"]):
+        return live
+    # One distant view can merge two neighbours. Look at the original spot before lifting either.
+    _approach_to_observe(api, planned, distance=0.9)
+    simtime_sleep(api, 1.5)
+    nearby = [o for o in _summary(api)["objects"]
+              if role in (o.get("role"), o["category"]) and o.get("color") == planned["color"]
+              and math.dist(o["position"][:2], planned["position"][:2]) <= _footprint_m(planned)]
+    match = _match_by_footprint({"objects": nearby}, planned)
+    if match is None:
+        raise MissionFailed(f"cannot identify {describe(planned)} at its planned position")
+    return match
 
 
 def _sideboard_plan_bowls(summary: dict) -> list[dict]:
@@ -2091,8 +2113,8 @@ class Chores:
         slot = iter(offsets)
         below = None
         for bowl in bowls:
-            bowl = self._with_known_support(bowl)
             if below is None:
+                bowl = self._with_known_support(bowl)
                 offset = next(slot)
                 if bowl["on"] != board["id"]:
                     spot = _world(board, _offset(board, offset, 0.0))
@@ -2136,7 +2158,8 @@ class Chores:
 
         Phase 1 nesting often leaves ``on`` empty until a near look updates the bowl–bowl link;
         picking blind then fails or places on the wrong surface."""
-        obj = _refresh_or_recover(self.api, obj)
+        planned = obj
+        obj = _refresh_tableware(self.api, planned)
         need = obj.get("on") is None or (expect is not None and obj.get("on") != expect["id"])
         if not need:
             return obj
@@ -2146,7 +2169,7 @@ class Chores:
         except MissionFailed:
             pass
         simtime_sleep(self.api, 1.5)
-        return _refresh_or_recover(self.api, obj)
+        return _refresh_tableware(self.api, planned)
 
     # ----------------------------------------------------------------- drawers
     def _open(self, furniture: dict) -> dict:
@@ -2178,6 +2201,7 @@ class Chores:
         live = _refresh(self.api, drawer)
         # Remember the host so a later close can re-find the drawer after a long cross-room swap.
         return {**live, "hostId": furniture["id"],
+                "handleOverhangM": DRAWER_HANDLE_OVERHANG_M if s.get("perception") == "detections" else 0.0,
                 "hostRole": furniture.get("role") or furniture.get("category")}
 
     def _live_drawer(self, drawer: dict, furniture: dict | None = None) -> dict | None:
@@ -2277,7 +2301,8 @@ class Chores:
     def _close(self, drawer: dict, furniture: dict | None = None) -> None:
         """Push ``drawer`` shut; re-find it on ``furniture`` when the open-track id was dropped.
 
-        After each close, re-read ``openingM`` and keep pushing while above the 0.02 m gate of
+        After each close, remove the handle overhang from the observed protrusion and
+        keep pushing while the slide is above the 0.02 m gate of
         :func:`drawers_closed`. When ES first reads under that gate, run one seat push
         (:meth:`_seat_closed_drawer`) before accepting — the estimate alone under-reads the joint.
         Do not reopen for a sub-gate residual when the skill already reports closed.
@@ -2309,8 +2334,11 @@ class Chores:
                 self.log.append({"step": "drawer-close-align-failed", "drawer": live["id"],
                                  "offset": offset, "attempt": attempt, "error": str(align_exc)})
             self._doing(f"关上抽屉 {live['id']}")
-            receipt = call("POST", f"{self.api}/ego/predict",
-                           {"skill": "close", "params": {"target": live["id"]}})
+            params = {"target": live["id"]}
+            # An implicit close refuses openings below 5 cm, but the task requires at most 2 cm.
+            if DRAWER_CLOSE_OK_M < float(live.get("openingM") or 0.0) < 0.05:
+                params["distance"] = DRAWER_CLOSE_SEAT_M
+            receipt = call("POST", f"{self.api}/ego/predict", {"skill": "close", "params": params})
             last_receipt = receipt
             if not receipt["withinRiskLimit"]:
                 issues = list(receipt.get("issues") or [])
@@ -2371,7 +2399,7 @@ class Chores:
                                  "attempt": attempt, "openingM": 0.0, "reason": "no-drawer"})
                 self._step("drawers", "关上抽屉", object=last_id)
                 return
-            last_opening = float(checked.get("openingM") or 0.0)
+            last_opening = max(0.0, float(checked.get("openingM") or 0.0) - drawer.get("handleOverhangM", 0.0))
             # Same gate as drawers_closed, then one seat push for joint residual.
             if last_opening <= DRAWER_CLOSE_OK_M:
                 self._seat_closed_drawer(checked, furniture, attempt=attempt)

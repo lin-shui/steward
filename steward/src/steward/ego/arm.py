@@ -26,6 +26,15 @@ from steward.ego.motion_policy import MotionPolicy, PlanarMotionPolicy
 VIRTUAL_JOINTS = ("lift", "reach", "wrist_yaw", "wrist_roll", "wrist_pitch")
 
 
+def pour_lift(pivot: float, roll: float, forward_drop: float = 0.0) -> float:
+    """Vertical travel to clear the table as a container rolls about the tool.
+
+    The side edge descends with the sine of roll. On a pitched axis, the far
+    edge also descends by its projected distance times one minus the cosine.
+    """
+    return pivot * abs(math.sin(roll)) + forward_drop * (1.0 - math.cos(roll))
+
+
 @dataclass(frozen=True)
 class ArmGeometry:
     """Where the grasp point can go, in planar-arm terms (metres, radians)."""

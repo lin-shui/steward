@@ -1222,8 +1222,8 @@
                     ],
                     "q": [
                       0.7071067811865476,
-                      -0.07126359354132972,
-                      0.7035065744082113,
+                      -0.0712635935413297,
+                      0.7035065744082112,
                       0.0
                     ]
                   },
@@ -1263,8 +1263,8 @@
                     ],
                     "q": [
                       0.7071067811865476,
-                      -0.19246743007559763,
-                      -0.6804089126107146,
+                      -0.1924674300755976,
+                      -0.6804089126107145,
                       0.0
                     ]
                   },
@@ -1805,8 +1805,8 @@
                     ],
                     "q": [
                       0.7071067811865476,
-                      -0.07126359354132972,
-                      0.7035065744082113,
+                      -0.0712635935413297,
+                      0.7035065744082112,
                       0.0
                     ]
                   },
@@ -1846,8 +1846,8 @@
                     ],
                     "q": [
                       0.7071067811865476,
-                      -0.19246743007559763,
-                      -0.6804089126107146,
+                      -0.1924674300755976,
+                      -0.6804089126107145,
                       0.0
                     ]
                   },
@@ -3470,6 +3470,12 @@
       "relocate_fallback_score": 0.55,
       "relocate_max_dz_m": 0.12,
       "fresh_look_every_s": 10.0,
+      "block_max_actions": 32,
+      "block_navigation_span_m": 30.0,
+      "block_linear_tol_m": 0.01,
+      "block_angular_tol_rad": 0.01,
+      "block_aperture_tol_m": 0.002,
+      "block_settle_s": 12.0,
       "redock_max_m": 0.12,
       "keyframe_move_m": 0.15,
       "keyframe_turn_rad": 0.1,
@@ -3519,6 +3525,8 @@
         "tilted_carry_floor": 0.95,
         "receipt_ttl": 60.0,
         "dock_gap": 0.07,
+        "floor_obstacle_height": 0.35,
+        "standing_clearance": 0.05,
         "predock_backoff": 0.35,
         "dock_backoff_step": 0.05,
         "reach_min": 0.08,
@@ -3530,6 +3538,11 @@
         "spot_shift_max": 0.3,
         "spot_shift_step": 0.01,
         "nav_margin": 0.03,
+        "fixed_root": false,
+        "fixed_root_tol": 0.02,
+        "fixed_root_pull_tol": 0.35,
+        "fixed_heading": false,
+        "fixed_heading_tol": 0.04,
         "floor_furniture_height": 0.35,
         "handle_reach": 0.18,
         "drawer_pull": 0.3,
@@ -3605,6 +3618,7 @@
         "retract_reach": 0.1,
         "failure_raise": 0.08,
         "reach_max": 0.7,
+        "reach_min": 0.05,
         "stow_lift": 0.6,
         "tilted_exit_lift": 1.05,
         "untilted_exit_lift": 0.85,
@@ -3650,6 +3664,7 @@
         "release_settle_s": 0.6,
         "insert_release_wait_s": 0.75,
         "insert_clear_dz": 0.05,
+        "insert_lift_clear_m": 0.12,
         "handle_release_wait_s": 0.08,
         "look_dwell_s": 0.6,
         "inspect_closed_drawers": false,
@@ -3657,7 +3672,12 @@
         "drawer_peek_m": 0.3,
         "look_into_opened_drawers": true,
         "wrist_turn_s": 0.6,
-        "pour_tip_s": 2.5
+        "pour_tip_s": 2.5,
+        "fixed_root": false,
+        "fixed_root_tol": 0.02,
+        "fixed_heading": false,
+        "fixed_heading_capture": 0.05,
+        "held_lifts": []
       },
       "roles": {
         "singletons": [
@@ -3923,6 +3943,33 @@
                     1.0
                   ]
                 }
+              ],
+              "visual": [
+                {
+                  "kind": "mesh",
+                  "ref": "visual/polyhaven/fitted/modern_cabinet-shell-1.400-0.450-0.850--0.240-0.240-0.608-0.812-skin.obj",
+                  "pose": {
+                    "p": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "q": [
+                      0.7071067811865476,
+                      0.0,
+                      0.0,
+                      -0.7071067811865475
+                    ]
+                  },
+                  "rgba": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "textureFile": "visual/polyhaven/modern_cabinet/modern_cabinet.png",
+                  "when": "textured"
+                }
               ]
             },
             "affordances": [
@@ -4103,6 +4150,149 @@
                     0.75,
                     1.0
                   ]
+                }
+              ],
+              "visual": [
+                {
+                  "kind": "mesh",
+                  "ref": "visual/polyhaven/fitted/modern_cabinet-front-1.400-0.450-0.850--0.240-0.240-0.608-0.812-skin.obj",
+                  "pose": {
+                    "p": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "q": [
+                      1.0,
+                      0.0,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  "rgba": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "textureFile": "visual/polyhaven/modern_cabinet/modern_cabinet.png",
+                  "when": "textured"
+                },
+                {
+                  "kind": "primitive",
+                  "shape": "box",
+                  "size": [
+                    0.41,
+                    0.45,
+                    0.01
+                  ],
+                  "pose": {
+                    "p": [
+                      0.0,
+                      0.0,
+                      0.005
+                    ],
+                    "q": [
+                      1.0,
+                      0.0,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  "rgba": [
+                    0.18,
+                    0.13,
+                    0.09,
+                    1.0
+                  ],
+                  "when": "textured"
+                },
+                {
+                  "kind": "primitive",
+                  "shape": "box",
+                  "size": [
+                    0.012,
+                    0.45,
+                    0.13999999999999999
+                  ],
+                  "pose": {
+                    "p": [
+                      -0.205,
+                      0.0,
+                      0.06999999999999999
+                    ],
+                    "q": [
+                      1.0,
+                      0.0,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  "rgba": [
+                    0.18,
+                    0.13,
+                    0.09,
+                    1.0
+                  ],
+                  "when": "textured"
+                },
+                {
+                  "kind": "primitive",
+                  "shape": "box",
+                  "size": [
+                    0.41,
+                    0.012,
+                    0.13999999999999999
+                  ],
+                  "pose": {
+                    "p": [
+                      0.0,
+                      0.219,
+                      0.06999999999999999
+                    ],
+                    "q": [
+                      1.0,
+                      0.0,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  "rgba": [
+                    0.18,
+                    0.13,
+                    0.09,
+                    1.0
+                  ],
+                  "when": "textured"
+                },
+                {
+                  "kind": "primitive",
+                  "shape": "box",
+                  "size": [
+                    0.41,
+                    0.012,
+                    0.13999999999999999
+                  ],
+                  "pose": {
+                    "p": [
+                      0.0,
+                      -0.219,
+                      0.06999999999999999
+                    ],
+                    "q": [
+                      1.0,
+                      0.0,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  "rgba": [
+                    0.18,
+                    0.13,
+                    0.09,
+                    1.0
+                  ],
+                  "when": "textured"
                 }
               ]
             },
@@ -4370,37 +4560,38 @@
     "drove screw with driver"
   ],
   "default_ast_sha256": {
-    "steward/src/steward/assets/generators.py": "4cc332f87d8873e28213d91164844711a3e885ab3dd9b8746e61de971b7b2810",
-    "steward/src/steward/authoring/service.py": "71c8e47978f0690e1f0fa7e1bdaf0810849d3a105b16713152a6bd519e91c8fd",
-    "steward/src/steward/chores.py": "d89c405c9e931fa47dedd4e8299149f24374fdc8e8bd87ccdf17a1099fdee2f2",
+    "steward/src/steward/assets/generators.py": "e592b3b6fd326f47165a30f17494331533648ad86cf24dd8e8abd72523f57c0f",
+    "steward/src/steward/authoring/service.py": "6e0f07d2f76ecc6a792575e832afd5ba53f8e2cffba1219e7d71b9a4633ddd43",
+    "steward/src/steward/chores.py": "087f6847fc92d5362affd0e49c9fe0e872829ec72cb4ba2c4bea90afde41e669",
     "steward/src/steward/diagnosis.py": "86a18143a7bf69c0a8513a1bde4ee633c13576cfd153c5ac7421ea328d4aeb4b",
-    "steward/src/steward/ego/assemble.py": "cdc5ef9abe6cd873bc5b130ce6732d62273db88ed7d77f8c3ccacbabfbbda87a",
-    "steward/src/steward/ego/assembly_motion.py": "8c0a85381311d2a2b98d5624e0759c2cd4f27ee7789904c0c6718b61665c97c3",
+    "steward/src/steward/ego/assemble.py": "d265ed2bf51bb7cf50c6c64f7c1d757a6d3321e0f8f59bcba7bd09a8983c85a0",
+    "steward/src/steward/ego/assembly_motion.py": "142a7418d822c032bcb7355ea0e9e5c9ef1b1f6c72d7b6eb7a4c100c2c68e60a",
     "steward/src/steward/ego/classify.py": "775df9643f963ecd0b5e2c3714e3bd12f748bb30b2cc34d4982da194029fa076",
-    "steward/src/steward/ego/cobot_skills.py": "e30e65d31d81d8069535577658ec183cd5cb2642769b6ca5b2d190567d883e2e",
-    "steward/src/steward/ego/esim.py": "602845e227689fd9c082d8198830d1f63e63095d150ca967802501e0fd5be0f6",
     "steward/src/steward/ego/cobot_server.py": "edf85468390a0d8654fd767d8a94cad545c583d629f6582ddbf7cf9177c0cfe8",
-    "steward/src/steward/ego/estimator.py": "8ebd4ff652950f67370c3ca835c2d85027ebbe3e806db370fdd20386c92277dd",
-    "steward/src/steward/ego/fasten.py": "22dc14409249d15522e71e9fe668e56d92ed3861ccbf97a7f277675aa590b2db",
+    "steward/src/steward/ego/cobot_skills.py": "e30e65d31d81d8069535577658ec183cd5cb2642769b6ca5b2d190567d883e2e",
+    "steward/src/steward/ego/esim.py": "0d9368bd516c087a54214b319ec69f03496e3b65a37caebaf9d30727c90b9f70",
+    "steward/src/steward/ego/estimator.py": "c1c5e825fb50bcf3b66d4be00c22c38de07b3ffcc9335b77ae9e747826bfb29f",
+    "steward/src/steward/ego/fasten.py": "236891a18e439594a1e5a339dc6ffb1573979f0efcac6da3af21c3fdeb958f6e",
     "steward/src/steward/ego/fasten_geometry.py": "31393cfcb888fa266e2c179507f218b3be1ff760d2e63ab4fae4c3b0e4e4051e",
     "steward/src/steward/ego/fasten_plan.py": "f69d72ab095971d043b3e142ee9268e1c05b989026d219cd8e0ce18e16dc3b42",
     "steward/src/steward/ego/fasten_release.py": "308a79f7bbe247f3044033899c997db662ad453a9165798859a857a34a1910f4",
     "steward/src/steward/ego/fasten_simple.py": "a5c0e544fed732b74c96f2bf7e906cfbabd621f614a6f3ef457fbe2bf9bda7e3",
-    "steward/src/steward/ego/kinematics.py": "eb44837237cd6245b860d7496c14ed5535a19b12818987f5d6928f0e5f884433",
-    "steward/src/steward/ego/piper_arm.py": "52c1ee52fddca64df023d02147d2820e08e3cfa84d3335e7d29527b01bf68075",
-    "steward/src/steward/ego/priors.py": "f6ca1fca7c5885444cb5abc12210630f5c2aea7fec65c0b173f0989b44e1d3bd",
-    "steward/src/steward/ego/providers/geometric_masks.py": "c86d674fa06cca6c3562af28323550d9ac25ead73cecef0489af8b3485894cf4",
-    "steward/src/steward/ego/runtime.py": "9e029b612b25682f3efca0792294e175f47c5493005858c055921fd491fa07d8",
-    "steward/src/steward/ego/segmenter.py": "438762d949e4a3a9f7b391784c417c20b0deff0f07885c40f9f4ae7437bf080d",
-    "steward/src/steward/ego/server.py": "fd0c1d437be0561f330b00911f981b0c22bfb9058fb868d746cc63a34bbd3c14",
-    "steward/src/steward/ego/skills.py": "34ced6f91a7cbe393a100eb1e50c9e1598eadbb2a986545e596aa176404c3f08",
-    "steward/src/steward/ego/stationary_assembly.py": "5a44e53ed3d6acf879bede6694bd0294d418fb6b904ebda0185db94a332cbdb0",
-    "steward/src/steward/net.py": "3514a0d95b5654f4ea43b846a8f04313fc08c08f582c861e8fb4caa1b5a33d51",
-    "steward/src/steward/scene/mjcf.py": "40c575ac388ad296db3a2d697bea887f63fcefafea85a663784d43984cccd3e0",
-    "steward/src/steward/world/chat.py": "665fb647ffd4876149092866e6fa115461882546f8bc7f3599aacd090496d5bb",
-    "steward/src/steward/world/fastening.py": "ece7576844ef6a6db57467bcf94ee9ca66985c26615a6d21ee1f1e23552aa4ed",
+    "steward/src/steward/ego/kinematics.py": "93d329b355b2b7c9515dbfd749fd05abfdbb87f1608e4647e731a541303235ff",
+    "steward/src/steward/ego/piper_arm.py": "32eb5b0466e55efdbfb84e179ad5932f950ecd895b720576d0c7582922368bb2",
+    "steward/src/steward/ego/priors.py": "e48f776be98418bed0c88c1b2126621fb595258b65f0438dfb63fb188c72c080",
+    "steward/src/steward/ego/providers/geometric_masks.py": "8adabd66aaabd457a076907633806609706b29abde12c79e504832a60d0882a5",
+    "steward/src/steward/ego/runtime.py": "77b8c551f4e9e87639f05a4b94c80612e4d136243e50073b2376e3e48ea139e8",
+    "steward/src/steward/ego/segmenter.py": "3f64464d4d47859993b71934c37404217a1d511c1080dec11fbb6dabea4658b3",
+    "steward/src/steward/ego/server.py": "4ced35ba96d8d412ddea6a1399e42fbdcbd197c6f9c4fb1c5d65bd7511c82161",
+    "steward/src/steward/ego/skills.py": "ecfc86cb104470ffc316709c8be5ebc7ba6e92c5098174fcb0e8379f39d40024",
+    "steward/src/steward/ego/stationary_assembly.py": "595b0a1a1c7c210a6e3407b9869456528e9ed59ef178f73f948790ccba2d8ccc",
+    "steward/src/steward/ego/universal_runtime.py": "29c9fcd96bec3b66cbf53f70729b9fd7a041e30ae38f7334a1ec8f40ddb56135",
+    "steward/src/steward/net.py": "62af086e011e1756feac4eff5f4745edef8c1bac11ce502ef5e4f32d91d74702",
+    "steward/src/steward/scene/mjcf.py": "f2704bd9910e2ccd806ed7b38c7f62f7f9eac1d151a744e802cf47d636b88819",
+    "steward/src/steward/world/chat.py": "88d4b614d13fb7778c6bab040e182e1dca830603c2aaa8642f7758325adcd70d",
+    "steward/src/steward/world/fastening.py": "b27bf53d73d19bd5ec6d8354e6f8aeb356ccd52ff96b09dfe994fa416db3080e",
     "steward/src/steward/world/sensor_cameras.py": "131f092df91b9ac2ce06700027e9b391c6031f7c3ed0d7356a004e94efd210dd",
-    "steward/src/steward/world/sim.py": "f159b5062b062d4cdfbe4ef067f2d93c5f5c13622ee3f3571f5420fcf276a969",
+    "steward/src/steward/world/sim.py": "b3dc6a6faf57101821de8c83ac4ddeb3de6bcb7bacde15ce7111a94c275f47c4",
     "steward/src/steward/world/world_view.py": "66e653ac4a137d341cb2bbbe3d7fec50e5e128c7660e611bb96363719d696be9"
   },
   "harness": {

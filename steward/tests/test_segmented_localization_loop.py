@@ -16,6 +16,8 @@ def test_empty_semantic_observations_do_not_interrupt_continuous_room_loop(kitch
         def segment(self, rgb):
             return Segmentation(np.zeros(rgb.shape[:2], np.uint8), {})
 
+    # Use the empty segmenter even when CI also runs the simulated-mask experiment.
+    monkeypatch.delenv("STEWARD_LOCALIZATION_EXPERIMENT", raising=False)
     monkeypatch.setattr(Segmenter, "from_files", classmethod(lambda cls, **kwargs: NoTargets()))
     run_room_loop(kitchen_root, tmp_path, 0, "segmented")
     report = json.loads((tmp_path / "report.json").read_text())

@@ -133,10 +133,22 @@ describe('Steward automatic CI policy', () => {
       LIBGL_ALWAYS_SOFTWARE: '1',
       STEWARD_TEST_AGILEX_USD: '1',
     })
+    expect(extensions.strategy).toMatchObject({
+      'fail-fast': false,
+      matrix: {
+        include: [
+          { harness: true, selection: 'not (test_cobot_ego.py or test_chores.py or test_puzzle.py)' },
+          { harness: false, selection: 'test_chores.py or test_puzzle.py' },
+          { harness: false, selection: 'test_cobot_ego.py and not agilex-usd' },
+          { harness: false, selection: 'test_cobot_ego.py and agilex-usd' },
+        ],
+      },
+    })
     expect(extensions.steps.filter(isRecord).find(step => step.name === 'Run optional Steward Python tests'))
       .toMatchObject({
         if: "${{ !cancelled() && steps.steward-deps.outcome == 'success' }}",
-        run: 'uv run --locked --extra usd python -m pytest tests --steward-suite=extensions -ra',
+        env: { STEWARD_LOCALIZATION_EXPERIMENT: '1', SELECTION: '${{ matrix.selection }}' },
+        run: 'uv run --locked --extra usd python -m pytest tests --steward-suite=extensions -k "$SELECTION" -ra',
       })
     const runs = extensions.steps.filter(isRecord).map(step => step.run)
     for (const command of ['python -m pytest rsi/tests', 'python -m pytest tests --steward-suite=extensions',

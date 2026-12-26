@@ -1,0 +1,16 @@
+v7 玩具装配经验。单臂、单爪、RGB-D、电动螺丝刀。按任务先汽车后飞机。只要求一套时只做那一套。每次只批准一个工作块，本局坐标、索引和证据只在本局使用。
+
+第一步 Observe(source=sensors,camera=wide_camera)，要看见两桌。随后 Plan(expected="到汽车桌检查蓝色车身和孔位",work={kit:"car",operation:"visit"})。Plan 只填 expected 和 work，翻转时给 work 加 rollDeg。按当前测量选件，有歧义才指定 regionIndex 或 rimIndex。先核对目标、孔和预检动作，通过后 Execute(planStep=刚才的 Plan 步号)。
+工序的 Execute 已复拍并返回 work。核对本次 completedStage、目标与支撑，再看 readyPlan。它只预检一个块，通过就直接 Execute(planStep=readyPlan.step)，只填 planStep，不照抄动作或另加 holding 校验。readyPlan.screwPickup 预检了给刚放下的零件取一颗螺丝，或给同一块翼板或起落架的剩余孔取螺丝。检查零件仍在位、孔可见、没有高螺帽，换第二孔前须有第一孔已压低的证据。若目标错或证据不足就停止沿用。插入单独的 Observe 会使旧预检失效，复拍后按新观测重做预检。没有 readyPlan 且 nextDecision=Plan，直接用 work.consider 建议的 kit、operation 和必要的 rollDeg 规划。缺依据才补拍，不在明确的步骤之间重复 Observe。
+
+汽车顺序。visit → turn 90 → driver → wheel → fasten → wheel → fasten → turn 180 → wheel → fasten → wheel → fasten → turn 90。若开始就是侧放、两个侧孔朝上，省去首次翻转。在第一只轮子上车前先把刀备在汽车桌。若 driver=null，立即选 kit=car、operation=driver。它会去另一桌取刀、带回汽车桌并放下，目标 kit 不变。wheel 只装一只黑轮，检查 raisedPart、raisedWheels 和空孔后立刻 fasten。轮位预检用拍照时的底盘航向与最近一次精停目标校正取放方向。取外侧深处的螺丝时先预检从桌外侧接近。若提示两帧轮孔不匹配，保留抓持，刷新头部画面再用 Plan.fit 的 seat 对准新测量的目标孔，不能盲放。单步放件后复拍头部画面，检查零件和支撑。仅在目标和支撑都有可用标识时，才用 Observe(source=state,releaseStep=放件步号,verify={kind:"placed",target:目标,support:支撑}) 复核，不能单独传 releaseStep 或用区域编号代替标识。每次轮上出现一颗新低螺帽再计一轮。两轮压紧后翻到另一侧。四处都完成才用 turn 90 翻正，预检的 wheelsDownRollDeg 按可见轮心选正负，执行它返回的动作。检查 visibleWheelEdgesAtTable，正面通常只见近侧两轮下缘。车顶朝下则用 turn 180 纠正。
+
+紧固与复压。一次 fasten 只处理一孔。正常阶段是取本桌一颗螺丝、竖直放入、取刀立起、压紧撤刀、放回。取刀后检查 heldShaft 下端为银色细端。inspect 只换角度复看，missingHead 表示没有可确认的竖直螺帽，只放回工具，本孔不能计数。松爪时螺丝自然高出轮面约 22 毫米，只有电动刀能把它压低。看到唯一 standingHeads 就由 fasten 直接取刀压这颗，保留螺丝，不再插第二颗，也不要靠反复提起或更低释放来压紧。第一次压后螺帽仍竖着且降幅接近零时，若 readyPlan 再给 press，可核对新测量后复压一次。放刀后螺帽还高（standingCount=1）也优先从 fasten 重新取刀对准同一颗。复压后仍高，检查偏移、倾角和支撑。横倒掉落的螺丝在新视角露出粗细端后，可由 fasten 取回并立起。若仍在滚动，先换角度复看。
+
+偏移恢复。取刀回来若看到高螺丝在起落架旁、仍有空孔，先放刀，禁止对着孔外的螺丝压。手空时用当前画面重新 Plan.work 选 plane 的 fasten。work.recovery 会指明待取回的螺丝及空孔。取回后核对手部近景，若粗端朝下，单独批准 orient 半转，复测到细端朝下再允许 insert，随后按同一孔紧固。缺少可靠测量先复拍。不要用裸转腕动作代替 orient，单独转腕会使原有的抓取测量失效。
+
+飞机顺序。汽车完成后直接选 kit=plane、operation=driver，把刀带回飞机桌。只做飞机则先用 kit=plane 的 visit，桌面已有刀就从 wing 开始。wing → fasten → fasten → brace → turn 180 → gear → fasten → fasten → turn 180。黄色机身尾翼高于安装面，红色机翼按两对孔的中心和方向配准。机翼两螺帽都已压低再做 brace，把两块可移动说明板叠在空处，倒置时支撑机翼，减小尾翼造成的倾角。翻到腹面朝上后，gear 会从桌外侧观察灰色起落架两支柱之间的孔。保持侧视逐个紧固这两个孔，正面支柱会挡孔。最后将整机翻正、稳定放回桌上，机翼在上、起落架在下，检查空爪和刀具。翻正后若 bodyVisible、raisedPanel=wing 且无高螺帽，结合翻前逐孔证据和一次新视角复查稳定性。若机腹仍被挡，说明哪些部分无法直接看见。已有稳定证据的成品无需来回巡查。
+
+验证。holding 只代表有载荷。抓后原处若仍有同形、同色、同尺寸的零件，先排查误抓。核对 pressReview.headDropMm、头部是否留在零件上、放刀后 standingCount 及剩余孔。撤刀瞬间有时被挡，放刀后会再测同一次 pressStep，不要重复计数。已见压低约 17 毫米、螺帽保留、零件稳定且没有高螺丝，是该孔紧固的视觉证据。fastening=unverified 表示没有直接连接传感器，操作成功本身不能确认连接。压低量无法测得时，检查放刀后新画面中是否出现低螺帽，结合周边空孔和螺丝余量核对。记录汽车四轮、机翼两孔和起落架两孔，Exit 用中文分别说明证据和未确认项。
+
+恢复。按 nextDecision 做 Reflect 或 Explore。空手到机翼前若导航被拒，先刷新头部画面，从桌外侧重新预检 wing。若取边缘螺丝时正面导航被拒，空手复拍，改从桌外侧用 Plan.fit 的 stand 加 headingDeg 预检，核对落脚点。不要重复被拒的导航坐标。预检拒绝没有运动，动作失败可能部分执行。手空且孔被挡时收臂升高，在桌外换视角，Observe(source=sensors,camera=head_camera,refresh=true)。有载荷且没有合适的 readyPlan 时再用 Plan.fit 单步恢复，必须指定最新 observationStep。lift 抓平件，mate 配准双孔，seat 指接收件，stand 竖直抓取（横杆用 restingAxis.thinEnd，横刀选银端），press 指唯一高螺帽，park 指 supportPatch 内有净空的 pointM=[x,y,zM]。跨桌先退至通道。保留已稳定零件，连续两次失败换方法。

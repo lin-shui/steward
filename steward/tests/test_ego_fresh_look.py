@@ -42,6 +42,28 @@ class Rig:
     """Just the surface ``EgoRuntime._fresh_look`` touches; no runtime process, no server."""
 
 
+def test_a_piper_rim_pick_keeps_the_fused_box_identity_and_rejects_a_moved_or_lost_box():
+    from types import SimpleNamespace
+
+    from steward.ego.runtime import EgoRuntime
+    from steward.ego.skills import SkillFailed
+
+    rig = Rig()
+    rig.estimator = EgoEstimator(robot_model=steward_bot().to_dict())
+    rig.config = RuntimeConfig()
+    track = SimpleNamespace(pos=np.array([0.5, 0.1, 0.8]))
+    rig.estimator.tracks["e:1"] = track
+    receipt = {"plan": {"target": "e:1", "targetP": track.pos.tolist(), "piperRim": True}}
+    rig._fresh_look_once = lambda target: pytest.fail("an anonymous piece cannot re-anchor the rim")
+    EgoRuntime._skill_begin(rig, "pick", receipt)
+    track.pos[0] += rig.config.redock_max_m + 0.1
+    with pytest.raises(SkillFailed, match="moved"):
+        EgoRuntime._skill_begin(rig, "pick", receipt)
+    rig.estimator.tracks.clear()
+    with pytest.raises(SkillFailed, match="lost rim target"):
+        EgoRuntime._skill_begin(rig, "pick", receipt)
+
+
 def test_a_fresh_look_without_a_segmenter_reads_the_object_from_the_worlds_own_masks(kitchen_scene):
     """With no STEWARD_SEGMENTER_URL the world's frames carry class-agnostic instance masks; the
     fresh look takes one now and reads the instance standing at the (drifted) belief, so a pick

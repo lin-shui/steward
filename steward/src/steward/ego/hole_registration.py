@@ -7,6 +7,7 @@ No scaling of hole spacing is inferred from noisy outline dimensions.
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 
@@ -44,6 +45,24 @@ def assembly_posture(observed_size, template_size, *, slack_m=0.0, extent_ratio=
                        if compatible else "shape inconsistent with upright catalogue: possible tipping, partial/merged mask or wrong identity; stop mating and reobserve")}
 
 
+_HOLE_FRAME_FIX = os.environ.get("STEWARD_HOLE_FRAME_FIX") == "1"
+
+
+def _centre_template_z(holes: list[dict], observed_size) -> list[dict]:
+    """Opt-in, STEWARD_HOLE_FRAME_FIX=1: the World reports hole
+    markers about the box centre, so the catalogue priors (authored about the bottom centre of the
+    part) shift down by half the observed height to stay in the frame of observed holes."""
+    if not _HOLE_FRAME_FIX:
+        return holes
+    try:
+        half = float(observed_size[2]) / 2.0
+    except (IndexError, TypeError, ValueError):
+        return holes
+    if not math.isfinite(half) or half <= 0:
+        return holes
+    return [{**h, "p": [*list(h["p"])[:2], float(h["p"][2]) - half]} for h in holes]
+
+
 def register_hole_template(holes: list[dict], template: dict | None, observed_size,
                            *, extent_ratio: float = 1.4, square_ratio: float = .9,
                            extent_slack_m: float = 0.0, best_effort: bool = False
@@ -55,6 +74,7 @@ def register_hole_template(holes: list[dict], template: dict | None, observed_si
     establishes planar mating geometry only, not a 3D seating transform.
     """
     info = {"marker": "[RSI_HOLE_REGISTER]", "status": "unregistered"}
+    holes = _centre_template_z(holes, observed_size)
 
     def reject(reason):
         return ([{**h, "frame": "unregistered"} for h in holes], {**info, "reason": reason})

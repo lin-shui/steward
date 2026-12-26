@@ -19,7 +19,8 @@ import json
 import math
 from pathlib import Path
 
-GENERATED_DIR = Path(__file__).resolve().parents[3] / "embodiments" / "generated"
+_PACKAGED = Path(__file__).resolve().parents[1] / "profiles" / "generated"
+GENERATED_DIR = _PACKAGED if _PACKAGED.is_dir() else Path(__file__).resolve().parents[3] / "embodiments" / "generated"
 
 
 def load_profile(path: Path) -> dict:

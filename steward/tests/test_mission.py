@@ -11,6 +11,17 @@ from steward import mission as mission_mod
 from steward.mission import MissionFailed, _refresh
 
 
+def test_cabinet_top_is_occupied_only_above_its_rotated_footprint():
+    drawer = {"id": "d", "category": "drawer", "position": [1., 0., .67]}
+    cabinet = {"id": "c", "category": "cabinet", "position": [1., 0., .4],
+               "extentM": [.6, .4, .8], "yawDeg": 90.}
+    summary = {"objects": [drawer, cabinet]}
+    assert mission._surface_id(summary, {"on": "d", "position": [1., .25, .83]}) == "c"
+    assert mission._surface_id(summary, {"on": "d", "position": [1., .25, .7]}) == "d"
+    assert mission._surface_id(summary, {"on": "d", "position": [1.25, 0., .83]}) == "d"
+    assert mission._surface_id(summary, {"on": None, "position": [1., .25, .83]}) is None
+
+
 class _Robot:
     """An Ego API of one job, whose world clock runs ``speed`` times the wall clock and whose job
     ends at world time ``ends_at`` (never, when None)."""

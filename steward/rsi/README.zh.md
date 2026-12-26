@@ -7,7 +7,7 @@
 ## 这个包能用来做什么
 
 1. **复现拼飞机。** 默认任务。在 GPU 上从头开局，四颗螺丝全进大约是 100 局里 6 到 7 局，所以按批来跑：8 卡机器跑 8、32、64 局，就能拿到成功的局来看。
-2. **继续迭代。** 每一轮找出最弱的环节并改进它，做法见[一轮迭代怎么做](#一轮迭代怎么做)。下一个要攻的环节是起落架的孔位对准。
+2. **继续迭代。** 每一轮找出最弱的环节并改进它，做法见[一轮迭代怎么做](#one-improvement-iteration)。下一个要攻的环节是起落架的孔位对准。
 3. **试小车，或其他任务。** 小车就在同一场景的第二张桌子上：把 `[task].name` 改成 `"car"`，用同一套流程跑。
 4. **做成通用的。** 把多个任务一起放进这个流程，只保留对所有任务都有帮助的改动。能适配多个任务的技能，就是通用的技能。同时留出一部分没见过的任务不参与迭代，只用来检验。
 
@@ -15,15 +15,15 @@
 
 | 角色 | 做什么 | 密钥写在哪里 |
 | --- | --- | --- |
-| **控制者**（controller） | 在每一局里一步步驱动机器人（机器人的 Ego Harness）。Steward 的 Harness 对接 DeepSeek，所以需要一把 **DeepSeek** API 密钥。 | `steward/.env`（见[第 2 步](#第-2-步控制者密钥和模型)） |
-| **指导者**（advisor） | 一批跑完后读漏斗、事件摘要和画面，给出下一处改动建议。Claude、OpenAI（GPT）、DeepSeek **三选一**。 | `steward/rsi/rsi.toml`（见[第 3 步](#第-3-步指导者密钥)） |
+| **控制者**（controller） | 在每一局里一步步驱动机器人（机器人的 Ego Harness）。Steward 的 Harness 对接 DeepSeek，所以需要一把 **DeepSeek** API 密钥。 | `steward/.env`（见[第 2 步](#step-2-controller-key-and-model)） |
+| **指导者**（advisor） | 一批跑完后读漏斗、事件摘要和画面，给出下一处改动建议。Claude、OpenAI（GPT）、DeepSeek **三选一**。 | `steward/rsi/rsi.toml`（见[第 3 步](#step-3-advisor-key)） |
 
 两个角色可以共用同一把 DeepSeek 密钥。指导者从 `rsi.toml` 或 `api_key_env` 指定的环境变量读取密钥，不读取 `steward/.env`；所以把密钥写进 `steward/.env` 给控制者用，在 `rsi.toml` 里选 `provider = "deepseek"`，再把同一把密钥写进 `[deepseek].api_key`，或在运行 `steward_rsi` 的终端里导出 `DEEPSEEK_API_KEY`。
 
 ## 前提
 
 - 一台多卡的 Linux 机器（示例配置按 8 卡写，卡号在 `[machine].devices` 里改）：支持 EGL 渲染的 NVIDIA GPU，或在仿真环境中装好可选包 [`steward-npu`](../npu/README.zh.md) 的昇腾 NPU。
-- Steward 自身依赖（见[自行运行 toy 装配评测](../docs/assembly-profile.zh.md)）：Python 3.11+、`uv`、Node.js 和 pnpm、能渲染的 MuJoCo 环境。
+- Steward 自身依赖（见[自行运行 toy 装配评测](../docs/assembly-profile.md)（[中文版](../docs/assembly-profile.zh.md)））：Python 3.11+、`uv`、Node.js 和 pnpm、能渲染的 MuJoCo 环境。
 - 自己部署、可访问的分割/感知服务（SAM 3），在 `steward/config/perception-services.toml` 和 `steward/config/segmentation.toml` 中配置；仓库不提供托管推理。多卡时可用 `[machine].segmentation_configs` 给每张卡指定各自的服务。
 - 控制者用的 DeepSeek 密钥，以及所选指导者的密钥。
 - 时间：每局默认墙钟上限 75 分钟（`[machine].wall_minutes`），资产构建和启动另计。
@@ -35,12 +35,14 @@
 ```sh
 cd steward
 uv sync
-./scripts/setup-dsh-profiles.sh     # 构建 Harness 插件，创建机器人和世界 profile
-uv run steward services             # 检查感知服务是否可达
-cd ..                               # 回到仓库根目录
+./scripts/setup-dsh-profiles.sh     # builds the Harness plugins and creates the robot and world profiles
+uv run steward services             # checks that your perception services are reachable
+cd ..                               # back to the repository root
 ```
 
 `setup-dsh-profiles.sh` 会创建机器人 Harness 目录 `steward/var/dsh/robot-1`，其中 profile 名为 `ego`（若设置了 `STEWARD_DSH_VAR`，则在 `$STEWARD_DSH_VAR/robot-1`）。
+
+<a id="step-2-controller-key-and-model"></a>
 
 ## 第 2 步：控制者密钥和模型
 
@@ -59,17 +61,19 @@ cd ..                               # 回到仓库根目录
      config:
        provider: deepseek-official
        model: deepseek-flash
-       # reasoningEffort: high   # 可选；不写则用 provider 默认值
+       # reasoningEffort: high   # optional; omitted means the provider default
    ```
 
    机器人反思插件每一步的推理强度在 `steward/dsh/packages/dsh-bundle-ego/cordis.patch.yml`（`steward-ego-reflection` → `effort`，出厂全部为 `low`）。
 
 `python -m steward_rsi check` 会报告 `steward/.env` 里是否有控制者密钥、`ego` profile 是否存在、是否覆盖了模型；不会打印密钥。
 
+<a id="step-3-advisor-key"></a>
+
 ## 第 3 步：指导者密钥
 
 ```sh
-cp steward/rsi/rsi.example.toml steward/rsi/rsi.toml    # rsi.toml 已被 Git 忽略
+cp steward/rsi/rsi.example.toml steward/rsi/rsi.toml    # rsi.toml is git-ignored
 ```
 
 在 `rsi.toml` 里把 `[advisor].provider` 设为 `"claude"`、`"openai"` 或 `"deepseek"`，再填对应小节。每家二选一：把密钥直接写进 `api_key`；或保持 `api_key = ""`，导出 `api_key_env` 指定的环境变量（默认分别是 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`）。文件里填了就优先用文件里的。密钥不会写进日志、提示词或报错信息。
@@ -90,7 +94,7 @@ cp steward/rsi/rsi.example.toml steward/rsi/rsi.toml    # rsi.toml 已被 Git �
 
 ```sh
 python -m pip install --no-deps -e steward/rsi
-# 或者不安装：export PYTHONPATH=$PWD/steward/rsi/src
+# or, without installing:  export PYTHONPATH=$PWD/steward/rsi/src
 ```
 
 ## 五分钟上手：check，然后跑一轮
@@ -99,9 +103,9 @@ python -m pip install --no-deps -e steward/rsi
 
 ```sh
 export STEWARD_RSI_CONFIG=$PWD/steward/rsi/rsi.toml
-python -m steward_rsi check --offline   # 检查配置、Steward、控制者密钥与 profile、指导者密钥
-python -m steward_rsi check             # 另外向指导者发一条最短请求
-python -m steward_rsi round --dry-run   # 打印每条命令和环境变量，不启动任何东西
+python -m steward_rsi check --offline   # configuration, Steward, controller key and profile, advisor key
+python -m steward_rsi check             # also sends one short request to the advisor
+python -m steward_rsi round --dry-run   # prints every command and environment variable; starts nothing
 python -m steward_rsi round --name baseline
 ```
 
@@ -109,19 +113,21 @@ python -m steward_rsi round --name baseline
 
 ```
 steward/rsi/runs/baseline/
-  plan.json, pids.jsonl                 启动了什么（runner 拥有的每个进程组）
+  plan.json, pids.jsonl                 what was started (every process group the runner owns)
   ep000-seed0/
-    episode.json                        种子、卡号、端口、结束原因、机器人的错误/结束消息、墙钟时间
-    world_initial.json, world_state.json, truth_samples.jsonl   World State 快照
-    frames/*.jpg                        给指导者看的渲染画面
-    receipts/                           技能回执与装配会话事件（STEWARD_RECEIPT_LOG_DIR）
+    episode.json                        seed, device, ports, end reason, robot error/end messages, wall time
+    world_initial.json, world_state.json, truth_samples.jsonl   World State snapshots
+    frames/*.jpg                        rendered views for the advisor
+    receipts/                           skill receipts and assembly-session events (STEWARD_RECEIPT_LOG_DIR)
     logs/build.log, up.log, runner.log
-    root/, dsh/robot-1/                 本局独立的数据根目录和 Harness 目录
-  score/funnel.md, score/score.json     漏斗和逐局结果
-  score/review_prompt.md, score/advice.md   指导者看到的完整内容和它的回答
+    root/, dsh/robot-1/                 this episode's own data root and Harness home
+  score/funnel.md, score/score.json     funnel and per-episode results
+  score/review_prompt.md, score/advice.md   exactly what the advisor saw, and its answer
 ```
 
 `run` 对每一局：在独立数据根目录构建 toy 装配资产；复制一份机器人 Harness 目录，避免会话和已保存能力在局间串扰；用 `--no-dispatch-task`、独立端口和指定的卡（`CUDA_VISIBLE_DEVICES`/`MUJOCO_EGL_DEVICE_ID`，或 `NPU_DEVICE`）启动 `python -m steward.cli up`（GPU）或 `python -m steward_npu up`（NPU）；通过控制台对话把任务文件发给机器人；每 30 秒采一次 World State；机器人这一轮结束（控制台已接受任务，之后报告机器人不忙）、世界进程退出或到达墙钟上限时结束本局；这一轮里控制台上机器人的错误和系统消息写进 `episode.json` 的 `endMessages`；然后保存终态，并停掉本局自己启动的进程组。不会向不是它启动的进程发信号。Ctrl-C 或 SIGTERM 会结束所有正在运行的局，包括还在构建资产的局。`--dry-run` 的输出和 `plan.json` 里，`[machine].env` 中名字含 `KEY`、`TOKEN`、`SECRET` 或 `PASSWORD` 的变量值显示为 `<redacted>`；各局进程拿到的是真实值。
+
+<a id="one-improvement-iteration"></a>
 
 ## 一轮迭代怎么做
 
@@ -149,7 +155,7 @@ steward/rsi/runs/baseline/
 
 ## 手工跑整局
 
-也可以不用 `run`，按[自行运行 toy 装配评测](../docs/assembly-profile.zh.md)逐局手工运行，并收集 `score` 需要的文件。第一个终端，从仓库根目录：
+也可以不用 `run`，按[自行运行 toy 装配评测](../docs/assembly-profile.md)（[中文版](../docs/assembly-profile.zh.md)）逐局手工运行，并收集 `score` 需要的文件。第一个终端，从仓库根目录：
 
 ```sh
 EP=$PWD/steward/rsi/runs/manual/ep000-seed0
@@ -167,7 +173,7 @@ EP=$PWD/steward/rsi/runs/manual/ep000-seed0
 curl -s localhost:7400/wca/scene > "$EP/world_initial.json"
 python3 -c 'import json,sys; print(json.dumps({"agent":"robot","message":open(sys.argv[1]).read()}))' \
   steward/rsi/src/steward_rsi/tasks/airplane.md | curl -s -H 'Content-Type: application/json' -d @- localhost:7400/console/chat
-# 机器人这一轮结束或到你的时间上限时：
+# when the robot's turn has ended or your time limit is reached:
 curl -s localhost:7400/wca/scene > "$EP/world_state.json"
 ```
 
@@ -203,7 +209,79 @@ curl -s localhost:7400/wca/scene > "$EP/world_state.json"
   python -m steward_rsi export-sft steward/rsi/runs/r1 --out steward/rsi/runs/sft_r1.jsonl
   ```
   仅从官方通过且不在留出集中的回合提取多轮对话（保留 `reasoning_content` 思考文本与 `tool_calls`，按内容哈希去重），导出标准 OpenAI SFT JSONL。
+- **World-ICL 记忆**。RSI 默认使用 V0 经验卡。在 `[world_icl]` 中设置 `enabled = false` 可同时关闭经验检索、提示注入和 Ego 局内记录。默认的 `inject_only` 模式不会自动演练。若需在评审后自动演练，可设置 `mode = "full"`。省略 `mode` 时，旧配置 `learn = true` 仍会选择该模式。预演、`round --no-review` 和 `round --no-rehearse` 均会跳过自动演练。
 - **8 卡昇腾 NPU 模板与卡健康体检**：见 [`SERVING_NPU.md`](SERVING_NPU.md) 与 `profiles/npu_8card_{4b,180b_quant,api}.toml`；在 NPU 主机上运行 `check` 会自动检查 `npu-smi info`，拦截处于 `Alarm` 异常状态的卡号。
+
+## Steward 性能基线 V0
+
+自进化后保留了 [15 张经验卡](src/steward_rsi/data/world_icl_v2_unified.json)，记录可复用的操作步骤、检查方法和失败后的调整建议。例如，把物品放入抽屉时，先检查开口，再确认是否抓稳，松手后复查物品的位置。Universal Ego 在 `shadow` 模式下记录尝试并提醒重复失败，不拦截动作。每局仍由评测环境判分。
+
+### 数据集 v2.1 上的表现
+
+[v2.1 清单](../src/steward/benchmark-splits.v2.1.json)仅重新定义了 LIBERO 测试集，固定为 LIBERO-PRO 的 150 项和 LIBERO-Plus 的 200 项，每项使用初态 `init=0`。其余任务和划分沿用 v2。
+
+V0 选取下表中的五个集合，共 930 项任务，计划运行 1,789 局。其中训练 407 项、601 局，验证 102 项、458 局，测试 421 项、730 局。每项运行的局数按表执行。后续性能对比可复用此表，保持任务和每任务局数一致。待补行没有已报告的成绩，不计作零分。
+
+| 评测基准 | 数据划分 v2.1 | 任务数 | 每任务局数 | 计划局数 | 成功局数 / 总局数（成功率） |
+|---|---|---:|---:|---:|---:|
+| MetaWorld | 训练 | 36 | 2 | 72 | 待补 |
+| MetaWorld | 验证 | 9 | 5 | 45 | 16/45（35.6%） |
+| MetaWorld | 测试 | 5 | 10 | 50 | 10/50（20.0%） |
+| RoboTwin | 训练 | 32 | 2 | 64 | 待补 |
+| RoboTwin | 验证 | 8 | 5 | 40 | 22/40（55.0%） |
+| RoboTwin | 测试 | 10 | 5 | 50 | 11/50（22.0%） |
+| LIBERO 系列 | 训练 | 104 | 2 | 208 | 待补 |
+| LIBERO 系列 | 验证 | 26 | 3 | 78 | 21/78（26.92%） |
+| LIBERO 系列 | 测试 | 350 | 1 | 350 | 106/350（30.29%） |
+| RoboCasa | 训练 | 213 | 1 | 213 | 待补 |
+| RoboCasa | 验证 | 53 | 5 | 265 | 待补 |
+| RoboCasa | 测试 | 50 | 5 | 250 | 13/250（5.20%） |
+| Steward 内置 | 训练 | 22 | 2 | 44 | 待补 |
+| Steward 内置 | 验证 | 6 | 5 | 30 | 待补 |
+| Steward 内置 | 测试 | 6 | 5 | 30 | 待补 |
+| **合计** | — | **930** | — | **1,789** | — |
+
+### 复现 #96 的 18 项验证结果
+
+版本 `f574966895ca24dd1ff0c43309281e5f427a4639` 在 [#96 的 18 个验证任务](https://github.com/hengliao1972/steward/pull/96)上每个任务运行一局，成功 **11/18（61.1%）**。RoboTwin 和 LIBERO 各 4/6，RoboCasa 为 3/6。详见[逐局结果](baseline-v0.csv)。这 18 局单独报告，未计入上表。
+
+在 Linux 仓库根目录执行以下命令。准备 Python 3.11 及以上版本、Steward、已构建且有 Ego 配置的 DSH、可用的 SAM 服务和已安装的 v2 评测环境。将 `STEWARD_BENCH_ROOT` 指向评测根目录，在环境中设置 `DEEPSEEK_API_KEY`。若模板不在 `steward/var/dsh/robot-1`，用 `DSH_HOME` 指定其位置。每次运行使用新输出目录。正式运行会消耗模型和仿真资源。
+
+```sh
+export PYTHONPATH="$PWD/steward/src:$PWD/steward/rsi/src${PYTHONPATH:+:$PYTHONPATH}"
+python -m steward_rsi.baseline --bench-root "$STEWARD_BENCH_ROOT" --out runs/v0 --dry-run
+python -m steward_rsi.baseline --bench-root "$STEWARD_BENCH_ROOT" --out runs/v0
+```
+
+评测命令先校验任务划分和经验库的哈希值，再根据每局环境给出的指令检索经验。18 局全部取得有效判分后，命令写出 `summary.json`。评测使用原生渲染、Universal Ego 和 DeepSeek Flash。控制模型推理强度为 medium，视觉模型为 low，控制模型上下文为 1,048,576 个 Token，单次输出上限为 32,768 个 Token。每次启动等待上限为 240 秒，智能体每局有 1,800 秒。基础设施错误会中止评测。如需关闭记忆做对照，在评测命令前加 `STEWARD_WORLD_ICL=0` 并更换输出目录。
+
+单臂将物体放到支撑面后，即使仿真时间没有推进，Universal Ego 也会根据动作结束后这次相机观测确认物体的位置。`verified=true` 表示放置已确认。若 `requires_reobserve=true`，请重新观察场景再判断是否放好。`position_source` 标明 `placed_pos` 是观测值还是估计值。
+
+### 在训练集上继续自进化
+
+[示例配置](v0-train.toml)选取两个 LIBERO 客厅训练任务，每个任务运行两个初始状态。训练和验证都按评测任务表中的房间选择相机安装位置。按机器调整设备和后端，依次运行、评分和演练。演练会复测失败局与已通过的对照局，通过验收后将新经验写入 `steward/rsi/runs/v0-train/wicl/`。内置卡片和模型权重保持不变。这组命令从 V0 继续演练。生成这 15 张卡的完整历史训练记录尚未提供。
+
+```sh
+cfg=steward/rsi/v0-train.toml
+run=steward/rsi/runs/v0-train/train
+python -m steward_rsi --config "$cfg" run --name train
+python -m steward_rsi --config "$cfg" score "$run"
+python -m steward_rsi --config "$cfg" rehearse "$run"
+```
+
+## 运行单次基准评测
+
+安装 RSI 后，在仓库根目录运行 `python -m steward_rsi bench-driver`。下例预览机器人端口和 Ego 的启动命令，无需启动仿真器或调用模型。
+
+```sh
+python -m steward_rsi bench-driver --bench robotwin --task place_empty_cup --seed 0 --port 20971 --out steward/rsi/runs/cup-0 --dry-run
+```
+
+实际执行时，在 Linux 上准备 Python 3.11 或更高版本、基准环境依赖、Steward、已构建的 DSH 和配置好的机器人 Harness 模板，去掉 `--dry-run`。可用 `--port-python` 和 `--steward-python` 分别指定两个环境。每次运行使用新的输出目录。执行器启动机器人端口，在下一个端口连接 Ego，并在独立的 Harness 副本中运行 DSH。RoboTwin 将 `--seed` 映射为通过筛选的回合编号 `--key`。内置场景如 `--bench steward_bot --task screw-board` 通过 `steward.cli up --batch-report` 运行，占用三个连续端口。
+
+执行器写入 `eval.json` 和 `logs/`。外部基准还会生成记录结束原因和退出码的 `driver.json`，内置场景保留 `steward_report.json`。退出码 0 表示回合可评分，包括有判定结果的任务失败和超时。基础设施故障返回 1，取消返回 130。外部端口模式下，两次启动等待各默认最多 240 秒，启动后智能体默认有 1,800 秒。批量运行器的 `wall_minutes` 包含启动和清理时间。批量配置示例见 [API 配置](profiles/npu_8card_api.toml)。
+
+评分器从 `successRate` 中排除取消、基础设施故障和缺少判定结果的回合，用 `infraFailures` 记录无效回合数。`successRateAll` 的分母包含全部回合。配对验收时，基线有效而候选无效的回合仍按候选失败计算。
 
 ## 测试
 

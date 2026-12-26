@@ -69,7 +69,12 @@ def ego_render_scene(ego: dict, toward_camera: np.ndarray, room_center: list[flo
     data = copy.deepcopy(ego)
     entities = []
     for ent in data["entities"]:
-        if ent["id"] != data.get("self"):
+        if ent["id"] == data.get("self"):
+            # A gripper with no command yet has no measured state to render.
+            gripper = ent.get("stateVars", {}).get("gripper")
+            if gripper is not None and "value" not in gripper:
+                del ent["stateVars"]["gripper"]
+        else:
             if ent["role"] == "environment":
                 c = ent["pose"]["value"]["p"]
                 offset = np.array([c[0] - room_center[0], c[1] - room_center[1]])

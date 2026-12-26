@@ -88,6 +88,34 @@ def test_pour_checks_container_tilt_instead_of_wrist_roll(arm, monkeypatch, roll
         assert 'tilts the container' in '; '.join(receipt['issues'])
 
 
+def test_piper_pour_keeps_both_far_corners_above_the_table_through_the_return(arm, monkeypatch):
+    from test_esim_wrist import _scene
+    from steward.ego.planner import entity_box
+
+    model, scene = _scene()
+    held = scene.entity('e:3')
+    held.rigid.links[0].affordances.append(exact('pourable'))
+    box = entity_box(held)[0]
+    planner = Esim(model, arm=arm)
+    planner.piper_detections = arm.config
+    pitch = 1.05
+    monkeypatch.setattr(planner, '_arm_joints', lambda es: {
+        'lift': .85, 'reach': .3, 'wrist_yaw': 0., 'wrist_roll': 0., 'wrist_pitch': pitch})
+    monkeypatch.setattr(planner, '_grip_approach', lambda es, anchor, obj, spot, *args:
+                        ({'reach': .3, 'yaw': 0., 'wristPitch': pitch}, (spot[0] - box.hy, spot[1])))
+    checked = []
+    monkeypatch.setattr(arm, 'reachable_path', lambda targets: checked.extend(targets) is None)
+    receipt = planner.predict(scene, 'pour', {'on': 'e:4', 'roll': -2.3})
+    assert receipt['feasible'], receipt['issues']
+    assert checked and checked[-1]['wrist_roll'] == 0.
+    upright = arm.tool_rotation(0., 0., pitch)
+    for step in checked:
+        rotation = arm.tool_rotation(0., step['wrist_roll'], pitch) @ upright.T
+        for side in (-box.hx, box.hx):
+            corner = rotation @ [2 * box.hy, side, 0.]
+            assert step['lift'] + corner[2] >= checked[0]['lift'] - 1e-9
+
+
 @pytest.mark.parametrize('feedback', ['lagging', 'missing', 'missing_target', 'settled', 'loaded'])
 def test_place_keeps_its_load_unless_release_position_is_measured(monkeypatch, feedback):
     state = {'stamp': 0., 'joints': {'lift': .80, 'reach': .3}}
@@ -121,6 +149,45 @@ def test_place_keeps_its_load_unless_release_position_is_measured(monkeypatch, f
         with pytest.raises(SkillFailed, match='release'):
             executor._place(Job('j', 'place', 'r'), plan)
         assert {'gripper': 'open'} not in commands
+
+
+def test_piper_backs_up_before_reaching_for_a_lid_inside_minimum_reach(monkeypatch):
+    state = {'stamp': 0., 'toolOffset': 0., 'odometry': {'x': 0., 'y': 0., 'yaw': 0.},
+             'entities': {'lid': {'p': [.23, 0., .8]}}}
+    executor = SkillExecutor(lambda command: None, lambda: state, lambda eid: eid, MotionConfig())
+    monkeypatch.setattr(executor, '_dock', lambda *args: None)
+    monkeypatch.setattr(executor, '_align_lateral', lambda xy: None)
+    monkeypatch.setattr(executor, '_translate_to', lambda x, y, yaw: state['odometry'].update(x=x))
+
+    def reach(plan, xy, lift):
+        assert executor._reach_to(xy) == pytest.approx(.12)
+        raise SkillFailed('stop before extending')
+
+    monkeypatch.setattr(executor, '_reach_over', reach)
+    lid = {'target': 'lid', 'reach': .14, 'graspOffset': [-.14, 0.], 'lift': .8, 'piperFlatEdge': True}
+    with pytest.raises(SkillFailed, match='stop before extending'):
+        executor._pick_target(Job('j', 'pick', 'r'), lid)
+
+
+def test_piper_keeps_the_gripper_open_when_rim_pitch_does_not_settle(monkeypatch):
+    state = {'stamp': 0., 'toolOffset': 0., 'odometry': {'x': 0., 'y': 0., 'yaw': 0.},
+             'entities': {}, 'joints': {'wrist_pitch': .962, 'reach': .52}}
+    commands = []
+    executor = SkillExecutor(commands.append, lambda: state, lambda eid: eid, MotionConfig())
+    for name in ('_dock', '_align_lateral', '_reach_over', '_wait'):
+        monkeypatch.setattr(executor, name, lambda *args: None)
+
+    def tick():
+        state['stamp'] += .5
+        return state
+
+    monkeypatch.setattr(executor, '_tick', tick)
+    rim = {'target': 'box', 'targetP': [.52, 0., .8], 'reach': .52, 'lift': .8,
+           'wristPitch': 1.05, 'piperRim': True}
+    with pytest.raises(SkillFailed, match='wrist_pitch did not reach'):
+        executor._pick_target(Job('j', 'pick', 'r'), rim)
+    assert {'wrist_pitch': 1.05} in commands
+    assert not any('gripper' in command for command in commands)
 
 
 def test_place_reports_the_posterior_look_before_the_placement_evidence(monkeypatch):

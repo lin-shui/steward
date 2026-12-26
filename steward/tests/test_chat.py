@@ -58,6 +58,10 @@ def _fake_dsh(tmp_path):
         "    fh.write(sys.stdin.buffer.read().decode('utf-8'))\n"
         "with open(os.path.join(home, 'cwd'), 'w', encoding='utf-8') as fh:\n"
         "    fh.write(os.getcwd())\n"
+        "if 'DORO_MEMORY_FILE' in os.environ:\n"
+        "    memory = os.environ['DORO_MEMORY_FILE']\n"
+        "    os.makedirs(os.path.dirname(memory), exist_ok=True)\n"
+        "    with open(memory, 'x') as f: f.write('{\"type\":\"exit\",\"reason\":\"gave_up\",\"summary\":\"Blocked\",\"modelCalls\":2}\\n')\n"
         f"sys.stdout.buffer.write({lines!r}.encode('utf-8') + b'\\n')\n"))
 
 
@@ -110,6 +114,24 @@ def test_world_chat_keeps_its_session_and_targets_this_hosts_wca(tmp_path):
     assert (world / "stdin").read_text(encoding="utf-8").startswith("操作员请求：")
     assert chat.state(since=state["messages"][-1]["id"])["messages"] == []
     assert not state["agents"]["robot"]["available"]
+
+
+def test_chat_uses_the_local_runtime_and_reports_a_launcher_that_exits_without_a_result(tmp_path):
+    world = _home(tmp_path, "world", "world-task")
+    runtime = tmp_path / "var/runtime/bin"
+    runtime.mkdir(parents=True)
+    node = runtime / ("node.exe" if os.name == "nt" else "node")
+    node.touch(mode=0o755)
+    script = _launcher(tmp_path, "sys.stdin.read()\n"
+                       "with open(os.path.join(os.environ['DSH_HOME'], 'node'), 'w') as out:\n"
+                       "    out.write(shutil.which('node') or '')\n")
+    chat = HarnessChat(ChatConfig(dsh=script, cwd=tmp_path, env_file=tmp_path / ".env", world_home=world),
+                       lambda: "unused")
+    chat.send("world", "hello")
+    _wait_idle(chat, "world")
+    assert Path((world / "node").read_text()) == node
+    last = chat.state()["messages"][-1]
+    assert last["role"] == "error" and "没有返回完成事件" in last["text"]
 
 
 def test_robot_chat_takes_control_for_the_turn_and_gives_it_back(tmp_path):
@@ -236,7 +258,8 @@ def _recording_dsh(tmp_path):
         "    fh.write(json.dumps({'resumed': '--session-id' in args, 'text': text}) + '\\n')\n"
         "print(json.dumps({'type': 'session', 'sessionId': 's-1'}), flush=True)\n"
         "if text.endswith('⏳'):\n"
-        "    time.sleep(30)\n"))
+        "    time.sleep(30)\n"
+        "print(json.dumps({'type': 'final', 'sessionId': 's-1', 'text': 'done'}), flush=True)\n"))
 
 
 def _turns(home: Path) -> list[dict]:
@@ -250,6 +273,115 @@ def _robot_ego(calls: list, identity=None) -> JsonServer:
     if identity is not None:
         identity().add_routes(routes)
     return JsonServer(routes).start()
+
+
+@pytest.mark.parametrize("target,profile", [("world", "world-task"), ("robot", "ego"), ("robot", "doro")])
+def test_console_routes_sys2_without_keys_and_restores_the_profile_default(tmp_path, monkeypatch, target, profile):
+    for key in ("DORO_MODEL", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    home = _home(tmp_path, "home", profile)
+    (home / "profiles" / profile / "package.json").write_text("{}")
+    ego = _robot_ego([])
+    try:
+        cfg = ChatConfig(dsh=_fake_dsh(tmp_path), cwd=tmp_path, env_file=tmp_path / ".env",
+                         world_home=home, robot_home=home, doro_home=home, ego_api=ego.url,
+                         controller="doro-bot" if profile == "doro" else "robot-1")
+        chat = HarnessChat(cfg, lambda: "unused")
+        options = chat.state()["agents"][target]["modelOptions"]
+        assert options["models"]["sys-2"] == () and options["default"] != "sys-2"
+        with pytest.raises(HttpError, match="思考强度"):
+            chat.send(target, "invalid", model="sys-2", reasoning_effort="high")
+        chat.send(target, "hello", model="sys-2")
+        _wait_idle(chat, target)
+        assert chat.turn_status(target)[1] is None
+        patch = (home / "patch.yml").read_text()
+        assert "provider: sys-2" in patch and "sys2.js" in patch and "reasoningEffort" not in patch
+        assert ("steward-ego-reflection" in patch) == (profile == "ego")
+        if profile == "doro":
+            with pytest.raises(HttpError, match="OPENAI_API_KEY"):
+                chat.send(target, "needs default key")
+            monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+        chat.send(target, "use default")
+        _wait_idle(chat, target)
+        assert "sys-2" not in (home / "patch.yml").read_text()
+        assert "--session-id\nsession-1" in (home / "argv").read_text()
+    finally:
+        ego.stop()
+
+
+def test_doro_switches_model_and_effort_on_the_next_turn_in_the_same_session(tmp_path, monkeypatch):
+    home = _home(tmp_path, "doro-bot", "doro")
+    (home / "profiles/doro/package.json").write_text("{}")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("DORO_MODEL", raising=False)
+    ego = _robot_ego([])
+    try:
+        chat = HarnessChat(ChatConfig(dsh=_fake_dsh(tmp_path), cwd=tmp_path, env_file=tmp_path / ".env",
+                                      doro_home=home, controller="doro-bot", ego_api=ego.url), lambda: "unused",
+                           scenario_verdict=lambda task: lambda: {"task": task, "scenarioTask": "score-only task",
+                                                                  "goal": {"checks": ["world-only check"]}, "sample": "turn_end"})
+        expected = json.loads((Path(__file__).parent / "expected/doro-chat-models.json").read_text(encoding="utf-8"))
+        assert json.loads(json.dumps(chat.state()["agents"]["robot"]["modelOptions"])) == expected
+        monkeypatch.setenv("DORO_MODEL", "gateway-default")
+        options = chat.state()["agents"]["robot"]["modelOptions"]
+        assert options["default"] == "gateway-default" and options["models"]["gateway-default"] == ()
+        for target, model, effort in [("robot", "gpt-4.1-mini", "high"), ("robot", "gpt-6.2-astra", "none"),
+                                      ("robot", "gpt-6.2-sol", "minimal"), ("robot", "absent", None),
+                                      ("robot", "deepseek-v4-pro", "medium"), ("world", "gpt-5.4", "low")]:
+            with pytest.raises(HttpError) as err:
+                chat.send(target, "go", model=model, reasoning_effort=effort)
+            assert err.value.status == 400
+        assert chat.state()["messages"] == []
+        chat.send("robot", " go 场景建模时的\n", model="gpt-6.1-terra", reasoning_effort="none")
+        _wait_idle(chat, "robot")
+        assert chat.agents["robot"].doro_outcome["reason"] == "gave_up"
+        verdict_file, = (home / "doro-verdicts").glob("*.json")
+        verdict = json.loads(verdict_file.read_text())
+        assert verdict["task"] == " go 场景建模时的\n" and verdict["sample"] == "turn_end"
+        assert verdict["doroOutcome"] == chat.agents["robot"].doro_outcome
+        memory = Path(verdict["doroOutcome"]["memoryFile"])
+        assert verdict_file.stem == memory.stem
+        responses = (home / "patch.yml").read_text()
+        assert "provider: doro-openai-responses" in responses and 'reasoningEffort: "off"' in responses
+        chat.send("robot", "continue", model="gpt-4.1-mini")
+        _wait_idle(chat, "robot")
+        assert len(list((home / "doro-verdicts").glob("*.json"))) == 2
+        for visible in ((home / "stdin").read_text(), memory.read_text(), json.dumps(chat.doro_context("", 0)),
+                        json.dumps(chat.robot_transcript())):
+            assert "world-only check" not in visible and "score-only task" not in visible
+        patch = (home / "patch.yml").read_text()
+        assert "provider: openai\n" in patch and 'model: "gpt-4.1-mini"' in patch and "reasoningEffort" not in patch
+        with pytest.raises(HttpError, match="GEMINI_API_KEY") as missing:
+            chat.send("robot", "switch", model="gemini-4-carbon")
+        assert missing.value.status == 503
+        monkeypatch.delenv("OPENAI_API_KEY")
+        (tmp_path / ".env").write_text("GEMINI_API_KEY=test-gemini\n")
+        chat.send("robot", "continue", model="gemini-4-carbon", reasoning_effort="low")
+        _wait_idle(chat, "robot")
+        patch = (home / "patch.yml").read_text()
+        assert 'provider: google\n' in patch and 'model: "gemini-4-carbon"' in patch and 'reasoningEffort: "low"' in patch
+        with pytest.raises(HttpError, match="DEEPSEEK_API_KEY") as missing:
+            chat.send("robot", "switch", model="deepseek-flash")
+        assert missing.value.status == 503
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-test")
+        for model, effort, expected_effort in [("deepseek-flash", "none", "off"), ("deepseek-v4-pro", None, "high")]:
+            chat.send("robot", "continue", model=model, reasoning_effort=effort)
+            _wait_idle(chat, "robot")
+            patch = (home / "patch.yml").read_text()
+            assert f'provider: deepseek-official\n    model: "{model}"\n    reasoningEffort: "{expected_effort}"' in patch
+            assert "--session-id\nsession-1" in (home / "argv").read_text()
+        with pytest.raises(HttpError, match="OPENAI_API_KEY"):
+            chat.send("robot", "switch", model="gpt-4.1-mini")
+        monkeypatch.setenv("DORO_MODEL", "gemini-robotics-er-2-preview")
+        chat.send("robot", "use default")
+        _wait_idle(chat, "robot")
+        assert chat.agents["robot"].doro_outcome["reason"] == "gave_up"
+        assert "--session-id\nsession-1" in (home / "argv").read_text()
+    finally:
+        ego.stop()
 
 
 @pytest.mark.parametrize("embodiment", ["agilex-usd", "cobot-magic", "unregistered-twin"])
@@ -471,3 +603,144 @@ def test_ego_runtime_control_blocks_other_clients_until_released(kitchen_root, t
     finally:
         runtime.executor.cancel()
         host.stop()
+
+
+def test_doro_context_keeps_published_experience_and_resets_only_task_memory(tmp_path, monkeypatch):
+    from steward.doro import publish_experience
+
+    home = _home(tmp_path, "doro-bot", "doro")
+    (home / "profiles/doro/package.json").write_text("{}")
+    monkeypatch.setenv("OPENAI_API_KEY", "offline-test")
+    monkeypatch.delenv("DORO_MODEL", raising=False)
+    monkeypatch.delenv("DORO_EXPERIENCE_FILE", raising=False)
+    monkeypatch.delenv("DORO_MAX_MODEL_CALLS", raising=False)
+    first = publish_experience(home, 0, "Read hand feedback.")
+    script = _launcher(tmp_path, """import json, pathlib
+task = sys.stdin.read()
+path = pathlib.Path(os.environ["DORO_MEMORY_FILE"])
+path.parent.mkdir(parents=True, exist_ok=True)
+lesson = pathlib.Path(os.environ["DORO_EXPERIENCE_FILE"]).read_text()
+with path.open("x") as stream:
+    print(json.dumps({"type": "task", "maxModelCalls": int(os.environ["DORO_MAX_MODEL_CALLS"])}), file=stream)
+    print(json.dumps({"type": "input", "message": [{"type": "text", "text": task}]}), file=stream, flush=True)
+    if task.endswith("first task"):
+        while not (path.parent.parent / "finish").exists():
+            time.sleep(.01)
+    print(json.dumps({"type":"exit","reason":"completed","summary":lesson,"modelCalls":1}), file=stream)
+print(json.dumps({"type":"final","sessionId":"session-1","text":"done"}), flush=True)
+""")
+    ego = _robot_ego([])
+    try:
+        chat = HarnessChat(ChatConfig(dsh=script, cwd=tmp_path, env_file=tmp_path / ".env",
+                                      doro_home=home, controller="doro-bot", ego_api=ego.url), lambda: "unused")
+        context = chat.doro_context("", 0)
+        assert context["experience"] == {"file": first.path.name, "revision": 1, "text": first.text()}
+        assert context["memory"] is None and context["selected"] == "default"
+        assert [o["id"] for o in context["options"]] == ["default", "v1"]
+        assert chat.state()["agents"]["robot"]["defaultMaxModelCalls"] == 100
+        for invalid in (0, True, 1.5, "64", 2**53):
+            with pytest.raises(HttpError, match="调用上限"):
+                chat.send("robot", "invalid budget", max_model_calls=invalid)
+        chat.send("robot", "first task", max_model_calls=64)
+        assert chat.doro_context("", 0)["memory"]["status"] == "running"
+        publish_experience(home, 1, "Read hand feedback. Inspect the support.")
+        updated = chat.doro_context("", 0)
+        assert updated["experience"]["revision"] == 2
+        assert updated["memory"]["experience"]["revision"] == 1
+        (home / "finish").touch()
+        _wait_idle(chat, "robot")
+        old = chat.doro_context("", 0)["memory"]
+        assert old["maxModelCalls"] == old["entries"][0]["maxModelCalls"] == 64
+        assert old["entries"][-1]["summary"] == first.text()
+        assert old["status"] == "completed"
+        assert chat.doro_context(old["id"], old["next"])["memory"]["entries"] == []
+        chat.send("robot", "second task")
+        _wait_idle(chat, "robot")
+        new = chat.doro_context(old["id"], old["next"])["memory"]
+        assert new["maxModelCalls"] == new["entries"][0]["maxModelCalls"] == 100
+        assert new["start"] == 0 and new["id"] != old["id"]
+        assert new["instruction"] == "second task" and new["experience"]["revision"] == 2
+        assert new["entries"][-1]["summary"] == updated["experience"]["text"]
+        candidates = home / "doro-experience/candidates"
+        candidates.mkdir()
+        candidate = candidates / "易碎物间取杯.txt"
+        candidate.write_text("Lift before retracting.", encoding="utf-8")
+        saved = (home / "doro-experience/v2.txt").stat().st_mtime_ns + 1_000_000_000
+        os.utime(candidate, ns=(saved, saved))
+        choice = "candidate/" + candidate.name
+        following = chat.doro_context("", 0)
+        assert following["selected"] == "default" and following["experience"]["file"] == candidate.name
+        chat.send("robot", "follow the latest iteration")
+        candidate.write_text("Reobserve the support.", encoding="utf-8")
+        os.utime(candidate, ns=(saved, saved))
+        _wait_idle(chat, "robot")
+        assert chat.doro_context("", 0)["memory"]["entries"][-1]["summary"] == "Lift before retracting."
+        chat.config.doro_experience = first.path
+        assert chat.doro_context("", 0)["experience"]["text"] == first.text()
+        chat.select_experience("latest")
+        assert chat.doro_context("", 0)["experience"]["text"] == "Reobserve the support."
+        chat.config.doro_experience = None
+        with pytest.raises(HttpError, match="列表"):
+            chat.select_experience("../" + candidate.name)
+        chat.select_experience(choice)
+        preview = chat.doro_context("", 0)
+        assert preview["selected"] == choice and preview["experience"]["text"] == candidate.read_text()
+        assert preview["memory"]["experience"]["file"] == candidate.name
+        chat.send("robot", "test candidate")
+        chat.select_experience("v1")
+        _wait_idle(chat, "robot")
+        previous = chat.doro_context("", 0)
+        assert previous["memory"]["experience"] == {"file": candidate.name, "revision": None}
+        assert previous["memory"]["entries"][-1]["summary"] == candidate.read_text()
+        chat.send("robot", "use older revision")
+        _wait_idle(chat, "robot")
+        assert chat.doro_context("", 0)["memory"]["entries"][-1]["summary"] == first.text()
+        chat.select_experience(choice)
+        candidate.unlink()
+        with pytest.raises(HttpError, match="移除"):
+            chat.send("robot", "removed candidate")
+        assert chat.doro_context("", 0)["experience"]["error"]
+        chat.select_experience("default")
+        chat.reset("robot")
+        assert chat.doro_context(old["id"], 0) == updated | {"memory": None}
+        assert (home / "doro-memory" / old["file"]).is_file()
+    finally:
+        (home / "finish").touch()
+        ego.stop()
+
+
+def test_latest_iteration_advances_between_candidates_and_publications(tmp_path):
+    from steward.doro import experience_options, publish_experience, register_candidate
+
+    initial = publish_experience(tmp_path, 0, "Original lesson")
+    clock = initial.path.stat().st_mtime_ns
+    for name, seconds in [("z-first", 1), ("a-second", 2)]:
+        source = tmp_path / name / "candidate.experience.txt"
+        source.parent.mkdir()
+        source.write_text(name)
+        saved = register_candidate(tmp_path, source)
+        stamp = clock + seconds * 1_000_000_000
+        os.utime(saved, ns=(stamp, stamp))
+    assert experience_options(tmp_path)["default"].text() == "a-second"
+    published = publish_experience(tmp_path, 1, "Published after both candidates")
+    stamp = clock + 3_000_000_000
+    os.utime(published.path, ns=(stamp, stamp))
+    options = experience_options(tmp_path)
+    assert options["default"] == published
+    assert options["v1"] == initial
+    assert options["candidate/z-first.txt"].text() == "z-first"
+
+
+def test_doro_memory_paging_waits_for_the_whole_utf8_line(tmp_path):
+    from steward.doro import DoroExperience, DoroTask
+    path = tmp_path / "turn.jsonl"
+    task = DoroTask(path, "观察", DoroExperience(None, 0))
+    line = json.dumps({"type": "exit", "summary": "完成"}, ensure_ascii=False).encode()
+    assert task.memory_page("", 0)["entries"] == []
+    path.write_bytes(b'{"type":"task"}\n' + line[:-2])
+    first = task.memory_page("", 0)
+    assert first["entries"] == [{"type": "task"}]
+    with path.open("ab") as stream:
+        stream.write(line[-2:] + b"\n")
+    assert task.memory_page("turn", first["next"])["entries"] == [json.loads(line)]
+    assert task.memory_page("turn", 2)["start"] == 0

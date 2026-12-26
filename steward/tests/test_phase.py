@@ -15,7 +15,7 @@ from steward.assets.generators import steward_bot
 from steward.authoring.service import AuthoringService
 from steward.ego.classify import classify
 from steward.ego.estimator import EgoEstimator
-from steward.ego.perception import box_of, decode_rgbd
+from steward.ego.perception import box_of, decimated, decode_rgbd
 from steward.ego.runtime import EgoRuntime, RobotLink
 from steward.ego.server import ego_api
 from steward.net import call
@@ -68,22 +68,32 @@ def test_every_phase_level_names_its_module_choices():
 def test_switching_the_phase_level_changes_the_sensors_and_the_robot_follows(kitchen_root, tmp_path):
     host = StewardHost(kitchen_root, scenario="phase0-chores", speed=4.0, seed=3, run_dir=tmp_path).start()
     runtime = EgoRuntime(RobotLink(host.robot_servers["w:robot-1"].url), steward_bot().to_dict())
+
+    def in_phase(mode: str, min_tracks: int = 0) -> bool:
+        # Perception updates the tracks and fuses their clouds under this same lock.
+        with runtime._lock:
+            tracks = runtime.estimator.tracks
+            if runtime.perception_mode != mode or len(tracks) < min_tracks:
+                return False
+            if mode == "rgbd":
+                assert all(t.voxels is not None for t in tracks.values()), (
+                    "after the switch every object comes from the RGB-D pipeline"
+                )
+            return True
+
     runtime.start()
     try:
         assert "detections" in host.sim.sensors("w:robot-1")
-        _pump_until(host, lambda: runtime.perception_mode == "detections" and len(runtime.estimator.tracks) > 3)
+        _pump_until(host, lambda: in_phase("detections", min_tracks=4))
         assert console_state(host)["phase"]["level"] == "phase0"
         with pytest.raises(ValueError):
             host.set_phase("phase9")
         state = host.set_phase("phase1")
         assert state["level"] == "phase1" and host.sim.events[-1]["type"] == "phase/switch"
         assert host.sim.sensors("w:robot-1").get("imaging") == "rgbd"
-        _pump_until(host, lambda: runtime.perception_mode == "rgbd")
-        _pump_until(host, lambda: len(runtime.estimator.tracks) > 3)
-        assert all(t.voxels is not None for t in runtime.estimator.tracks.values()), \
-            "after the switch every object comes from the RGB-D pipeline"
+        _pump_until(host, lambda: in_phase("rgbd", min_tracks=4))
         host.set_phase("phase0")
-        _pump_until(host, lambda: runtime.perception_mode == "detections")
+        _pump_until(host, lambda: in_phase("detections"))
     finally:
         runtime.stop()
         host.stop()
@@ -634,13 +644,18 @@ def test_phase1_keeps_the_far_edge_of_a_counter(kitchen_root):
         sim.data.qpos[sim.model.jnt_qposadr[jid]] = val
     sim.command("w:robot-1", {"base": [0.6, -2.2, 1.57]})
     mujoco.mj_forward(sim.model, sim.data)
-    est = EgoEstimator(robot_model=steward_bot().to_dict())
-    est.update_rgbd(decode_rgbd(sim.rgbd("w:robot-1")))
-    gt = sim.entity_obb("w:counter-1")
-    counter = min((t for t in est.tracks.values() if t.category == "counter"),
+    try:
+        frame = decode_rgbd(sim.rgbd("w:robot-1"))
+        gt = sim.entity_obb("w:counter-1")
+    finally:
+        sim.stop()
+    runtime = EgoRuntime(RobotLink("http://unused.invalid"), steward_bot().to_dict())
+    runtime.estimator.update_rgbd(decimated(frame, runtime._perception_rows(frame), runtime.config.depth_join))
+    counter = min((t for t in runtime.estimator.tracks.values() if t.category == "counter"),
                   key=lambda t: float(np.linalg.norm(t.pos - gt.center)))
     assert float(np.linalg.norm(counter.pos - gt.center)) < 0.12
     assert float(np.mean(np.abs(np.sort(counter.size) - np.sort(gt.size)))) < 0.05
+    assert counter.pos[1] + counter.size[1] / 2 == pytest.approx(gt.center[1] + gt.size[1] / 2, abs=0.05)
 
 
 def test_a_label_perception_never_reported_does_not_break_the_next_rgbd_frame(kitchen_root):

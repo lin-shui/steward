@@ -60,10 +60,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install CPU rendering libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
+        run: bash scripts/install-ci-rendering.sh
 
       - name: Install locked Steward dependencies
         run: uv sync --locked --group dev --extra usd
@@ -155,9 +152,25 @@ jobs:
           test "$CORE_RESULT" = success && test "$LIVE_SAM_RESULT" = success
 
   steward-extensions:
-    name: Steward extensions
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Steward extensions
+            harness: true
+            selection: not (test_cobot_ego.py or test_chores.py or test_puzzle.py)
+          - name: Steward extensions (chores and puzzles)
+            harness: false
+            selection: test_chores.py or test_puzzle.py
+          - name: Steward extensions (Cobot Magic)
+            harness: false
+            selection: test_cobot_ego.py and not agilex-usd
+          - name: Steward extensions (AgileX USD)
+            harness: false
+            selection: test_cobot_ego.py and agilex-usd
     defaults:
       run:
         shell: bash
@@ -187,23 +200,21 @@ jobs:
           python-version: "3.11"
 
       - name: Install CPU rendering libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
+        run: bash scripts/install-ci-rendering.sh
 
       - name: Install locked Steward dependencies
         id: steward-deps
         run: uv sync --locked --group dev --extra usd
 
       - name: Run RSI tests
+        if: ${{ matrix.harness }}
         env:
           PYTHONPATH: rsi/src
         run: uv run --locked --extra usd python -m pytest rsi/tests -ra
 
       - name: Build the Steward Harness
         id: harness-build
-        if: ${{ !cancelled() && steps.steward-deps.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.harness && steps.steward-deps.outcome == 'success' }}
         working-directory: steward/dsh
         run: |
           pnpm install --frozen-lockfile
@@ -213,7 +224,8 @@ jobs:
         if: ${{ !cancelled() && steps.steward-deps.outcome == 'success' }}
         env:
           STEWARD_LOCALIZATION_EXPERIMENT: "1"
-        run: uv run --locked --extra usd python -m pytest tests --steward-suite=extensions -ra
+          SELECTION: ${{ matrix.selection }}
+        run: uv run --locked --extra usd python -m pytest tests --steward-suite=extensions -k "$SELECTION" -ra
 
       - name: Run Steward Harness and Skill tests
         if: ${{ !cancelled() && steps.harness-build.outcome == 'success' }}

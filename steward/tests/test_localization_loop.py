@@ -24,6 +24,7 @@ from steward.math3d import yaw_from_quat
 from steward.world.sim import PerceptionConfig, WorldSim
 
 
+@pytest.mark.usefixtures("simulated_localization")
 @pytest.mark.parametrize("seed", [0, 1, 2])
 @pytest.mark.parametrize("mode", ["baseline", "drift", pytest.param("segmented", marks=[
     pytest.mark.steward_extension,

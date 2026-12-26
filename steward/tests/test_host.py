@@ -123,3 +123,70 @@ def test_ego_runtime_forgets_ego_state_on_a_reset_before_the_clock_moved(kitchen
     assert runtime.estimator is not old and runtime.estimator.version == 1
     assert not runtime._roles
     host.stop()
+
+
+def test_switch_controller_creates_independent_phase1_session_over_http(kitchen_root, tmp_path):
+    from steward.world.chat import ChatConfig
+
+    robot_home, doro_home = tmp_path / "robot", tmp_path / "doro"
+    for home, profile in [(robot_home, "ego"), (doro_home, "doro")]:
+        package = home / "profiles" / profile / "package.json"
+        package.parent.mkdir(parents=True)
+        package.write_text("{}")
+    config = ChatConfig(dsh=tmp_path, cwd=tmp_path, env_file=tmp_path / ".env",
+                        robot_home=robot_home, doro_home=doro_home)
+    host = StewardHost(kitchen_root, scenario="phase0-kitchen", phase="phase0", chat=config,
+                       run_dir=tmp_path / "run").start()
+    retired = []
+    host.before_episode_reset = lambda: retired.append(host.chat.controller)
+    host.on_episode_loaded = lambda: None
+
+    def select(controller):
+        return _pump_while(host, lambda: call("POST", host.wca.url + "/wca/episode",
+                           {"action": "load", "scenario": "phase0-kitchen", "controller": controller}))
+
+    try:
+        robot = host.chat.agents["robot"]
+        robot.session_id = "robot-old-session"
+        assert "error" not in select("doro-bot")
+        assert (host.phase, robot.profile, robot.home, robot.session_id) == ("phase1", "doro", doro_home, None)
+        assert host.sim.perception.mode == "rgbd"
+        assert "doro-bot" in robot.brief
+        with pytest.raises(HttpError) as mismatch:
+            call("POST", host.wca.url + "/console/chat", {"agent": "robot", "controller": "robot-1", "message": "go"})
+        assert mismatch.value.status == 409
+        assert call("POST", host.wca.url + "/wca/phase", {"level": "phase1"})["level"] == "phase1"
+        with pytest.raises(HttpError) as conflict:
+            call("POST", host.wca.url + "/wca/phase", {"level": "phase0"})
+        assert conflict.value.status == 409
+        assert select("unknown")["error"].status == 400
+        assert host.phase == "phase1"
+        robot.session_id = "doro-old-session"
+        assert "error" not in select("robot-1")
+        assert (host.phase, robot.profile, robot.home, robot.session_id) == ("phase0", "ego", robot_home, None)
+        assert retired == ["robot-1", "doro-bot"]
+    finally:
+        host.stop()
+
+
+def test_console_verdict_belongs_to_the_request_and_original_episode(tmp_path):
+    host = StewardHost(tmp_path, scenario="test-size-select", seed=17).start()
+    try:
+        task = host.scenario["task"].strip()
+        instruction = task + " 场景建模时的"
+        verdict = host._scenario_verdict(instruction)
+        row = verdict()
+        assert row["task"] == instruction and row["scenarioTask"] == task
+        assert row["initialGoal"] == row["goal"]
+        assert (row["seed"], row["sample"], row["status"]) == (17, "turn_end", "incomplete")
+        assert [c["id"] for c in row["goal"]["checks"] if c["role"] == "outcome"] == ["medium-on-plate"]
+        assert host._scenario_verdict(task)()["scenarioTask"] == task
+        changed_request = host._scenario_verdict("Open the hand")
+        host.sim.edit_move("w:small", {"on": "w:table", "offset": [0.35, -0.23]})
+        row = changed_request()
+        assert row["task"] == "Open the hand" and row["scenarioTask"] == task
+        assert not row["initialGoal"]["failed"] and row["goal"]["failed"]
+        host.sim.reset()
+        assert verdict() is None and changed_request() is None
+    finally:
+        host.stop()

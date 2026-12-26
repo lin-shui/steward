@@ -24,6 +24,7 @@ steward = "steward.cli:main"
 dev = [
     "pytest>=8.0",
     "pytest-cov>=7.1.0",
+    "pyyaml>=6.0",
     "requests>=2.31",
 ]
 
@@ -33,6 +34,13 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/steward"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"dsh/packages/dsh-bundle-doro/models.json" = "steward/doro_models.json"
+"embodiments/generated/libero-mounted-panda-floor.yaml" = "steward/profiles/generated/libero-mounted-panda-floor.yaml"
+"embodiments/generated/libero-mounted-panda-living-room.yaml" = "steward/profiles/generated/libero-mounted-panda-living-room.yaml"
+"embodiments/generated/libero-mounted-panda-study.yaml" = "steward/profiles/generated/libero-mounted-panda-study.yaml"
+"embodiments/generated/libero-mounted-panda.yaml" = "steward/profiles/generated/libero-mounted-panda.yaml"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -268,7 +268,8 @@ export interface ProblemReport {
 export interface SkillJob {
   id: string
   skill: string
-  receipt: string
+  /** Prediction id for a receipt-backed skill. Direct body work blocks have none. */
+  receipt?: string
   state: 'running' | 'succeeded' | 'failed' | 'stopped'
   message: string
   log: string[]
@@ -304,6 +305,64 @@ export abstract class EgoService extends Service {
   }
 
   /**
+   * @returns whether the connected runtime advertised point segmentation at registration.
+   */
+  supportsPointSegmentation(): boolean {
+    return false
+  }
+
+  /**
+   * Locate a visible target in one current RGB-D view without commanding motion.
+   * @param target - short English noun phrase.
+   * @param camera - sensor id, or undefined for the runtime's default camera.
+   * @param signal - caller cancellation.
+   * @returns review status, image evidence and available 3D measurements.
+   */
+  abstract locate(target: string, camera?: string, signal?: AbortSignal): Promise<JsonObject>
+
+  /**
+   * Pin this client to the running body before a task can predict or execute motion.
+   * @param signal - caller cancellation.
+   * @returns the instance identity, available sensors, joint limits and motion capabilities.
+   */
+  abstract bindBody(signal?: AbortSignal): Promise<JsonObject>
+
+  /** Check an ordered block against the live body without moving it.
+   * @param actions - instance-specific body actions in execution order.
+   * @param signal - cancellation signal.
+   * @returns feasibility and the first rejected action.
+   */
+  abstract previewBlock(actions: JsonObject[], signal?: AbortSignal): Promise<JsonObject>
+
+  /** Compare current RGB-D tile samples to the observed full-size printed reference.
+   * @param side - number of tiles per side.
+   * @param widthM - physical width of the assembled square in metres.
+   * @param signal - cancellation signal.
+   * @returns observed tile centres, cell assignments, rotations and correlation scores.
+   */
+  abstract printGrid(side: number, widthM: number, signal?: AbortSignal): Promise<JsonObject>
+
+  /** Start an ordered body-control job on the bound instance.
+   * @param actions - instance-specific body actions in execution order.
+   * @param requestId - unique key shared with cancellation and transport retries.
+   * @param signal - cancellation signal.
+   * @returns job whose postcondition tracks completed actions.
+   */
+  abstract executeBlock(actions: JsonObject[], requestId: string, signal?: AbortSignal): Promise<SkillJob>
+
+  /** Interrupt this request's motion and retain its completed prefix.
+   * @param requestId - key supplied when starting the block.
+   * @returns cancellation status.
+   */
+  abstract cancelBlock(requestId: string): Promise<JsonObject>
+
+  /** Read encoder and hand feedback in the body control frames.
+   * @param signal - cancellation signal.
+   * @returns current measured body state.
+   */
+  abstract bodyFeedback(signal?: AbortSignal): Promise<JsonObject>
+
+  /**
    * Robot pose, held object, current skill and the objects in the Ego-State.
    * @param signal - caller cancellation.
    * @returns the compact Ego-State summary.
@@ -321,9 +380,11 @@ export abstract class EgoService extends Service {
   /**
    * What the robot cameras detect right now.
    * @param signal - caller cancellation.
-   * @returns visible categories, ranges and the camera of each, plus saved camera image paths when available.
+   * @param camera - optional advertised Doro snapshot camera for inline JPEG evidence.
+   * @param refresh - capture a new synchronized exposure on a body advertising refreshCamera. Requires a named camera.
+   * @returns visible categories and ranges, or a selected camera image with its detections and sample time.
    */
-  abstract observe(signal?: AbortSignal): Promise<JsonObject>
+  abstract observe(signal?: AbortSignal, camera?: string, refresh?: boolean): Promise<JsonObject>
 
   /**
    * Start looking around in place to extend the Ego-State.
@@ -476,6 +537,27 @@ export abstract class EgoService extends Service {
    * @returns shared sensor timestamp, saved image paths, camera calibration and the same-sample gripper pose; no absolute poses.
    */
   abstract captureCameras(signal?: AbortSignal): Promise<JsonObject>
+
+  /** Whether this robot exposes isolated sensor-side Python cells. */
+  supportsPerceptionPython(): boolean { return false }
+
+  /** Whether this robot accepts episode-local estimator hooks. */
+  supportsEstimatorPlugins(): boolean { return false }
+
+  /**
+   * Inspect or edit the isolated estimator program for this robot.
+   * @param _request - management operation and optional Python source.
+   * @param _signal - caller cancellation.
+   * @returns a revision, replay diagnostics or program status.
+   */
+  estimatorPlugin(_request: JsonObject, _signal?: AbortSignal): Promise<JsonObject> {
+    throw new EgoError('This Ego provider does not expose estimator plugins')
+  }
+
+  /** Execute a read-only sensor program in the robot-side worker. */
+  runPerceptionPython(_request: JsonObject, _signal?: AbortSignal): Promise<JsonObject> {
+    throw new EgoError('This Ego provider does not expose Python perception')
+  }
 
   /**
    * Read fixed RGB intrinsics and relative extrinsics without imaging or motion.

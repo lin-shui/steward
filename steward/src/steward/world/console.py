@@ -13,7 +13,8 @@ from pathlib import Path
 
 from steward.math3d import quat_rotate, yaw_from_quat
 from steward.net import HttpError
-from steward.world.thinking import thinking_state, thinking_text
+from steward.world.collision_view import collision_wireframe
+from steward.world.thinking import doro_outputs, thinking_state, thinking_text
 
 CONSOLE_HTML = Path(__file__).with_name("console.html")
 
@@ -21,17 +22,19 @@ UPRIGHT_COS = math.cos(math.radians(20.0))  # same threshold the relative-poses 
 
 
 def _box(entity_id: str, category: str, role: str, obb) -> dict:
-    """One ground-truth box for the console. ``yaw`` is the heading of the entity's frame; for an
+    """One ground-truth box for the console, with its full orientation in ``quat``.
+
+    ``yaw`` is the heading of the entity's frame; for an
     object lying face-down (its top face against the support) that heading reads as the mirrored
     one, so ``upright`` says whether the entity's +z axis still points up and the yaw can be read
     as a heading at all."""
     return {"id": entity_id, "category": category, "role": role, "center": [round(v, 4) for v in obb.center],
-            "size": [round(v, 4) for v in obb.size], "yaw": round(yaw_from_quat(obb.quat), 4),
+            "size": [round(v, 4) for v in obb.size], "quat": obb.quat, "yaw": round(yaw_from_quat(obb.quat), 4),
             "upright": quat_rotate(obb.quat, [0.0, 0.0, 1.0])[2] > UPRIGHT_COS}
 
 
-def console_state(host) -> dict:
-    """Everything one console refresh needs, in a single response."""
+def console_state(host, collision_entity: str | None = None) -> dict:
+    """Collect one Console refresh, with optional collision geometry for the selected object."""
     sim = host.sim
     if sim is None:
         return {"loaded": False, "scenario": None}
@@ -77,11 +80,23 @@ def console_state(host) -> dict:
             "elevation": -50.0, "fovy": sim.free_camera_fovy}
     if (host.scenario or {}).get("view"):
         view.update({key: value for key, value in host.scenario["view"].items() if key in view})
+    collision = {}
+    if collision_entity and any(g["id"] == collision_entity and g["role"] == "object" for g in ground_truth):
+        collision["collisionWireframe"] = {
+            "entity": collision_entity,
+            "geoms": collision_wireframe(sim, collision_entity),
+        }
     return {
+        **collision,
         "loaded": True,
         "view": view,
+        "worldAppearance": host.world_appearance,
         "scenario": (host.scenario or {}).get("name"),
         "embodiments": host.embodiments,
+        "controller": host.chat.controller,
+        **({"doroContext": "/console/doro/context"} if host.chat.controller == "doro-bot" else {}),
+        "controllers": (["robot-1", "doro-bot"] if host.chat.config and host.chat.config.doro_home
+                        and host.before_episode_reset is not None else [host.chat.controller]),
         "phase": host.phase_state(),
         "task": (host.scenario or {}).get("task"),
         "goal": host.goal_progress(),
@@ -100,6 +115,8 @@ def console_state(host) -> dict:
 def _thinking_homes(host) -> dict[str, str]:
     """Harness homes visible to this console's thinking panel."""
     config = host.chat.config if host.chat is not None else None
+    if getattr(host.chat, "controller", None) == "doro-bot":
+        return {}
     home = getattr(config, "robot_home", None)
     if home is None:
         return {}
@@ -129,6 +146,27 @@ def console_thinking_text(host, robot: str, entry: str) -> dict:
         raise HttpError(404, "这条思考记录已不可用，请刷新后重试") from exc
     except (OSError, RuntimeError, TimeoutError, json.JSONDecodeError) as exc:
         raise HttpError(503, "无法读取思考全文，请重试") from exc
+
+
+def console_doro_outputs(host, robot: str, session: str, after: str) -> dict:
+    """Return new public model outputs for the selected Doro robot and its current or latest session."""
+    primary = next(iter((host.scenario or {}).get("robots", [])), None)
+    if host.chat.controller != "doro-bot" or robot != primary or not host.chat.config.doro_home:
+        raise HttpError(404, "当前机器人没有 Doro 输出记录")
+    try:
+        cursor = int(after)
+        if cursor < 0:
+            raise ValueError
+    except ValueError as exc:
+        raise HttpError(400, "输出记录游标无效") from exc
+    busy, _, active = host.chat.turn_status("robot")
+    if busy and active is None:
+        return {"session": None, "start": 0, "next": 0, "entries": []}
+    try:
+        return doro_outputs(str(host.chat.config.doro_home), active=active, exclude=host.stale_sessions,
+                            session=session, after=cursor)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HttpError(503, "无法读取 Doro 输出记录，请稍后重试") from exc
 
 
 def _ego_view(ego: dict) -> dict:

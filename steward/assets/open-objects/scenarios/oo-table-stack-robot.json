@@ -1,0 +1,22 @@
+{
+  "name": "oo-table-stack-robot",
+  "entities": [
+    {"id": "w:room", "asset": "kitchen-room", "at": {"x": 0.0, "y": 0.0}},
+    {"id": "w:counter-1", "asset": "counter", "at": {"x": 0.0, "y": 2.18}},
+    {"id": "w:table-1", "asset": "dining-table", "at": {"x": 0.6, "y": -0.9}},
+    {"id": "w:plate-1", "asset": "ds-plate", "on": "w:table-1", "offset": [0.0, 0.0]},
+    {"id": "w:bowl-flower", "asset": "ds-flower-bowl", "on": "w:counter-1", "offset": [-0.55, 0.05]},
+    {"id": "w:bowl-akita", "asset": "libero-akita-black-bowl", "on": "w:counter-1", "offset": [-0.25, 0.05]},
+    {"id": "w:libero-bowl", "asset": "libero-white-bowl", "on": "w:counter-1", "offset": [0.05, 0.05]},
+    {"id": "w:cup-1", "asset": "ds-coffeecup", "on": "w:counter-1", "offset": [0.35, 0.0]},
+    {"id": "w:pot-1", "asset": "eg-pot", "on": "w:counter-1", "offset": [0.65, 0.0]},
+    {"id": "w:robot-1", "asset": "steward-bot", "at": {"x": -1.2, "y": 0.6, "yaw": 1.2}}
+  ],
+  "regions": [
+    {"id": "kitchen", "label": "kitchen", "polygon": [[-3, -2.5], [3, -2.5], [3, 2.5], [-3, 2.5]]}
+  ],
+  "scenario": {
+    "robots": ["w:robot-1"],
+    "task": "柜台上有杯子、三个碗和锅，餐桌上只有盘子。先把杯子搬到餐桌；再把碗按从大到小叠到盘子上；最后把锅搬到餐桌。"
+  }
+}

@@ -31,7 +31,8 @@ record_traces = true
 backend = "npu"
 devices = [2, 3, 4, 5, 6, 7]
 episodes_per_device = 1
-wall_minutes = 30
+# The outer deadline includes port and Ego startup plus the 30-minute agent budget.
+wall_minutes = 40
 python = ""
 base_port = 31000
 env = { STEWARD_NPU_TEX_MEMORY_FRACTION = "0.25", OMP_NUM_THREADS = "4" }
@@ -47,7 +48,7 @@ benchmark = "simplerenv"
 task = "coke_h"
 seeds = [0, 1, 2, 3]
 renderer = "npu_tex"
-command = "{python} /path/to/your_episode_driver.py --bench {benchmark} --task {task} --seed {seed} --out {out} --port {port}"
+command = '"{python}" -m steward_rsi bench-driver --bench {benchmark} --task {task} --seed {seed} --out "{out}" --port {port} --repo-root "{repo_root}"'
 
 [gate]
 min_net_gain = 1

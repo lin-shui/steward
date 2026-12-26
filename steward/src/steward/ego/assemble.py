@@ -603,6 +603,12 @@ class AssembleOnto:
                    'position':centre.tolist(), 'yaw':yaw, 'size':size.tolist(),
                    'holes':registered, 'holeSource':'prior', 'registration':registration,
                    'support':support.id, 'registeredAt':evidence['observedAt']}
+            import os
+            if (os.environ.get('STEWARD_ASSEMBLY_PINCH_FIX') == '1' and track.tip_roll_source == 'observed'
+                    and abs(track.tip_roll) > 0.2):
+                # The frozen entity is yaw-only; keep the
+                # observed tip roll so a flip can carry it (see assembly_motion.baked_record).
+                ref['tipRollRad'] = float(track.tip_roll)
             record = est.stationary_assemblies.freeze(ent, support, ref, evidence)
             if track.id not in record['aliases']:
                 record['aliases'].append(track.id)

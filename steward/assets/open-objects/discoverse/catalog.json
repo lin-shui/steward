@@ -1,0 +1,4176 @@
+{
+  "objects": [
+    {
+      "id": "ds_cup",
+      "source": "discoverse",
+      "category": "cup",
+      "massKg": 0.12,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0998,
+        0.1,
+        0.0716
+      ],
+      "gsSizeM": [
+        0.0861,
+        0.1186,
+        0.0712
+      ],
+      "sizeRatio": [
+        0.862,
+        1.186,
+        0.994
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/discoverse/3dgs/object/teacup.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 33640,
+      "gs_bounds": [
+        [
+          -0.04297572746872902,
+          -0.059580616652965546,
+          0.00010367849608883262
+        ],
+        [
+          0.04311991110444069,
+          0.05904736369848251,
+          0.07131092250347137
+        ]
+      ],
+      "visual_mesh": "cup.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9643,
+        "shiftM": [
+          6e-05,
+          -0.00873,
+          -0.00081
+        ],
+        "bboxResidual": 0.2525,
+        "aligned": false
+      },
+      "note": "no published splat matches the cup mesh (best bbox residual 0.25); rendered from its texture"
+    },
+    {
+      "id": "ds_plate",
+      "source": "discoverse",
+      "category": "plate",
+      "massKg": 0.25,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1412,
+        0.1413,
+        0.0173
+      ],
+      "gsSizeM": [
+        0.1365,
+        0.1372,
+        0.0168
+      ],
+      "sizeRatio": [
+        0.967,
+        0.971,
+        0.97
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/discoverse/3dgs/object/plate_white.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 34728,
+      "gs_bounds": [
+        [
+          -0.06819113343954086,
+          -0.06803368777036667,
+          0.00045249785762280226
+        ],
+        [
+          0.06829029321670532,
+          0.06915499269962311,
+          0.01720358245074749
+        ]
+      ],
+      "visual_mesh": "plate.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9849,
+        "shiftM": [
+          3e-05,
+          0.00021,
+          -0.00029
+        ],
+        "bboxResidual": 0.0164,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_bowl",
+      "source": "discoverse",
+      "category": "bowl",
+      "massKg": 0.2,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1698,
+        0.1663,
+        0.0707
+      ],
+      "gsSizeM": [
+        0.1659,
+        0.1673,
+        0.0684
+      ],
+      "sizeRatio": [
+        0.977,
+        1.006,
+        0.967
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/discoverse/3dgs/object/yellow_bowl.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 116450,
+      "gs_bounds": [
+        [
+          -0.08298854529857635,
+          -0.08354615420103073,
+          0.00013433859567157924
+        ],
+        [
+          0.08291803300380707,
+          0.08371617645025253,
+          0.0684904158115387
+        ]
+      ],
+      "visual_mesh": "white_bowl.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.7041,
+        "shiftM": [
+          -6e-05,
+          4e-05,
+          -0.00023
+        ],
+        "bboxResidual": 0.0304,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_kiwi",
+      "source": "discoverse",
+      "category": "kiwi",
+      "massKg": 0.08,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0771,
+        0.0533,
+        0.0539
+      ],
+      "gsSizeM": [
+        0.0749,
+        0.0516,
+        0.0528
+      ],
+      "sizeRatio": [
+        0.972,
+        0.969,
+        0.979
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/discoverse/3dgs/object/kiwi.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 35478,
+      "gs_bounds": [
+        [
+          -0.023555487394332886,
+          -0.02584691159427166,
+          0.0008073874050751328
+        ],
+        [
+          0.05133792757987976,
+          0.02579399012029171,
+          0.05357053130865097
+        ]
+      ],
+      "visual_mesh": "kiwi.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9695,
+        "shiftM": [
+          -0.00045,
+          2e-05,
+          -0.00104
+        ],
+        "bboxResidual": 0.0053,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_jujube",
+      "source": "discoverse",
+      "category": "jujube",
+      "massKg": 0.02,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0237,
+        0.0423,
+        0.0206
+      ],
+      "gsSizeM": [
+        0.024,
+        0.0402,
+        0.0192
+      ],
+      "sizeRatio": [
+        1.013,
+        0.952,
+        0.932
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/discoverse/3dgs/object/jujube.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 40710,
+      "gs_bounds": [
+        [
+          -0.012003134936094284,
+          -0.020221708342432976,
+          0.0008444988634437323
+        ],
+        [
+          0.011959911324083805,
+          0.02002534084022045,
+          0.020061859861016273
+        ]
+      ],
+      "visual_mesh": "jujube.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9225,
+        "shiftM": [
+          7e-05,
+          2e-05,
+          -0.00016
+        ],
+        "bboxResidual": 0.0428,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_box",
+      "source": "discoverse",
+      "category": "box",
+      "massKg": 0.4,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1855,
+        0.2577,
+        0.1404
+      ],
+      "gsSizeM": [
+        0.1848,
+        0.256,
+        0.1403
+      ],
+      "sizeRatio": [
+        0.996,
+        0.994,
+        0.999
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/discoverse/3dgs/object/box.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 173099,
+      "gs_bounds": [
+        [
+          -0.09234261512756348,
+          -0.12795884907245636,
+          0.0004447882529348135
+        ],
+        [
+          0.09245821833610535,
+          0.12807947397232056,
+          0.14071030914783478
+        ]
+      ],
+      "visual_mesh": "box.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9953,
+        "shiftM": [
+          1e-05,
+          -5e-05,
+          -6e-05
+        ],
+        "bboxResidual": 0.0016,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_wood",
+      "source": "discoverse",
+      "category": "board",
+      "massKg": 0.15,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.2575,
+        0.1722,
+        0.0209
+      ],
+      "gsSizeM": [
+        0.2463,
+        0.1667,
+        0.0191
+      ],
+      "sizeRatio": [
+        0.957,
+        0.968,
+        0.913
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/discoverse/3dgs/object/wood.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 35276,
+      "gs_bounds": [
+        [
+          -0.12308530509471893,
+          -0.08205023407936096,
+          0.0018152017146348953
+        ],
+        [
+          0.12323111295700073,
+          0.084647998213768,
+          0.020876571536064148
+        ]
+      ],
+      "visual_mesh": "wood.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0357,
+        "shiftM": [
+          0.00022,
+          0.0005,
+          0.00144
+        ],
+        "bboxResidual": 0.0357,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_coffeecup",
+      "source": "discoverse",
+      "category": "cup",
+      "massKg": 0.15,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0921,
+        0.1238,
+        0.0694
+      ],
+      "gsSizeM": [
+        0.0898,
+        0.0686,
+        0.0786
+      ],
+      "sizeRatio": [
+        0.975,
+        0.554,
+        1.132
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/blue_coffee_cup.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 161502,
+      "gs_bounds": [
+        [
+          -0.04479695111513138,
+          -0.025960424914956093,
+          0.0009264627005904913
+        ],
+        [
+          0.04499325156211853,
+          0.04260007292032242,
+          0.07948064804077148
+        ]
+      ],
+      "visual_mesh": "coffeecup.obj",
+      "gs_fit": {
+        "yawTurns": 1,
+        "scale": 1.2714,
+        "shiftM": [
+          0.0104,
+          0.00828,
+          0.00032
+        ],
+        "bboxResidual": 0.4244,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_flower_bowl",
+      "source": "discoverse",
+      "category": "bowl",
+      "massKg": 0.25,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1224,
+        0.1225,
+        0.0613
+      ],
+      "gsSizeM": [
+        0.1196,
+        0.1189,
+        0.0581
+      ],
+      "sizeRatio": [
+        0.977,
+        0.97,
+        0.946
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/flower_bowl.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 9957,
+      "gs_bounds": [
+        [
+          -0.059849780052900314,
+          -0.059495121240615845,
+          0.009427373297512531
+        ],
+        [
+          0.05972173437476158,
+          0.05935610085725784,
+          0.06748893111944199
+        ]
+      ],
+      "visual_mesh": "flower_bowl.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.954,
+        "shiftM": [
+          -0.00071,
+          -0.00014,
+          0.00164
+        ],
+        "bboxResidual": 0.1017,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_spoon",
+      "source": "discoverse",
+      "category": "spoon",
+      "massKg": 0.04,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0947,
+        0.047,
+        0.0287
+      ],
+      "gsSizeM": [
+        0.2237,
+        0.0446,
+        0.0188
+      ],
+      "sizeRatio": [
+        2.362,
+        0.948,
+        0.654
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/spoon.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 92375,
+      "gs_bounds": [
+        [
+          -0.11212658882141113,
+          -0.022659890353679657,
+          0.0004664830048568547
+        ],
+        [
+          0.11152396351099014,
+          0.021938281133770943,
+          0.019236097112298012
+        ]
+      ],
+      "visual_mesh": "spoon.obj",
+      "gs_fit": {
+        "yawTurns": 1,
+        "scale": 0.7169,
+        "shiftM": [
+          -0.0,
+          -0.00035,
+          -0.0009
+        ],
+        "bboxResidual": 1.3918,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_banana",
+      "source": "discoverse",
+      "category": "banana",
+      "massKg": 0.12,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1905,
+        0.0916,
+        0.0675
+      ],
+      "gsSizeM": [
+        0.1839,
+        0.0944,
+        0.0583
+      ],
+      "sizeRatio": [
+        0.965,
+        1.03,
+        0.863
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/banana.ply",
+      "gs_input_frame": "SuperSplat, then Rx(+90°) to match side-lying geom",
+      "n_gaussians": 30680,
+      "gs_bounds": [
+        [
+          -0.09031074494123459,
+          -0.0935429185628891,
+          -0.03139886632561684
+        ],
+        [
+          0.09356912970542908,
+          0.0008518301183357835,
+          0.026874464005231857
+        ]
+      ],
+      "visual_mesh": "banana.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9558,
+        "shiftM": [
+          -0.00128,
+          -0.00371,
+          -0.00498
+        ],
+        "bboxResidual": 0.0853,
+        "aligned": true
+      },
+      "resting": "side Rx+90",
+      "note": "MJCF synthesised from meshes/object/banana; fails upright-stability, GS-only",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_cup_lid",
+      "source": "discoverse",
+      "category": "lid",
+      "massKg": 0.03,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0813,
+        0.0813,
+        0.0464
+      ],
+      "gsSizeM": [
+        0.0777,
+        0.0756,
+        0.0463
+      ],
+      "sizeRatio": [
+        0.956,
+        0.93,
+        0.997
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/teacup_lid.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 29670,
+      "gs_bounds": [
+        [
+          -0.038487937301397324,
+          -0.03750903531908989,
+          0.0003097864973824471
+        ],
+        [
+          0.03925274685025215,
+          0.03813004493713379,
+          0.04658927023410797
+        ]
+      ],
+      "visual_mesh": "cup_lid.obj",
+      "gs_fit": {
+        "yawTurns": 1,
+        "scale": 0.9828,
+        "shiftM": [
+          0.00017,
+          0.00029,
+          -2e-05
+        ],
+        "bboxResidual": 0.0086,
+        "aligned": true
+      }
+    },
+    {
+      "id": "ds_basket",
+      "source": "discoverse",
+      "category": "basket",
+      "massKg": 0.3,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.2705,
+        0.268,
+        0.2175
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "basket.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_bowl_pink",
+      "source": "discoverse",
+      "category": "bowl",
+      "massKg": 0.2,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        null,
+        null,
+        null
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "part_0.STL",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "collision-coloured STL bowl; no separate textured visual mesh"
+    },
+    {
+      "id": "ds_bowl_yellow",
+      "source": "discoverse",
+      "category": "bowl",
+      "massKg": 0.2,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        null,
+        null,
+        null
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "part_0.STL",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "collision-coloured STL bowl; no separate textured visual mesh"
+    },
+    {
+      "id": "ds_bridge",
+      "source": "discoverse",
+      "category": "bridge",
+      "massKg": 0.05,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        null,
+        null,
+        null
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "bridge.STL",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "STL-only geometry, no texture"
+    },
+    {
+      "id": "ds_coke",
+      "source": "discoverse",
+      "category": "can",
+      "massKg": 0.35,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.067,
+        0.067,
+        0.1239
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "coke.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_lemon",
+      "source": "discoverse",
+      "category": "fruit",
+      "massKg": 0.08,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0606,
+        0.0593,
+        0.053
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "lemon.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_mouse",
+      "source": "discoverse",
+      "category": "mouse",
+      "massKg": 0.1,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1153,
+        0.0606,
+        0.0335
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "mouse.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_mouse_pad",
+      "source": "discoverse",
+      "category": "pad",
+      "massKg": 0.05,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        null,
+        null,
+        null
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "textured cylinder visual; mesh asset unused by source MJCF"
+    },
+    {
+      "id": "ds_pan",
+      "source": "discoverse",
+      "category": "pan",
+      "massKg": 0.4,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        null,
+        null,
+        null
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "primitive cylinder visual; collision STLs live in deps but are unused by source xml"
+    },
+    {
+      "id": "ds_rectangle_plate",
+      "source": "discoverse",
+      "category": "plate",
+      "massKg": 0.3,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1688,
+        0.3145,
+        0.0349
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "rectangle_plate.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_left_shoe",
+      "source": "discoverse",
+      "category": "shoe",
+      "massKg": 0.35,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1112,
+        0.2868,
+        0.1142
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "left_shoe.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_right_shoe",
+      "source": "discoverse",
+      "category": "shoe",
+      "massKg": 0.35,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1112,
+        0.2868,
+        0.1142
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "right_shoe.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_rubbish",
+      "source": "discoverse",
+      "category": "trash",
+      "massKg": 0.05,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1021,
+        0.0601,
+        0.0835
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "rubbish.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_skillet",
+      "source": "discoverse",
+      "category": "pan",
+      "massKg": 0.5,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.3558,
+        0.2043,
+        0.055
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "skillet.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_square_plate",
+      "source": "discoverse",
+      "category": "plate",
+      "massKg": 0.25,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1808,
+        0.1805,
+        0.0332
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "square_plate.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_steak",
+      "source": "discoverse",
+      "category": "food",
+      "massKg": 0.25,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1201,
+        0.1558,
+        0.0199
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "steak.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_strawberry",
+      "source": "discoverse",
+      "category": "fruit",
+      "massKg": 0.02,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0452,
+        0.0453,
+        0.0457
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "strawberry.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_teapot",
+      "source": "discoverse",
+      "category": "teapot",
+      "massKg": 0.4,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1867,
+        0.1843,
+        0.1363
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "teapot.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_towel",
+      "source": "discoverse",
+      "category": "towel",
+      "massKg": 0.1,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.1858,
+        0.1789,
+        0.0321
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "towel.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_trashbin",
+      "source": "discoverse",
+      "category": "bin",
+      "massKg": 1.5,
+      "kind": "standard",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.2659,
+        0.3754,
+        0.4461
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gs_source": null,
+      "gs_input_frame": null,
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": "trashbin.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      }
+    },
+    {
+      "id": "ds_table_cloth",
+      "source": "discoverse",
+      "category": "cloth",
+      "massKg": 0.2,
+      "kind": "mesh_synth",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        1.3383,
+        0.7109,
+        0.5568
+      ],
+      "gsSizeM": [
+        1.3458,
+        0.669,
+        0.3295
+      ],
+      "sizeRatio": [
+        1.006,
+        0.941,
+        0.592
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_cloth_0.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 106151,
+      "gs_bounds": [
+        [
+          -0.6643913984298706,
+          -0.33103349804878235,
+          -0.5248931646347046
+        ],
+        [
+          0.6814203262329102,
+          0.3379841446876526,
+          -0.19536128640174866
+        ]
+      ],
+      "visual_mesh": "table_cloth.obj",
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9441,
+        "shiftM": [
+          0.00788,
+          -0.00117,
+          -0.20627
+        ],
+        "bboxResidual": 0.3634,
+        "aligned": false
+      },
+      "resting": "upright",
+      "note": "no object MJCF upstream; synthesised from meshes/object/table_cloth + table_cloth_0.ply"
+    },
+    {
+      "id": "ds_cabinet",
+      "source": "discoverse",
+      "category": "cabinet",
+      "massKg": 15.0,
+      "kind": "articulated",
+      "affordances": [
+        "openable",
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gsSizeM": [
+        0.3745,
+        0.3264,
+        0.1619
+      ],
+      "sizeRatio": [
+        null,
+        null,
+        null
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/hinge",
+      "gs_input_frame": "SuperSplat hinge parts, body-local, not mesh-aligned",
+      "n_gaussians": 16595,
+      "gs_bounds": [
+        [
+          -0.029538094997406006,
+          -0.16823145747184753,
+          -0.08195072412490845
+        ],
+        [
+          0.34497204422950745,
+          0.15818378329277039,
+          0.07996085286140442
+        ]
+      ],
+      "visual_mesh": null,
+      "hinge_gaussians": [
+        "gaussians_drawer_1.ply",
+        "gaussians_drawer_2.ply"
+      ],
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "articulated": true,
+      "note": "primitive-box cabinet with drawer_1/drawer_2 slide joints; hinge/*.ply attached by body name"
+    },
+    {
+      "id": "ds_toy_cabinet",
+      "source": "discoverse",
+      "category": "cabinet",
+      "massKg": 5.0,
+      "kind": "articulated",
+      "affordances": [
+        "openable",
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": null,
+      "meshSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "gsSizeM": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "sizeRatio": [
+        null,
+        null,
+        null
+      ],
+      "gs_source": null,
+      "gs_input_frame": "SuperSplat hinge parts, body-local, not mesh-aligned",
+      "n_gaussians": 0,
+      "gs_bounds": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "visual_mesh": null,
+      "hinge_gaussians": [],
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "articulated": true,
+      "note": "primitive-box toy cabinet with door hinge + drawer slide; no matching hinge GS"
+    },
+    {
+      "id": "ds_gs_blackboard_eraser",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0716,
+        0.0953,
+        0.0195
+      ],
+      "gsSizeM": [
+        0.0716,
+        0.0953,
+        0.0195
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/blackboard_eraser.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 74973,
+      "gs_bounds": [
+        [
+          -0.03593513369560242,
+          -0.047710102051496506,
+          -0.0002448493323754519
+        ],
+        [
+          0.035636015236377716,
+          0.047584205865859985,
+          0.019280996173620224
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_block_green",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0266,
+        0.027,
+        0.0264
+      ],
+      "gsSizeM": [
+        0.0266,
+        0.027,
+        0.0264
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/block_green.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 85451,
+      "gs_bounds": [
+        [
+          -0.013258537277579308,
+          -0.013189408928155899,
+          0.00015215080929920077
+        ],
+        [
+          0.013341652229428291,
+          0.01377316378057003,
+          0.026595033705234528
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_block_purple",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0266,
+        0.0265,
+        0.0264
+      ],
+      "gsSizeM": [
+        0.0266,
+        0.0265,
+        0.0264
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/block_purple.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 79797,
+      "gs_bounds": [
+        [
+          -0.013253501616418362,
+          -0.013196482323110104,
+          0.0001511363807367161
+        ],
+        [
+          0.013379049487411976,
+          0.013293775729835033,
+          0.026597652584314346
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_block_red",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0265,
+        0.0265,
+        0.0265
+      ],
+      "gsSizeM": [
+        0.0265,
+        0.0265,
+        0.0265
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/block_red.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 79997,
+      "gs_bounds": [
+        [
+          -0.013254925608634949,
+          -0.013192648999392986,
+          0.00014744990039616823
+        ],
+        [
+          0.013280924409627914,
+          0.0132985170930624,
+          0.026603328064084053
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_block_yellow",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0266,
+        0.0265,
+        0.0265
+      ],
+      "gsSizeM": [
+        0.0266,
+        0.0265,
+        0.0265
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/block_yellow.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 82517,
+      "gs_bounds": [
+        [
+          -0.013259167782962322,
+          -0.013191278092563152,
+          0.00015072181122377515
+        ],
+        [
+          0.013303019106388092,
+          0.013300212100148201,
+          0.026609579101204872
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_blue_sky_cup",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0736,
+        0.0736,
+        0.0663
+      ],
+      "gsSizeM": [
+        0.0736,
+        0.0736,
+        0.0663
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/blue_sky_cup.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 84247,
+      "gs_bounds": [
+        [
+          -0.036853570491075516,
+          -0.036911752074956894,
+          0.00010431848204461858
+        ],
+        [
+          0.03677411749958992,
+          0.03669742867350578,
+          0.0663587674498558
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_bowl_blue",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.117,
+        0.118,
+        0.0478
+      ],
+      "gsSizeM": [
+        0.117,
+        0.118,
+        0.0478
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/bowl_blue.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 144178,
+      "gs_bounds": [
+        [
+          -0.058436088263988495,
+          -0.05904799699783325,
+          0.0005990437348373234
+        ],
+        [
+          0.058547064661979675,
+          0.058956775814294815,
+          0.04841819033026695
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_bowl_pink",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1168,
+        0.1179,
+        0.0479
+      ],
+      "gsSizeM": [
+        0.1168,
+        0.1179,
+        0.0479
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/bowl_pink.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 155885,
+      "gs_bounds": [
+        [
+          -0.058465924113988876,
+          -0.059008270502090454,
+          0.0004789773083757609
+        ],
+        [
+          0.05836785212159157,
+          0.05891145393252373,
+          0.048402536660432816
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_boyu",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1193,
+        0.1171,
+        0.058
+      ],
+      "gsSizeM": [
+        0.1193,
+        0.1171,
+        0.058
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/boyu.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 8734,
+      "gs_bounds": [
+        [
+          -0.06086976081132889,
+          -0.061726320534944534,
+          0.0029930174350738525
+        ],
+        [
+          0.05846421793103218,
+          0.055363982915878296,
+          0.06094849854707718
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_cup_blue",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0733,
+        0.0736,
+        0.0801
+      ],
+      "gsSizeM": [
+        0.0733,
+        0.0736,
+        0.0801
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/cup_blue.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 1998,
+      "gs_bounds": [
+        [
+          -0.03538654372096062,
+          -0.038185764104127884,
+          0.00332860485650599
+        ],
+        [
+          0.03793500363826752,
+          0.035409826785326004,
+          0.08343050628900528
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_cup_pink",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0734,
+        0.073,
+        0.0791
+      ],
+      "gsSizeM": [
+        0.0734,
+        0.073,
+        0.0791
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/cup_pink.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 2584,
+      "gs_bounds": [
+        [
+          -0.036962300539016724,
+          -0.0365668348968029,
+          0.0030328482389450073
+        ],
+        [
+          0.036424554884433746,
+          0.03640948235988617,
+          0.08217224478721619
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_fork",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0246,
+        0.1581,
+        0.0259
+      ],
+      "gsSizeM": [
+        0.0246,
+        0.1581,
+        0.0259
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/fork.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 116725,
+      "gs_bounds": [
+        [
+          -0.012246326543390751,
+          -0.08037605881690979,
+          0.0007652497151866555
+        ],
+        [
+          0.012350907549262047,
+          0.07770049571990967,
+          0.026687726378440857
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_GGbond",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0595,
+        0.0547,
+        0.1037
+      ],
+      "gsSizeM": [
+        0.0595,
+        0.0547,
+        0.1037
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/GGbond.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 97246,
+      "gs_bounds": [
+        [
+          -0.02972499467432499,
+          -0.03293345123529434,
+          0.0004205401928629726
+        ],
+        [
+          0.02977648191154003,
+          0.021747250109910965,
+          0.10411236435174942
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_green_plate",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1801,
+        0.1826,
+        0.0159
+      ],
+      "gsSizeM": [
+        0.1801,
+        0.1826,
+        0.0159
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/green_plate.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 173924,
+      "gs_bounds": [
+        [
+          -0.0901733934879303,
+          -0.09113869816064835,
+          0.00038101148675195873
+        ],
+        [
+          0.0899103507399559,
+          0.09143979847431183,
+          0.016264354810118675
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_knife",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0267,
+        0.1723,
+        0.0262
+      ],
+      "gsSizeM": [
+        0.0267,
+        0.1723,
+        0.0262
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/knife.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 96913,
+      "gs_bounds": [
+        [
+          -0.012651357799768448,
+          -0.08516033738851547,
+          0.0012359971879050136
+        ],
+        [
+          0.013999352231621742,
+          0.08713624626398087,
+          0.027396323159337044
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_magic_cube",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0484,
+        0.0506,
+        0.049
+      ],
+      "gsSizeM": [
+        0.0484,
+        0.0506,
+        0.049
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/magic_cube.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 3569,
+      "gs_bounds": [
+        [
+          -0.027520112693309784,
+          -0.024630319327116013,
+          0.0019670440815389156
+        ],
+        [
+          0.02091643400490284,
+          0.025966230779886246,
+          0.050999660044908524
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_scissors",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0887,
+        0.1084,
+        0.0123
+      ],
+      "gsSizeM": [
+        0.0887,
+        0.1084,
+        0.0123
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/scissors.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 153766,
+      "gs_bounds": [
+        [
+          -0.044344738125801086,
+          -0.05023467540740967,
+          0.002753923647105694
+        ],
+        [
+          0.04439780116081238,
+          0.05814342945814133,
+          0.015049678273499012
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_second_prize",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0081,
+        0.1023,
+        0.1028
+      ],
+      "gsSizeM": [
+        0.0081,
+        0.1023,
+        0.1028
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/second_prize.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 25404,
+      "gs_bounds": [
+        [
+          -0.004182554315775633,
+          -0.04946694150567055,
+          -0.05175749957561493
+        ],
+        [
+          0.003892348613590002,
+          0.052861012518405914,
+          0.05108017474412918
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_square",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0246,
+        0.0244,
+        0.0246
+      ],
+      "gsSizeM": [
+        0.0246,
+        0.0244,
+        0.0246
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/square.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 40305,
+      "gs_bounds": [
+        [
+          -0.012304341420531273,
+          -0.012215675786137581,
+          -2.1862673747818917e-05
+        ],
+        [
+          0.012293347157537937,
+          0.012211717665195465,
+          0.02456214278936386
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_cloth_1",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        1.2708,
+        0.6322,
+        0.3115
+      ],
+      "gsSizeM": [
+        1.2708,
+        0.6322,
+        0.3115
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_cloth_1.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 103220,
+      "gs_bounds": [
+        [
+          -0.6351223587989807,
+          -0.3111799955368042,
+          -0.3009299635887146
+        ],
+        [
+          0.6356658339500427,
+          0.32104727625846863,
+          0.010574821382761002
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_cloth_2",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        1.2693,
+        0.631,
+        0.3101
+      ],
+      "gsSizeM": [
+        1.2693,
+        0.631,
+        0.3101
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_cloth_2.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 107843,
+      "gs_bounds": [
+        [
+          -0.6348908543586731,
+          -0.311737984418869,
+          -0.2992526888847351
+        ],
+        [
+          0.6344290971755981,
+          0.31923407316207886,
+          0.010814521461725235
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_cloth_3",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        1.2717,
+        0.6327,
+        0.3121
+      ],
+      "gsSizeM": [
+        1.2717,
+        0.6327,
+        0.3121
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_cloth_3.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 98329,
+      "gs_bounds": [
+        [
+          -0.6355997920036316,
+          -0.3121863305568695,
+          -0.3017902672290802
+        ],
+        [
+          0.6360527276992798,
+          0.32053110003471375,
+          0.010310810059309006
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_cloth_4",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        1.2733,
+        0.6358,
+        0.3136
+      ],
+      "gsSizeM": [
+        1.2733,
+        0.6358,
+        0.3136
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_cloth_4.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 83015,
+      "gs_bounds": [
+        [
+          -0.6359219551086426,
+          -0.31299272179603577,
+          -0.3031269311904907
+        ],
+        [
+          0.6374093294143677,
+          0.32276174426078796,
+          0.010484054684638977
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_cloth_5",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        1.2675,
+        0.6303,
+        0.3077
+      ],
+      "gsSizeM": [
+        1.2675,
+        0.6303,
+        0.3077
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_cloth_5.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 128196,
+      "gs_bounds": [
+        [
+          -0.6336612701416016,
+          -0.3116488456726074,
+          -0.2975367307662964
+        ],
+        [
+          0.6338649988174438,
+          0.3186696469783783,
+          0.010171918198466301
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_cloth_6",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        1.2711,
+        0.6344,
+        0.312
+      ],
+      "gsSizeM": [
+        1.2711,
+        0.6344,
+        0.312
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_cloth_6.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 98769,
+      "gs_bounds": [
+        [
+          -0.6354239583015442,
+          -0.3131115734577179,
+          -0.3017753064632416
+        ],
+        [
+          0.6357101202011108,
+          0.3212418854236603,
+          0.01026894897222519
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_third_prize",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0068,
+        0.0616,
+        0.0801
+      ],
+      "gsSizeM": [
+        0.0068,
+        0.0616,
+        0.0801
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/third_prize.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 7512,
+      "gs_bounds": [
+        [
+          -0.003229100489988923,
+          -0.03063655085861683,
+          -0.03966975584626198
+        ],
+        [
+          0.003537490963935852,
+          0.03097381815314293,
+          0.04039414972066879
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_tooth_blush",
+      "source": "discoverse",
+      "category": "gs_only",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0147,
+        0.188,
+        0.0164
+      ],
+      "gsSizeM": [
+        0.0147,
+        0.188,
+        0.0164
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/tooth_blush.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 114690,
+      "gs_bounds": [
+        [
+          -0.0073179383762180805,
+          -0.09865067899227142,
+          0.0008098887628875673
+        ],
+        [
+          0.007349575404077768,
+          0.08938134461641312,
+          0.017210789024829865
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE object GS; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_bar_stool_1",
+      "source": "discoverse",
+      "category": "furniture",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.4276,
+        0.475,
+        0.786
+      ],
+      "gsSizeM": [
+        0.4276,
+        0.475,
+        0.786
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_and_chair/bar_stool_1.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 7790,
+      "gs_bounds": [
+        [
+          -0.21013009548187256,
+          -0.2810102701187134,
+          0.039722394198179245
+        ],
+        [
+          0.21751326322555542,
+          0.1939404457807541,
+          0.8257472515106201
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE furniture GS under 3dgs/object/table_and_chair; Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_bar_stool_2",
+      "source": "discoverse",
+      "category": "furniture",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.4276,
+        0.4713,
+        0.7796
+      ],
+      "gsSizeM": [
+        0.4276,
+        0.4713,
+        0.7796
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_and_chair/bar_stool_2.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 6662,
+      "gs_bounds": [
+        [
+          -0.23509521782398224,
+          -0.2846969962120056,
+          0.05823921412229538
+        ],
+        [
+          0.1924680918455124,
+          0.18656057119369507,
+          0.8378514051437378
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE furniture GS under 3dgs/object/table_and_chair; Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_chair_1",
+      "source": "discoverse",
+      "category": "furniture",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.6651,
+        0.5944,
+        0.735
+      ],
+      "gsSizeM": [
+        0.6651,
+        0.5944,
+        0.735
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_and_chair/chair_1.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 8105,
+      "gs_bounds": [
+        [
+          -0.33663085103034973,
+          -0.307390958070755,
+          0.005207645241171122
+        ],
+        [
+          0.328433096408844,
+          0.2870463728904724,
+          0.7401800751686096
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE furniture GS under 3dgs/object/table_and_chair; Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_chair_2",
+      "source": "discoverse",
+      "category": "furniture",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.6645,
+        0.5958,
+        0.7316
+      ],
+      "gsSizeM": [
+        0.6645,
+        0.5958,
+        0.7316
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_and_chair/chair_2.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 8092,
+      "gs_bounds": [
+        [
+          -0.3349834680557251,
+          -0.2989833652973175,
+          -0.005958144087344408
+        ],
+        [
+          0.329496830701828,
+          0.2968396246433258,
+          0.7256083488464355
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE furniture GS under 3dgs/object/table_and_chair; Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_chair_3",
+      "source": "discoverse",
+      "category": "furniture",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.6638,
+        0.5859,
+        0.7333
+      ],
+      "gsSizeM": [
+        0.6638,
+        0.5859,
+        0.7333
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_and_chair/chair_3.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 10783,
+      "gs_bounds": [
+        [
+          -0.315418541431427,
+          -0.2944188117980957,
+          0.005387131590396166
+        ],
+        [
+          0.3484157919883728,
+          0.29144108295440674,
+          0.7386618256568909
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE furniture GS under 3dgs/object/table_and_chair; Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_1",
+      "source": "discoverse",
+      "category": "furniture",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.7531,
+        0.7623,
+        0.6623
+      ],
+      "gsSizeM": [
+        0.7531,
+        0.7623,
+        0.6623
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_and_chair/table_1.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 5143,
+      "gs_bounds": [
+        [
+          -0.3853902220726013,
+          -0.3576280176639557,
+          -0.00888099055737257
+        ],
+        [
+          0.36767977476119995,
+          0.4047184884548187,
+          0.6533761024475098
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE furniture GS under 3dgs/object/table_and_chair; Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_table_3",
+      "source": "discoverse",
+      "category": "furniture",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.7593,
+        0.7632,
+        0.6495
+      ],
+      "gsSizeM": [
+        0.7593,
+        0.7632,
+        0.6495
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/object/table_and_chair/table_3.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 10795,
+      "gs_bounds": [
+        [
+          -0.3643830120563507,
+          -0.36035075783729553,
+          0.015347191132605076
+        ],
+        [
+          0.3948942720890045,
+          0.4028262495994568,
+          0.6648808121681213
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE furniture GS under 3dgs/object/table_and_chair; Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_laptop_1",
+      "source": "discoverse",
+      "category": "hinge",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.2251,
+        0.3157,
+        0.0174
+      ],
+      "gsSizeM": [
+        0.2251,
+        0.3157,
+        0.0174
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/hinge/laptop_1.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 482292,
+      "gs_bounds": [
+        [
+          -0.11278089880943298,
+          -0.1588704138994217,
+          -0.008717697113752365
+        ],
+        [
+          0.11233418434858322,
+          0.15678563714027405,
+          0.008676847442984581
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE hinge GS under 3dgs/hinge; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "ds_gs_laptop_2",
+      "source": "discoverse",
+      "category": "hinge",
+      "massKg": 0.0,
+      "kind": "gs_only",
+      "affordances": [
+        "graspable"
+      ],
+      "license": "MIT",
+      "attribution": "DISCOVERSE (TATP-233), MIT",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.2164,
+        0.3055,
+        0.0157
+      ],
+      "gsSizeM": [
+        0.2164,
+        0.3055,
+        0.0157
+      ],
+      "sizeRatio": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/discoverse/3dgs_hf/3dgs/hinge/laptop_2.ply",
+      "gs_input_frame": "SuperSplat compressed, Z-up, metres",
+      "n_gaussians": 421091,
+      "gs_bounds": [
+        [
+          -0.21552139520645142,
+          -0.15227770805358887,
+          -0.008591701276600361
+        ],
+        [
+          0.0009159056935459375,
+          0.1532045155763626,
+          0.007147893775254488
+        ]
+      ],
+      "visual_mesh": null,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 1.0,
+        "shiftM": [
+          0,
+          0,
+          0
+        ],
+        "bboxResidual": null,
+        "aligned": false
+      },
+      "note": "orphan DISCOVERSE hinge GS under 3dgs/hinge; no paired MuJoCo mesh, Steward import disabled",
+      "stewardImport": false
+    },
+    {
+      "id": "eg_pot",
+      "source": "embodiedgen",
+      "category": "pot",
+      "massKg": 1.2,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "Apache-2.0",
+      "attribution": "EmbodiedGenData (Horizon Robotics), Apache-2.0",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.1877,
+        0.2442,
+        0.18
+      ],
+      "gsSizeM": [
+        0.1848,
+        0.1874,
+        0.1892
+      ],
+      "sizeRatio": [
+        0.985,
+        0.767,
+        1.051
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/embodiedgen/dataset/kitchen_supplies/cookware/085767b890b05a918f616c253befc6f9/mesh/pot_gs.ply",
+      "gs_input_frame": "glTF Y-up, rotated Rx(+90°) into MuJoCo Z-up",
+      "n_gaussians": 66304,
+      "gs_bounds": [
+        [
+          -0.09238208085298538,
+          -0.09296704828739166,
+          -0.08923135697841644
+        ],
+        [
+          0.0923827588558197,
+          0.09447836130857468,
+          0.09997178614139557
+        ]
+      ],
+      "visual_mesh": "pot.obj",
+      "dropped_collision_geoms": 8,
+      "gs_fit": {
+        "yawTurns": 0,
+        "scale": 0.9357,
+        "shiftM": [
+          2e-05,
+          -0.00012,
+          0.00645
+        ],
+        "bboxResidual": 0.0619,
+        "aligned": true
+      },
+      "note": "8 of 60 collision meshes are missing from the mirror; the convex hull is incomplete"
+    },
+    {
+      "id": "eg_pawn",
+      "source": "embodiedgen",
+      "category": "pawn",
+      "massKg": 0.05,
+      "affordances": [
+        "graspable"
+      ],
+      "license": "Apache-2.0",
+      "attribution": "EmbodiedGenData (Horizon Robotics), Apache-2.0",
+      "mjcf": "object.xml",
+      "gaussians": "gaussians.ply",
+      "meshSizeM": [
+        0.0587,
+        0.0589,
+        0.125
+      ],
+      "gsSizeM": [
+        0.0555,
+        0.0551,
+        0.1244
+      ],
+      "sizeRatio": [
+        0.946,
+        0.935,
+        0.995
+      ],
+      "gs_source": "/mi/l00580360/steward_assets/eval-3dgs/embodiedgen/dataset/desktop_supplies/decorations/0133a870e4955b80b8a455f56071b302/mesh/chess_pawn_gs.ply",
+      "gs_input_frame": "glTF Y-up, rotated Rx(+90°) into MuJoCo Z-up",
+      "n_gaussians": 28624,
+      "gs_bounds": [
+        [
+          -0.02772005833685398,
+          -0.027614083141088486,
+          -0.06234697252511978
+        ],
+        [
+          0.027787484228610992,
+          0.02749897912144661,
+          0.06206165999174118
+        ]
+      ],
+      "visual_mesh": "chess_pawn.obj",
+      "dropped_collision_geoms": 0,
+      "gs_fit": {
+        "yawTurns": 1,
+        "scale": 0.9572,
+        "shiftM": [
+          2e-05,
+          0.0,
+          0.0031
+        ],
+        "bboxResidual": 0.0302,
+        "aligned": true
+      }
+    }
+  ]
+}

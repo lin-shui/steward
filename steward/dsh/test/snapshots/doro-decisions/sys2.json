@@ -1,0 +1,4 @@
+[
+  {"tool":"Observe","arguments":{"source":"sensors","camera":"head"}},
+  {"tool":"Exit","arguments":{"reason":"completed","summary":"Observed the robot state."}}
+]

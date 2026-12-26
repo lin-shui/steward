@@ -183,6 +183,25 @@ def mating(upper: dict, lower: dict, screw: dict, cfg: FastenConfig) -> bool:
     return bool(np.linalg.norm(tip - along * axis) <= cfg.radial and abs(along) <= cfg.gap)
 
 
+def blind_enabled(environ=None) -> bool:
+    """Whether a screw can fasten into one blind hole without a second part."""
+    return (os.environ if environ is None else environ).get("STEWARD_SCREW_HOLE_BLIND_FIX") == "1"
+
+
+def blind_mating(hole: dict, screw: dict, cfg: FastenConfig) -> bool:
+    """Screw tip at a blind hole's entry, axes aligned, and the screw long enough to engage its depth."""
+    if hole["entity"] == screw["entity"] or hole["depth"] <= 0:
+        return False
+    axis = hole["axis"]
+    if axis @ screw["axis"] < math.cos(cfg.angle):
+        return False
+    if float((screw["seat"] - screw["tip"]) @ screw["axis"]) < hole["depth"] + cfg.engagement:
+        return False
+    tip = screw["tip"] - hole["entry"]
+    along = float(tip @ axis)
+    return bool(np.linalg.norm(tip - along * axis) <= cfg.radial and abs(along) <= cfg.gap)
+
+
 def driving(driver: dict, screw: dict, cfg: FastenConfig) -> bool:
     return bool(driver["axis"] @ screw["axis"] <= -math.cos(cfg.driver_angle)
                 and np.linalg.norm(driver["tip"] - screw["head"]) <= cfg.tip_distance)

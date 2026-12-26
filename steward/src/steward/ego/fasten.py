@@ -324,7 +324,13 @@ class Fasten(AssembleOnto):
             with self.rt._lock:
                 records = self.rt.estimator.stationary_assemblies.records
                 record = records.get(body_id)
-                if record and record.get('status') != 'frozen' and not record.get('hardMotion'):
+                import os
+                live = self.rt.estimator.tracks.get(body_id)
+                # Opt-in, STEWARD_FLIP_REFUSE_KEEP_FIX=1: a record invalidated
+                # by an observed displacement is rebuilt from the body's live track, not re-frozen in place.
+                stale = (os.environ.get('STEWARD_FLIP_REFUSE_KEEP_FIX') == '1' and record is not None
+                         and record.get('hardMotion') and live is not None and not live.held)
+                if record and record.get('status') != 'frozen' and (not record.get('hardMotion') or stale):
                     self.warn('stationary_reference_estimated', entity=body_id, status=record.get('status'))
                     records.pop(body_id)
         return super().reference(body_id)
@@ -2872,7 +2878,116 @@ class Fasten(AssembleOnto):
             if confirmed != len(selected_ids):
                 raise SkillFailed(f'confirmed screw landings {confirmed}/{len(selected_ids)}; failed or unknown posterior')
 
+    def loose_on_body(self, record, attempts):
+        """Ego objects over the body's footprint (2 cm margin)
+        whose centre is above the body's mid-height, without a seat-confirmed attempt on this body;
+        topmost first."""
+        from steward.math3d import yaw_from_quat
+        ref = record['reference']
+        bp = np.asarray(ref['position'], float)
+        half = np.asarray(ref['size'], float) / 2
+        rot = matrix_from_quat(quat_from_yaw(float(ref.get('yaw', 0.0))))
+        es = self.rt.ego_state()
+        body = es.find(self.body_id)
+        if body is not None and body.pose.src != 'inferred':
+            bp = np.asarray(body.pose.value['p'], float)
+            rot = matrix_from_quat(quat_from_yaw(yaw_from_quat(body.pose.value['q'])))
+        skip = {self.body_id, ref.get('support'), es.self_id, self.rt.estimator.held_id,
+                *record.get('aliases', [])}
+        seated = set()
+        for a in attempts.values():
+            if a.get('body') == self.body_id and (a.get('seatConfirmed') or a.get('welded')):
+                seated.update(x for x in (a.get('part'), a.get('screw')) if x)
+        import os
+        if os.environ.get('STEWARD_FASTENED_PARTS_FIX') == '1':
+            # A verified attempt, a pressed screw not seen
+            # fallen, and the part a verified / head-sank drive went through are fastened, not loose.
+            bodies = {self.body_id, *record.get('aliases', [])}
+            driven = getattr(self.rt.estimator, 'driven_screws', None) or {}
+            for a in attempts.values():
+                if a.get('body') in bodies and a.get('verified'):
+                    # A part is fastened only by a welded screw (a wedged, unwelded gear was
+                    # taken for fixed and the flip flung it 0.18 m); its seated screw still counts.
+                    welded = a.get('welded') or (driven.get(a.get('screw')) or {}).get('weldProxy')
+                    seated.update(x for x in (a.get('screw'), a.get('part') if welded else None) if x)
+            for sid, d in driven.items():
+                # Only a head that sank (weldProxy) is evidence of a weld: an upright, unwelded screw
+                # still rests in the hole, and the World will not lift a body something rests on.
+                if d.get('lying') or not d.get('weldProxy'):
+                    continue
+                seated.add(sid)
+                # Only a part the screw stands in by one of its own holes (a wing screw
+                # once named the landing gear).
+                seated.update(m for m in (d.get('mate'), d.get('seenOver'), *(d.get('stack') or []))
+                              if m and m not in bodies and self.rt._fastens_part(es, m, sid) is not False)
+        if os.environ.get('STEWARD_CARRIED_BODY_FIX') == '1':
+            # A part whose lift probe lifted the body is fastened.
+            seated.update(getattr(self.rt.estimator, 'fastened_to', None) or {})
+        out = []
+        for ent in es.entities:
+            if ent.id in skip or ent.id in seated or ent.existence < 0.3:
+                continue
+            if getattr(ent, 'role', 'object') not in (None, 'object'):
+                continue
+            try:
+                _box, bottom, top = entity_box(ent)
+            except Exception:  # noqa: BLE001 - no box, no footprint
+                continue
+            pos = np.asarray(ent.pose.value['p'], float)
+            local = rot.T @ (pos - bp)
+            if np.any(abs(local[:2]) > half[:2] + 0.02):
+                continue
+            if local[2] < 0.5 * half[2]:
+                continue  # beside or under it, not resting on its top
+            if top - bottom > 2.5 * 2 * half[2]:
+                continue  # a tall thing beside it (a stand, a wall), not a part lying on it
+            if os.environ.get('STEWARD_EMBEDDED_SCREW_FIX') == '1' and ent.category.value == 'toy_screw':
+                # A screw inside a holed body's box is driven
+                # into it (or held under it), not resting loose on top.
+                from steward.ego.esim import embedded_body
+                if embedded_body(es, ent) is not None:
+                    continue
+            out.append(dict(entity=ent.id, category=ent.category.value, centre=[round(float(v), 4) for v in pos],
+                            top=round(float(top), 4), localZ=round(float(local[2]), 4)))
+        return sorted(out, key=lambda r: -r['top'])
+
     def flip(self, job, plan):
+        import os
+        if os.environ.get('STEWARD_FLIP_REFUSE_KEEP_FIX') != '1':
+            return self._flip_body(job, plan)
+        # A flip that fails without moving the body leaves its
+        # stationary record and its track exactly as they were.
+        body_id = plan['body']
+        with self.rt._lock:
+            est = self.rt.estimator
+            had_record = body_id in est.stationary_assemblies.records
+            record_before = deepcopy(est.stationary_assemblies.records.get(body_id))
+            t = est.tracks.get(body_id)
+            track_before = None if t is None else (t.pos.copy(), t.size.copy(), t.yaw)
+        try:
+            return self._flip_body(job, plan)
+        except SkillFailed as exc:
+            msg = str(exc)
+            if ('looseOnBody=' in msg or msg.startswith('grasp missed')
+                    or msg.startswith('stationary reference unavailable')):
+                with self.rt._lock:
+                    records = est.stationary_assemblies.records
+                    if had_record:
+                        records[body_id] = record_before
+                    else:
+                        records.pop(body_id, None)
+                    t = est.tracks.get(body_id)
+                    if t is not None and not t.held:
+                        if track_before is None:
+                            est.tracks.pop(body_id, None)  # resurrected from the record by the flip
+                        else:
+                            t.pos, t.size, t.yaw = track_before
+                    est.version += 1
+                    est.flip_failures_kept = getattr(est, 'flip_failures_kept', 0) + 1
+                job.postcondition['recordKept'] = True
+            raise
+
+    def _flip_body(self, job, plan):
         if _assembly_enabled():
             from steward.ego.base_command_ledger import invalidate
             invalidate(self.ex, 'flip_started')
@@ -2903,6 +3018,18 @@ class Fasten(AssembleOnto):
             with reference(self.rt, record, job) as release_reference:
                 return self._flip_registered(job, plan, record, release_reference)
         else:
+            import os
+            if os.environ.get('STEWARD_FLIP_CLEAR_FIX') == '1' and plan.get('turnOver', True):
+                # The gripper cannot lift a body that a loose
+                # part rests on; refuse and name the parts instead of closing on one of them.
+                resting = self.loose_on_body(record, self.rt.estimator.fastening_attempts)
+                if resting:
+                    job.postcondition['looseOnBody'] = [r['entity'] for r in resting]
+                    job.postcondition['looseOnBodyDetail'] = resting
+                    raise SkillFailed(
+                        f"flip_assembly: looseOnBody=[{','.join(r['entity'] for r in resting)}] rest loose on "
+                        f"{self.body_id} (no seat-confirmed fastening); a gripper cannot lift a body with a "
+                        "loose part on it. Pick each one off (topmost first), put it on the table, then flip again")
             if plan.get('levelBelly'):
                 from steward.ego.assembly_quick import level_assessment
                 job.postcondition['levelBelly'] = level_assessment(record)
@@ -2912,6 +3039,7 @@ class Fasten(AssembleOnto):
                 body_track = self.rt.estimator.tracks.get(self.body_id)
                 if body_track is None:
                     body_track = restore_track(self.rt.estimator, record)
+                raw_before = deepcopy(getattr(body_track, 'raw_det', None))
                 body_track.pos = np.array(record['reference']['position'])
                 body_track.size = np.array(record['reference']['size'])
                 body_track.yaw = record['reference'].get('yaw', body_track.yaw)
@@ -3074,6 +3202,33 @@ class Fasten(AssembleOnto):
                         np.linalg.norm(np.asarray(fresh['centreM'])[:2]-root[:2]) < .04):
                     check = dict(passed=False, status='fail', reason='body_still_at_pickup',
                                  observedPositionM=fresh['centreM'], expectedPositionM=new_ref['position'])
+                honest_fail = None
+                import os
+                if os.environ.get('STEWARD_HONEST_RECEIPTS') == '1' and turn_over:
+                    # The observed tip roll of the body must
+                    # have turned; a release that left the body as it was is not a flip.
+                    with self.rt._lock:
+                        track = self.rt.estimator.tracks.get(self.body_id)
+                        raw_after = deepcopy(getattr(track, 'raw_det', None)) if track is not None else None
+                    if raw_after is None or raw_after['stamp'] <= after:
+                        raw_after = self.rt._fresh_raw_detection(self.body_id, after)
+                    turn = None
+                    if (raw_before and raw_after and raw_before.get('tip') is not None
+                            and raw_after.get('tip') is not None):
+                        d = (raw_after['tip'] - raw_before['tip'] + math.pi) % (2 * math.pi) - math.pi
+                        turn = abs(d)
+                    job.postcondition['observedTurnDeg'] = None if turn is None else math.degrees(turn)
+                    if turn is not None and turn < math.radians(30):
+                        honest_fail = (f"flip_assembly: {self.body_id} seen with the same face after the release "
+                                       f"(observed tip turned {math.degrees(turn):.0f} deg)")
+                        check = dict(passed=False, status='fail', reason='face_unchanged_observed',
+                                     observedTurnDeg=math.degrees(turn))
+                        if not fresh:
+                            new = released_record(record, root[:2], record['support'], np.eye(3), after, None)
+                            new_ref = new['reference']
+                    elif turn is not None and turn > math.radians(115):
+                        check = {**check, 'passed': True if check.get('passed') is not False else check['passed'],
+                                 'observedTurnDeg': math.degrees(turn)}
                 job.postcondition['orientationCheck'] = check
                 orientation_observed = check['passed'] is True
                 if check['passed'] is False and fresh:
@@ -3094,6 +3249,14 @@ class Fasten(AssembleOnto):
                     t.pos = np.asarray(new_ref['position'])
                     t.yaw = new_ref['yaw']
                     t.size = np.asarray(new_ref['size'])
+                    # Remember the commanded face so a later
+                    # look keeps tip_roll = pi (the snap otherwise collapses pi to upright).
+                    if os.environ.get('STEWARD_ASSEMBLY_PINCH_FIX') == '1':
+                        upside_down = float(new_ref.get('commandedUpZ', 1.0)) < 0
+                        if upside_down != t.flip_upside_down:
+                            t.tip_roll = math.pi if upside_down else 0.0
+                            t.tip_pending, t.tip_pending_n = None, 0
+                        t.flip_upside_down = upside_down
                     t.interface_views.clear(); t.interface_best_near = None
                     est.stationary_assemblies.records[self.body_id] = new
                     if support == record['reference']['support'] and support not in est.tracks and support_track is not None:
@@ -3111,6 +3274,8 @@ class Fasten(AssembleOnto):
                     for a in attempts.values():
                         if a['body'] == self.body_id and follow.get(a['part']):
                             a.update(verified=True, status='following_observed')
+                if honest_fail:
+                    raise SkillFailed(honest_fail)
             finally:
                 with self.rt._lock:
                     # While still held, retain the full load envelope for safe recovery.

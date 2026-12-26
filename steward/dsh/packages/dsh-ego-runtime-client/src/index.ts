@@ -8,6 +8,7 @@ import z from '@deepseek-ai/schemastery'
 import { EgoError, EgoService } from '@steward/dsh-ego'
 import type { Annotation, Forgetting, Candidate, CandidateQuery, EgoQuery, FailureReport, Reflection, EgoSkill, FaceMatchResult, ForceRequest, InspectResult, JsonObject, PredictionReceipt, ProblemReport, SkillJob, RecordingId, WorkshopRequest } from '@steward/dsh-ego'
 import { saveCameraCapture } from './camera-capture.ts'
+import { parseLocation } from './location.ts'
 import { parseCameraCalibration, parseGripperPose } from './sensor-packet.ts'
 import { baseUrl, HttpJsonError, requestJson } from '@steward/http-json'
 
@@ -17,6 +18,8 @@ export interface Config {
   endpoint: string
   /** Deadline for ordinary requests in milliseconds. */
   timeoutMs: number
+  /** Deadline for a complete visual localization and mask review in milliseconds. */
+  locateTimeoutMs: number
   /** Directory for saved camera evidence relative to the robot workspace. */
   cameraCaptureDir: string
   /** Maximum decoded JPEG bytes in one camera snapshot. */
@@ -30,12 +33,16 @@ export class EgoRuntimeClient extends EgoService {
   static Config = z.object({
     endpoint: z.string().default('http://127.0.0.1:7420'),
     timeoutMs: z.number().min(100).default(15_000),
+    locateTimeoutMs: z.number().min(100).max(65_000).default(65_000),
     cameraCaptureDir: z.string().default('var/camera-captures'),
     cameraMaxBytes: z.number().min(1).default(16 * 1024 * 1024),
     owner: z.string(),
   })
 
-  private readonly base: string
+  private base: string
+  private pointSegmentation = false
+  private pythonAvailable = false
+  private runtimePlugins = false
   private profileRequest?: Promise<'off' | 'toy'>
   private profile: 'off' | 'toy' = process.env.STEWARD_ASSEMBLY_PROFILE === 'toy' ? 'toy' : 'off'
 
@@ -51,6 +58,8 @@ export class EgoRuntimeClient extends EgoService {
 
   private async readAssemblyProfile(): Promise<'off' | 'toy'> {
     const response = await this.call<JsonObject>('GET', '/ego/control')
+    this.pythonAvailable = response.perceptionPython === true
+    this.runtimePlugins = response.runtimePlugins === true
     const profile = response.assemblyProfile === undefined ? 'off' : response.assemblyProfile
     if (profile !== 'off' && profile !== 'toy') throw new EgoError('Unsupported Ego assembly profile')
     const environment = process.env.STEWARD_ASSEMBLY_PROFILE || 'off'
@@ -58,6 +67,7 @@ export class EgoRuntimeClient extends EgoService {
       console.error('STEWARD_HARNESS_PROFILE ' + JSON.stringify({ environment, runtime: profile, selected: profile }))
     }
     this.profile = profile
+    this.pointSegmentation = response.pointSegmentation === true
     return profile
   }
 
@@ -75,6 +85,50 @@ export class EgoRuntimeClient extends EgoService {
     return this.call('GET', '/ego/summary', undefined, signal)
   }
 
+  override supportsPointSegmentation(): boolean {
+    return this.pointSegmentation
+  }
+
+  async locate(target: string, camera?: string, signal?: AbortSignal): Promise<JsonObject> {
+    if (!this.pointSegmentation) throw new EgoError('Point segmentation is unavailable on this runtime')
+    const result = await this.call<unknown>('POST', '/ego/perception/locate', { target, camera },
+      signal, this.config.locateTimeoutMs)
+    return parseLocation(result, target, camera, this.profile)
+  }
+
+  override async bindBody(signal?: AbortSignal): Promise<JsonObject> {
+    const body = await this.call<JsonObject>('GET', '/ego/body', undefined, signal)
+    if (typeof body.instance !== 'string' || !/^[A-Za-z0-9_-]+$/.test(body.instance)) {
+      throw new EgoError('Ego body guide is missing a valid instance identifier')
+    }
+    const suffix = '/instance/' + body.instance
+    if (!this.base.endsWith(suffix)) {
+      if (this.base.includes('/instance/')) throw new EgoError('Ego body guide identifies a different instance')
+      this.base += suffix
+    }
+    return body
+  }
+
+  previewBlock(actions: JsonObject[], signal?: AbortSignal): Promise<JsonObject> {
+    return this.call('POST', '/body/preview', { actions }, signal)
+  }
+
+  printGrid(side: number, widthM: number, signal?: AbortSignal): Promise<JsonObject> {
+    return this.call('POST', '/body/print-grid', { side, widthM }, signal)
+  }
+
+  executeBlock(actions: JsonObject[], requestId: string, signal?: AbortSignal): Promise<SkillJob> {
+    return this.call('POST', '/body/execute', { actions, requestId, owner: this.config.owner }, signal)
+  }
+
+  cancelBlock(requestId: string): Promise<JsonObject> {
+    return this.call('POST', '/body/cancel', { requestId, owner: this.config.owner })
+  }
+
+  bodyFeedback(signal?: AbortSignal): Promise<JsonObject> {
+    return this.call('GET', '/body/feedback', undefined, signal)
+  }
+
   async query(query: EgoQuery, signal?: AbortSignal): Promise<JsonObject[]> {
     const params = new URLSearchParams()
     if (query.category) params.set('category', query.category)
@@ -84,8 +138,27 @@ export class EgoRuntimeClient extends EgoService {
     return result.objects
   }
 
-  observe(signal?: AbortSignal): Promise<JsonObject> {
-    return this.call('POST', '/ego/observe', {}, signal)
+  observe(signal?: AbortSignal, camera?: string, refresh = false): Promise<JsonObject> {
+    if (refresh) {
+      if (camera === undefined) throw new EgoError('Choose a camera to refresh.')
+      return this.call('POST', '/body/camera/refresh', { camera }, signal)
+    }
+    return camera === undefined ? this.call('POST', '/ego/observe', {}, signal)
+      : this.call('POST', '/body/camera', { camera }, signal)
+  }
+
+  override supportsPerceptionPython(): boolean { return this.pythonAvailable }
+
+  override supportsEstimatorPlugins(): boolean { return this.runtimePlugins }
+  supportsRuntimePlugins(): boolean { return this.runtimePlugins }
+
+  override estimatorPlugin(request: JsonObject, signal?: AbortSignal): Promise<JsonObject> {
+    if (!this.runtimePlugins) throw new EgoError('Estimator plugins unavailable')
+    return this.call('POST', '/ego/estimator/plugin', request, signal, Math.max(90_000, this.config.timeoutMs))
+  }
+
+  override runPerceptionPython(request: JsonObject, signal?: AbortSignal): Promise<JsonObject> {
+    return this.call('POST', '/ego/perception/python', request, signal, Math.max(180_000, this.config.timeoutMs))
   }
 
   async captureCameras(signal?: AbortSignal): Promise<JsonObject> {

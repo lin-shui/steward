@@ -1,0 +1,32 @@
+{
+  "default": "gpt-6.2-sol",
+  "featured": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+  "deepseek": ["deepseek-flash", "deepseek-v4-pro"],
+  "gemini": ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-robotics-er-2-preview", "gemini-2.5-flash-lite"],
+  "models": {
+    "gpt-6.2-astra": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.1-terra": ["none", "low", "medium", "high", "xhigh", "max"],
+    "gpt-6-luna": ["none", "low", "medium", "high", "xhigh", "max"],
+    "gpt-4.1-mini": [],
+    "gpt-4.1": [],
+    "gpt-5-mini": ["minimal", "low", "medium", "high"],
+    "gpt-5.4-mini": ["none", "low", "medium", "high", "xhigh"],
+    "gpt-5.4": ["none", "low", "medium", "high", "xhigh"],
+    "gpt-5.5": ["none", "low", "medium", "high", "xhigh"],
+    "deepseek-flash": ["none", "low", "high", "max"],
+    "deepseek-v4-pro": ["none", "low", "high", "max"],
+    "gemini-4-carbon": ["low", "medium", "high"],
+    "gemini-4-neon": ["low", "medium", "high"],
+    "gemini-4-hydrogen": ["low", "medium", "high"],
+    "gemini-3.8-flash": ["low", "medium", "high"],
+    "gemini-3.6-flash": ["minimal", "low", "medium", "high"],
+    "gemini-3.5-flash-lite": ["minimal", "low", "medium", "high"],
+    "gemini-3.1-flash-lite": ["minimal", "low", "medium", "high"],
+    "gemini-3.1-pro-preview": ["low", "medium", "high"],
+    "gemini-3-flash-preview": ["minimal", "low", "medium", "high"],
+    "gemini-robotics-er-2-preview": [],
+    "gemini-2.5-flash-lite": [],
+    "sys-2": []
+  }
+}

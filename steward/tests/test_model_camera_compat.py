@@ -30,6 +30,7 @@ def test_model_snapshot_uses_existing_cameras_with_their_own_intrinsics(kitchen_
 
 def test_recording_advances_freeze_idle_clock_and_releases_its_clock_hold(kitchen_scene):
     sim = WorldSim(kitchen_scene, freeze_idle=True)
+    initial_listeners = list(sim._step_listeners)
     cameras = SensorCameras(lambda: sim)
     sim.start()
     try:
@@ -38,7 +39,8 @@ def test_recording_advances_freeze_idle_clock_and_releases_its_clock_hold(kitche
         assert job.done.wait(15)
         assert job.status()["status"] == "succeeded", job.status()
         assert job.status()["written_frames"] == 3
-        assert job.id not in sim._holds and not sim._step_listeners
+        assert job.id not in sim._holds
+        assert sim._step_listeners == initial_listeners
         assert all("images" not in frame for frame in job.result()["frames"])
     finally:
         cameras.close(); sim.stop()

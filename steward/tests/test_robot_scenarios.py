@@ -5,6 +5,7 @@ from math import atan2, pi, radians
 import mujoco
 import pytest
 
+from steward.authoring.imported_kitchens import SCENARIOS as BUILTIN_KITCHENS
 from steward.authoring.robot_tests import RETIRED_ROBOT_TESTS, ROBOT_TESTS, TEST_SCENE_REVISION
 from steward.authoring.service import BUILTIN_SCENARIOS, AuthoringService
 from steward.batch import load_splits
@@ -24,11 +25,11 @@ def authoring(tmp_path_factory):
 def test_fresh_catalog_offers_all_scenarios_and_loads_puzzles_individually(tmp_path):
     service = AuthoringService(tmp_path)
     catalog = {entry["name"]: entry for entry in service.scenario_catalog()}
-    assert len(catalog) == 34
+    assert set(catalog) == BUILTIN_SCENARIOS.keys() | BUILTIN_KITCHENS.keys()
     assert not catalog["puzzle-cat"]["built"]
 
     service.ensure_scenario("puzzle-cat")
-    assert service.list_scenarios() == ["puzzle-cat"]
+    assert service.list_scenarios() == sorted([*BUILTIN_KITCHENS, "puzzle-cat"])
     scenario = service.load_scenario("puzzle-cat")
     assert scenario["task"] == catalog["puzzle-cat"]["task"]
     assert len(scenario["goal"]["entities"]) == 9
@@ -336,7 +337,7 @@ def _clean_table(rig):
 
 
 def _restock_box(rig):
-    rig.place("lid", "stage", z=0.75)
+    rig.place("lid", "stage", x=-0.18, y=-0.28, z=0.75)
     rig.sim.step_seconds(0.12)
     rig.place("red", "target")
     rig.sim.step_seconds(0.12)
@@ -480,6 +481,28 @@ def test_a_resealed_box_cannot_skip_the_lid_staging_and_drawer_sequence(tmp_path
     assert not report["complete"]
 
 
+def test_restock_accepts_off_center_staging_and_detects_a_dislodged_lid(authoring):
+    name = "test-covered-stock-replenishment"
+    authoring.ensure_scenario(name)
+    scenario = authoring.load_scenario(name)
+    sim = WorldSim(scenario["sceneState"], goal=scenario["goal"])
+    try:
+        rig = _Evidence(sim)
+        rig.place("lid", "stage", x=-0.18, y=-0.28, z=0.75)
+        sim.step_seconds(0.12)
+        rig.place("red", "target", x=0.08)
+        sim.step_seconds(0.12)
+        checks = {c["id"]: c["status"] for c in sim.goal_progress()["checks"]}
+        assert checks["lid-staged"] == checks["lid-stays-staged-until-drawer-closes"] == "met"
+        assert checks["red-shipped-before-restock"] == checks["red-shipped"] == "pending"
+        rig.place("lid", "stage", x=-0.18, y=-0.28, z=1.1)
+        rig.frame()
+        checks = {c["id"]: c["status"] for c in sim.goal_progress()["checks"]}
+        assert checks["lid-stays-staged-until-drawer-closes"] == "violated"
+    finally:
+        sim.stop()
+
+
 def test_a_directed_carton_does_not_pass_without_shifting_the_load_while_held(authoring):
     name = "test-lab-rack-sliding-load"
     authoring.ensure_scenario(name)
@@ -564,9 +587,10 @@ def test_retired_cases_do_not_appear_in_a_data_root_that_has_previous_scenarios(
     for name in RETIRED_ROBOT_TESTS:
         service.save_scenario({"name": name, "scene": scene, "robots": ["w:robot-1"], "task": "old test"})
 
-    assert service.list_scenarios() == [kept]
+    assert service.list_scenarios() == sorted([*BUILTIN_KITCHENS, kept])
     catalog = {record["name"] for record in service.scenario_catalog()}
-    assert len(catalog) == 34 and catalog.isdisjoint(RETIRED_ROBOT_TESTS)
+    assert catalog == BUILTIN_SCENARIOS.keys() | BUILTIN_KITCHENS.keys()
+    assert catalog.isdisjoint(RETIRED_ROBOT_TESTS)
     assert all((tmp_path / "scenarios" / f"{name}.json").is_file() for name in RETIRED_ROBOT_TESTS)
 
 

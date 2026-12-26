@@ -239,6 +239,8 @@ class StationaryAssemblies:
                         continue
                     obs = t.manipulation_view or t.assembly_observation
                     if not obs:
+                        obs = self._raw_detection_view(t)
+                    if not obs:
                         continue
                     distance = float(np.linalg.norm(np.asarray(obs['centreM'])-origin))
                     age = stamp-obs['stamp']
@@ -272,6 +274,8 @@ class StationaryAssemblies:
                                                      source='first_near_correction')
                     self.warn(r, 'first_near_body_correction', distanceM=distance, ageS=age, rangeM=range_m)
                     distance = 0.
+                if self._refresh_from_view(r, t, obs, age, range_m, distance, tracks):
+                    distance = 0.
                 if t.id not in r['aliases']:
                     r['aliases'].append(t.id)
                     self.warn(r, 'spatial_alias', entity=t.id, distanceM=distance)
@@ -297,6 +301,67 @@ class StationaryAssemblies:
                              displacementEvidence=dict(entity=t.id, distanceM=distance,
                                 thresholdM=BODY_DISPLACEMENT_M, ageS=age, rangeM=range_m, stamp=obs['stamp']))
 
+    @staticmethod
+    def _raw_detection_view(t):
+        """Opt-in, STEWARD_RECORD_REFRESH_FIX=1: a track's latest raw
+        detection as a body observation when no RGB-D observation exists (detection perception)."""
+        import os
+        raw = getattr(t, 'raw_det', None)
+        if os.environ.get('STEWARD_RECORD_REFRESH_FIX') != '1' or not raw or getattr(t, 'held', False):
+            return None
+        return {'stamp': float(raw['stamp']), 'source': 'raw_detection', 'centreM': list(raw['pos']),
+                'visibleSizeM': np.asarray(t.size, float).tolist(), 'boxYawRad': float(t.yaw),
+                'rangeM': 0.0, 'truncated': False, 'invalidDepthFraction': 0.0}
+
+    @staticmethod
+    def _refresh_from_view(r, t, obs, age, range_m, distance, tracks):
+        """Opt-in, STEWARD_RECORD_REFRESH_FIX=1: translate a record
+        the robot's own release wrote onto a fresh near complete view of the body taken after it."""
+        import os
+        if os.environ.get('STEWARD_RECORD_REFRESH_FIX') != '1':
+            return False
+        ref = r['reference']
+        if not ('ownReleaseAt' in ref or ref.get('source') == 'executed_release_propagation'):
+            return False
+        own = tracks.get(r['entity'].id)
+        if (own is not None and getattr(own, 'held', False)) or getattr(t, 'held', False):
+            return False
+        if not (0 <= age <= FRESH_VIEW_S and range_m <= NEAR_VIEW_M
+                and obs['stamp'] > float(ref.get('registeredAt', 0.0)) + 0.5):
+            return False
+        delta = np.asarray(obs['centreM'], float) - np.asarray(ref['position'], float)
+        if os.environ.get('STEWARD_REFRESH_MEDIAN_FIX') == '1':
+            # Follow the median of the last five fresh
+            # view centres (within 5 cm of the reference), not one partial view.
+            seen = r.setdefault('refreshCentres', [])
+            if not seen or float(obs['stamp']) > seen[-1][0]:
+                if float(np.linalg.norm(delta)) <= .05:
+                    seen.append((float(obs['stamp']), [float(v) for v in obs['centreM']]))
+                    del seen[:-5]
+            recent = [c for st, c in seen if float(obs['stamp']) - st <= 30.0]
+            if len(recent) < 3:
+                return False
+            delta = np.median(np.asarray(recent, float), axis=0) - np.asarray(ref['position'], float)
+        if not (.003 < float(np.linalg.norm(delta)) <= .05):
+            return False
+        ref['position'] = (np.asarray(ref['position'], float) + delta).tolist()
+        if 'landingTopM' in ref:
+            ref['landingTopM'] = float(ref['landingTopM'] + delta[2])
+        if 'graspHeightM' in ref:
+            ref['graspHeightM'] = float(ref['graspHeightM'] + delta[2])
+        pose = dict(r['entity'].pose.value)
+        pose['p'] = (np.asarray(pose['p'], float) + delta).tolist()
+        r['entity'].pose.value = pose
+        r['entity'].pose.t = obs['stamp']
+        for part in r['parts']:
+            part['position'] = (np.asarray(part['position'], float) + delta).tolist()
+        refreshes = r.setdefault('viewRefreshes', [])
+        refreshes.append(dict(entity=t.id, stamp=float(obs['stamp']), deltaM=[round(float(v), 4) for v in delta]))
+        del refreshes[:-8]
+        StationaryAssemblies.warn(r, 'observed_release_refresh', entity=t.id,
+                                  deltaMm=round(1000 * float(np.linalg.norm(delta)), 1))
+        return True
+
     def overlay(self, entities, relations, tracks, stamp):
         self.update(tracks, stamp)
         for body_id, r in self.records.items():
@@ -320,8 +385,14 @@ class StationaryAssemblies:
                                'source': 'frozen_registration', 'observedAt': ref['registeredAt']}
             ent.pose.src = 'inferred'  # retain the ORIGINAL time, never make a fresh detection
             boxes = [bounds(ref['position'], ref['size'], ref['yaw'], ref)]
-            boxes += [bounds(p['position'], p['size'], p['yaw'], ref) for p in r['parts']]
-            if live is not None:
+            import os
+            held_body = (os.environ.get('STEWARD_HELD_RECORD_SIZE_FIX') == '1'
+                         and getattr(tracks.get(body_id), 'held', False))
+            # Opt-in, STEWARD_HELD_RECORD_SIZE_FIX=1: a held body's
+            # live box is in the gripper, not at its reference; loose screws on it stay behind.
+            boxes += [bounds(p['position'], p['size'], p['yaw'], ref) for p in r['parts']
+                      if not (held_body and p.get('category') == 'toy_screw')]
+            if live is not None and not held_body:
                 boxes.append(bounds(live.pose.value['p'], live.rigid.links[0].geometry['collision'][0]['size'],
                                     yaw_from_quat(live.pose.value['q']), ref))
             lo, hi = np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)

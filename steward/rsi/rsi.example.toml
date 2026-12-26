@@ -104,3 +104,14 @@ output_dir = "runs"
 # Extra protected paths; these are added to the built-in list (steward/dsh/, steward/benchmarks/,
 # steward/src/steward/{world,scene,authoring}/), which cannot be removed.
 # protected_paths = ["steward/dsh/", "steward/benchmarks/", "steward/src/steward/world/", "steward/src/steward/scene/", "steward/src/steward/authoring/"]
+
+# Bundled V0 cards, prompt injection and advisory Ego ledger. Set false to disable all three.
+[world_icl]
+enabled = true
+# mode = "inject_only"                # "inject_only" | "rehearse" | "full"
+# stage = "b"                      # "a" (playbook) | "b" (playbook + workflow cards)
+# activation = "always"         # "on_demand" | "auto" | "always" | "off"
+# anchor_mode = "zero_demo"        # "zero_demo" | "s1_replay" | "auto"
+# playbook_path = "runs/wicl/wicl_playbook.json"
+# library_path = "runs/wicl/wicl_library.json"  # overrides the bundled read-only library
+# ego_ledger = "shadow"            # "shadow" | "block" | "off"

@@ -237,7 +237,8 @@ def test_a_stalled_motion_is_detected_within_the_window():
 
 
 @pytest.mark.steward_extension
-def test_a_chair_blocking_the_sideboard_is_moved_out_of_the_way_before_the_drawer_swap(kitchen_root, tmp_path):
+def test_a_chair_blocking_the_sideboard_is_moved_out_of_the_way_before_the_drawer_swap(
+        kitchen_root, tmp_path, run_with_rendering):
     host = StewardHost(kitchen_root, scenario="phase0-chores", speed=6.0, seed=3, run_dir=tmp_path).start()
     record = AuthoringService(kitchen_root).library.get("chair")
     host.sim.edit_spawn("w:chair-1", record["template"], {"at": {"x": -2.1, "y": 0.6, "yaw": math.pi}}, {"id": "chair"})
@@ -246,9 +247,10 @@ def test_a_chair_blocking_the_sideboard_is_moved_out_of_the_way_before_the_drawe
     api = ego_api(runtime).start()
     steps: list[str] = []
     try:
-        _explore(api.url, 120)
+        run_with_rendering(host, _explore, api.url, 120)
         before = drawer_contents(host.sim.world_state())  # contents are known once the simulation has stepped
-        Chores(api.url, on_step=lambda r: steps.append(r["text"])).swap_drawers()
+        runner = Chores(api.url, on_step=lambda r: steps.append(r["text"]))
+        run_with_rendering(host, runner.swap_drawers)
         ok, detail = check_swap(before, host.sim.world_state())
         assert ok, detail
         assert any(text.startswith("清障完成") for text in steps), steps
@@ -1550,7 +1552,8 @@ def test_close_skips_when_host_look_finds_no_open_drawer(monkeypatch):
                for e in runner.log)
 
 
-def test_close_retries_when_opening_still_ajar(monkeypatch):
+@pytest.mark.parametrize(("gap", "overhang"), [(0.05, 0.0), (0.04, 0.0), (0.057, 0.035)])
+def test_close_retries_when_opening_still_ajar(monkeypatch, gap, overhang):
     """Close skill success with ajar openingM is retried until under the world gate, then seat."""
     import steward.chores as chores_mod
 
@@ -1560,7 +1563,8 @@ def test_close_retries_when_opening_still_ajar(monkeypatch):
     cabinet = _piece("e:7", "cabinet", (2.7, 0.6), 0.6, on=None)
     cabinet["role"] = "cabinet"
     # After each close: still above world gate, then at/under the gate; seat is a fourth call.
-    openings = [0.30, 0.18, 0.05, 0.015, 0.0]
+    drawer["handleOverhangM"] = overhang
+    openings = [0.30, 0.18, gap, 0.015 + overhang, overhang]
     calls = {"close": 0}
     distances: list[float | None] = []
 
@@ -1587,6 +1591,7 @@ def test_close_retries_when_opening_still_ajar(monkeypatch):
     monkeypatch.setattr(runner, "publish", lambda **k: None)
     runner._close(drawer, cabinet)
     assert calls["close"] == 4
+    assert distances[:3] == [None, None, chores_mod.DRAWER_CLOSE_SEAT_M if gap < 0.05 else None]
     assert distances[-1] == pytest.approx(chores_mod.DRAWER_CLOSE_SEAT_M)
     assert any(e.get("step") == "drawer-close-retry" and e.get("reason") == "still-open"
                for e in runner.log)
@@ -2552,7 +2557,7 @@ def test_a_round_without_progress_triggers_self_rescue_then_a_diagnosed_operator
 
 
 @pytest.mark.steward_extension
-def test_one_chores_round_is_confirmed_by_world_state(kitchen_root, tmp_path):
+def test_one_chores_round_is_confirmed_by_world_state(kitchen_root, tmp_path, run_with_rendering):
     host = StewardHost(kitchen_root, scenario="phase0-chores", speed=10.0, seed=5, run_dir=tmp_path).start()
     runtime = EgoRuntime(RobotLink(host.robot_servers["w:robot-1"].url), steward_bot().to_dict())
     runtime.start()
@@ -2562,15 +2567,15 @@ def test_one_chores_round_is_confirmed_by_world_state(kitchen_root, tmp_path):
             return host.sim.world_state(), {g["id"]: g for g in console_state(host)["groundTruth"]}
 
         runner = Chores(api.url)
-        _explore(api.url, 120)
+        run_with_rendering(host, _explore, api.url, 120)
         before = drawer_contents(truth()[0])  # contents are known once the simulation has stepped
-        runner.arrange_on_table()
+        run_with_rendering(host, runner.arrange_on_table)
         ok, detail = check_table(*truth())
         assert ok, detail
-        runner.stack_on_sideboard()
+        run_with_rendering(host, runner.stack_on_sideboard)
         ok, detail = check_sideboard(*truth())
         assert ok, detail
-        runner.swap_drawers()
+        run_with_rendering(host, runner.swap_drawers)
         ok, detail = check_swap(before, truth()[0])
         assert ok, detail
         assert PHASES == ("table", "sideboard", "drawers")
@@ -2672,6 +2677,27 @@ def _stack_bowl(oid: str, pos: list[float], size: list[float], *, color: str, on
         "position": pos, "sizeM": size, "extentM": size, "color": color,
         "existence": 1.0, "on": on, "yawDeg": 0.0, "lastSeenAgoS": 0.0, "uncertaintyM": 0.02,
     }
+
+
+def test_stack_reacquires_the_blue_bowl_when_its_id_tracks_the_neighbouring_mug(monkeypatch):
+    import steward.chores as chores_mod
+
+    bowl = _stack_bowl("e:b", [0.44, -0.72, 0.77], [0.12, 0.12, 0.05], color="blue", on="e:table")
+    mug = _stack_bowl("e:b", [0.26, -0.72, 0.80], [0.12, 0.12, 0.09], color="black", on="e:table", role="mug")
+    recovered = {**bowl, "id": "e:new"}
+    objects = [mug, {**bowl, "id": "e:far", "position": [1.5, 0.1, 0.8]}]
+    looks = []
+    monkeypatch.setattr(chores_mod, "_refresh_or_recover", lambda api, obj: mug)
+    monkeypatch.setattr(chores_mod, "_approach_to_observe", lambda api, obj, distance: looks.append(obj))
+    monkeypatch.setattr(chores_mod, "simtime_sleep", lambda *a: None)
+    monkeypatch.setattr(chores_mod, "_summary", lambda api: {"objects": objects})
+    assert chores_mod._refresh_tableware("api", mug) is mug
+    assert not looks
+    with pytest.raises(chores_mod.MissionFailed, match="cannot identify"):
+        chores_mod._refresh_tableware("api", bowl)
+    objects.append(recovered)
+    assert chores_mod._refresh_tableware("api", bowl) is recovered
+    assert looks == [bowl, bowl]
 
 
 def _sideboard_fixture():
@@ -3225,6 +3251,7 @@ def test_a_timed_out_request_fails_the_phase_instead_of_ending_the_loop(monkeypa
             raise Stop
 
     monkeypatch.setattr(chores_mod, "_explore", lambda api, timeout_s: {"state": "succeeded"})
+    monkeypatch.setattr(chores_mod, "_settle", lambda api: {"objects": [], "relations": []})
     monkeypatch.setattr(chores_mod, "_wait_for_control", lambda api, on_wait=None: None)
     monkeypatch.setattr(chores_mod.Chores, "publish", lambda self, **changes: None)
     monkeypatch.setattr(chores_mod.Chores, "recover", lambda self, message="": None)

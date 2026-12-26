@@ -1,0 +1,86 @@
+{
+  "releaseStep": 69,
+  "handSample": {
+    "actionIndex": 2,
+    "stamp": 181.40000000013805,
+    "grippers": {
+      "gripper": {
+        "state": "open",
+        "holding": false,
+        "holdingHandle": false
+      }
+    }
+  },
+  "placed": {
+    "kind": "placed",
+    "target": "e:14",
+    "support": "e:17"
+  },
+  "exposures": [
+    {
+      "t": 181.40000000013805,
+      "snapshotId": 12
+    },
+    {
+      "t": 181.40000000013805,
+      "snapshotId": 12
+    }
+  ],
+  "bodyRegion": {
+    "mapM": [
+      0.5606,
+      -0.7636,
+      0.8857
+    ],
+    "uv": [
+      0.451,
+      0.787
+    ],
+    "rgb": [
+      39,
+      89,
+      168
+    ],
+    "boxUV": [
+      0.418,
+      0.724,
+      0.505,
+      0.893
+    ],
+    "clipped": false,
+    "ends": [
+      {
+        "mapM": [
+          0.5552,
+          -0.7746,
+          0.7611
+        ],
+        "uv": [
+          0.445,
+          0.88
+        ],
+        "rgb": [
+          39,
+          89,
+          168
+        ]
+      },
+      {
+        "mapM": [
+          0.5638,
+          -0.7087,
+          0.9103
+        ],
+        "uv": [
+          0.488,
+          0.736
+        ],
+        "rgb": [
+          60,
+          134,
+          252
+        ]
+      }
+    ]
+  }
+}

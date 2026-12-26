@@ -14,6 +14,7 @@ from steward.ego.bodies import prepare_body, robot_model
 from steward.ego.piper_arm import PiperArm
 from steward.ego.runtime import EgoRuntime, RobotLink
 from steward.ego.server import ego_api
+from steward.mission import _approach_to_observe
 from steward.net import call
 from steward.world.server import StewardHost
 
@@ -345,9 +346,18 @@ def test_the_twin_takes_things_out_of_both_drawers_deep_ones_with_its_tool_tilte
         plans = {}
         for cabinet_side, wanted in ((True, "pill_bottle"), (False, "pistol")):
             drawer = drawers[cabinet_side]
+            if not cabinet_side:
+                # The sideboard is across the room from the first drawer. Refresh its handle pose.
+                _approach_to_observe(api, drawer, distance=1.3, timeout_s=600)
             _receipt(api, "open", {"target": drawer["id"]})
-            inside = [o for o in call("GET", f"{api}/ego/summary")["objects"]
-                      if o.get("on") == drawer["id"] and o["category"] == wanted]
+            def contents():
+                return [o for o in call("GET", f"{api}/ego/summary")["objects"]
+                        if o.get("on") == drawer["id"] and o["category"] == wanted]
+
+            inside = contents()
+            if inside and inside[0]["uncertaintyM"] > 0.05:
+                _approach_to_observe(api, inside[0], distance=1.1, timeout_s=600)
+                inside = contents()
             assert inside, wanted
             picked, _ = _receipt(api, "pick", {"target": inside[0]["id"]})
             expected = "w:pill-bottle" if cabinet_side else "w:pistol"
@@ -401,7 +411,9 @@ def test_the_twin_takes_the_puzzle_box_by_its_rim_tilted_and_pours_it_out_onto_t
         _receipt(api, "pick", {"target": lid["id"]})
         _receipt(api, "place", {"on": table["id"], "offset": [0.75, 0.0]})
         taken, _ = _receipt(api, "pick", {"target": box["id"]})
-        poured, _ = _receipt(api, "pour", {"on": table["id"], "offset": [-0.75, -0.14]})
+        robot = next(iter(host.sim.robots.values()))
+        assert any(grip.attached == "w:box" for grip in robot.grippers.values()), "grasp the box by its rim"
+        poured, _ = _receipt(api, "pour", {"on": table["id"], "offset": [-0.75, -0.05]})
         return taken["plan"], poured["plan"]
 
     taken, poured = _pumped(host, pour)
@@ -414,6 +426,18 @@ def test_the_twin_takes_the_puzzle_box_by_its_rim_tilted_and_pours_it_out_onto_t
     still_in = [p for p in pieces if rest.get(p) == "w:box"]
     assert not still_in, f"{still_in} stayed in the box"
     assert sum(p[2] > 0.7 for p in pieces.values()) >= len(pieces) - 2, "the pieces land on the table"
+
+
+def _reachable_piece(api, box, *, flip=False):
+    """Prefer the pieces with room between the fingers and the box wall."""
+    pieces = [o for o in call("GET", f"{api}/ego/summary")["objects"]
+              if o["category"] == "puzzle_piece" and o.get("on") == box["id"]]
+    for piece in sorted(pieces, key=lambda o: math.dist(o["position"][:2], box["position"][:2])):
+        receipt = call("POST", f"{api}/ego/predict", {"skill": "pick",
+                       "params": {"target": piece["id"], "flip": flip}}, timeout=120)
+        if receipt["feasible"] and receipt["withinRiskLimit"]:
+            return piece
+    pytest.fail(f"No reachable piece in {box['id']}")
 
 
 def test_the_twin_turns_a_puzzle_piece_over_in_the_air_and_sets_it_down_on_the_table(cobot_in):
@@ -431,11 +455,7 @@ def test_the_twin_turns_a_puzzle_piece_over_in_the_air_and_sets_it_down_on_the_t
         _receipt(api, "pick", {"target": lid["id"]})
         _receipt(api, "place", {"on": table["id"], "offset": [0.35, 0.0]})
         time.sleep(1)
-        pieces = [o for o in call("GET", f"{api}/ego/summary")["objects"]
-                  if o["category"] == "puzzle_piece" and o.get("on") == box["id"]]
-        piece = next(o for o in pieces if call("POST", f"{api}/ego/predict",
-                                               {"skill": "pick", "params": {"target": o["id"], "flip": True}},
-                                               timeout=120)["feasible"])
+        piece = _reachable_piece(api, box, flip=True)
         picked, _ = _receipt(api, "pick", {"target": piece["id"], "flip": True})
         held = next(r["a"]["entity"] for r in host.sim.world_state()["relations"] if r["type"] == "attached")
         assert held.startswith('w:piece-'), f'expected a puzzle piece, grasped {held}'
@@ -458,17 +478,13 @@ def test_the_twin_lifts_puzzle_pieces_out_of_the_box_over_its_wall(cobot_in):
     def lift_one() -> tuple[dict, str]:
         lid, box, table = _puzzle_ids(api)
         _receipt(api, "pick", {"target": lid["id"]})
-        _receipt(api, "place", {"on": table["id"]})
+        _receipt(api, "place", {"on": table["id"], "offset": [0.35, 0.0]})
         time.sleep(1)
-        pieces = [o for o in call("GET", f"{api}/ego/summary")["objects"]
-                  if o["category"] == "puzzle_piece" and o.get("on") == box["id"]]
-        piece = next(o for o in pieces if call("POST", f"{api}/ego/predict",
-                                               {"skill": "pick", "params": {"target": o["id"]}},
-                                               timeout=120)["feasible"])
+        piece = _reachable_piece(api, box)
         lifted, _ = _receipt(api, "pick", {"target": piece["id"]})
         held = next(r['a']['entity'] for r in host.sim.world_state()['relations'] if r['type'] == 'attached')
         assert held.startswith('w:piece-'), f'expected a puzzle piece, grasped {held}'
-        _receipt(api, "place", {"on": table["id"], "offset": [0.15, 0.1]})
+        _receipt(api, "place", {"on": table["id"], "offset": [-0.2, 0.1]})
         return lifted["plan"], held
 
     lifted, held = _pumped(host, lift_one)

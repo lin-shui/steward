@@ -16,20 +16,20 @@ from __future__ import annotations
 from steward.assembly_profile import enabled as _assembly_enabled
 
 
-if _assembly_enabled():
-    import contextlib
-
+import contextlib
 import copy
 import io
 import itertools
 import json
 import math
+import os
 import queue
 import threading
 import time
 import zlib
 import uuid
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
 import mujoco
@@ -39,6 +39,7 @@ from steward.glrender import close_renderer, encode_image, free_camera
 from steward.math3d import matrix_from_quat, pose_compose, pose_inverse, quat_from_yaw, quat_mul, quat_normalize, yaw_from_quat
 from steward.scene.extent import entity_body_ids, entity_obb
 from steward.scene.fasteners import FastenConfig
+from steward.world import DEFAULT_WORLD_APPEARANCE
 from steward.world.episode_goal import KIND as EPISODE_CHECKS, EpisodeGoal
 from steward.world.cleaning import SurfaceCleaning
 from steward.world.fastening import Fastening
@@ -48,8 +49,13 @@ if _assembly_enabled():
     from steward.scene.mjcf import FINGER_DISPLAY_TAG, MjcfBuild, build_mjcf
 else:
     from steward.scene.mjcf import MjcfBuild, build_mjcf
+from steward.scene.imported_mjcf import ImportedMjcf
+from steward.world.imported_kitchen_goal import ImportedKitchenGoal
+from steward.world.pandaomron_drive import PANDAOMRON_ACTION_DT, PandaOmronDrive
+from steward.world.pandaomron_observation import policy_state
 from steward.scene.schema import Relation, RigidTree, SceneState, exact
 from steward.world.odometry import OdometryTrack
+from steward.world.rendering import world_renderer
 
 _COLLISION_GROUPS = np.array([1, 0, 0, 1, 0, 0], dtype=np.uint8)
 HIDDEN_GROUP = 4  # not drawn by MuJoCo's default visualisation options
@@ -156,7 +162,10 @@ class GraspConfig:
     handle_kd: float = 120.0
 
 
-def _at_edge(obb, point: np.ndarray, band: float = 0.03, finger: float = 0.015) -> bool:
+FINGER_THICKNESS_M = 0.015
+
+
+def _at_edge(obb, point: np.ndarray, band: float = 0.03, finger: float = FINGER_THICKNESS_M) -> bool:
     """Whether fingers closing at ``point`` close on an oriented box's edge, the wall between them:
     inside it no deeper than ``band`` (a gripper's width) from a side face -- deeper, they close on
     what lies inside it -- or outside it by no more than a finger's thickness."""
@@ -212,6 +221,8 @@ class _Hold:
 class _GripState:
     """Per-gripper ideal-grasp state; a robot has one entry per ``grasp-point`` link."""
     closed: bool = False
+    aperture: float | None = None  # commanded spacing when using calibrated position control
+    finger_travel: tuple = ()  # (id, closed, open) for this parallel jaw pair
     attached: str | None = None
     rel: dict | None = None
     saved_contacts: dict[int, tuple[int, int]] = field(default_factory=dict)
@@ -283,7 +294,8 @@ if _assembly_enabled():
 
 
 def _robot_state(ent) -> _RobotState:
-    return _RobotState(ent.id, {lid: _GripState() for lid in _gripper_links(ent)})
+    return _RobotState(ent.id, {lid: _GripState(finger_travel=tuple(_finger_joints(ent, lid)))
+                                for lid in _gripper_links(ent)})
 
 
 if _assembly_enabled():
@@ -294,9 +306,10 @@ class WorldSim:
     if _assembly_enabled():
         def __init__(self, scene: dict, *, timestep: float = 0.002, speed: float = 1.0, seed: int = 0,
                      perception: PerceptionConfig | None = None, grasp: GraspConfig | None = None,
-                     overview_camera: dict | None = None, freeze_idle: bool = False, appearance: str = "flat",
-                     fasten: FastenConfig | None = None, support_fixture: bool | None = None,
-                     goal: dict | None = None, tool_contacts: bool = False):
+                     overview_camera: dict | None = None, freeze_idle: bool = False, appearance: str = DEFAULT_WORLD_APPEARANCE,
+                     fasten: FastenConfig | None = None, support_fixture: bool | None = None, goal: dict | None = None,
+                     tool_contacts: bool = False, imported_model: ImportedMjcf | None = None):
+            self._imported_model = imported_model
             self._initial_scene = copy.deepcopy(scene)
             self.timestep = timestep
             self.speed = speed
@@ -308,6 +321,9 @@ class WorldSim:
             # 50 ms of simulated time even when the physics cannot keep up with the requested speed.
             self.max_batch = 25
             self.perception = perception or PerceptionConfig()
+            # Opt-in, STEWARD_HOLE_FRAME_FIX=1: reports detected screw-hole
+            # markers about the detection pose (the OBB centre) instead of the body origin. Read once here.
+            self._hole_frame_fix = os.environ.get("STEWARD_HOLE_FRAME_FIX") == "1"
             self.grasp = grasp or GraspConfig()
             self.fasten = fasten if fasten is not None else FastenConfig.from_env()
             self.support_fixture = enabled_from_env() if support_fixture is None else support_fixture
@@ -318,6 +334,7 @@ class WorldSim:
             self.appearance = appearance
             self.lock = threading.RLock()
             self._clock = threading.Condition(self.lock)
+            self._lease_lock = threading.Lock()
             self._thread: threading.Thread | None = None
             self._running = False
             self.paused = False
@@ -330,8 +347,10 @@ class WorldSim:
     else:
         def __init__(self, scene: dict, *, timestep: float = 0.002, speed: float = 1.0, seed: int = 0,
                      perception: PerceptionConfig | None = None, grasp: GraspConfig | None = None,
-                     overview_camera: dict | None = None, freeze_idle: bool = False, appearance: str = "flat",
-                     fasten: FastenConfig | None = None, goal: dict | None = None, tool_contacts: bool = False):
+                     overview_camera: dict | None = None, freeze_idle: bool = False, appearance: str = DEFAULT_WORLD_APPEARANCE,
+                     fasten: FastenConfig | None = None, goal: dict | None = None,
+                     tool_contacts: bool = False, imported_model: ImportedMjcf | None = None):
+            self._imported_model = imported_model
             self._initial_scene = copy.deepcopy(scene)
             self.timestep = timestep
             self.speed = speed
@@ -343,6 +362,9 @@ class WorldSim:
             # 50 ms of simulated time even when the physics cannot keep up with the requested speed.
             self.max_batch = 25
             self.perception = perception or PerceptionConfig()
+            # Opt-in, STEWARD_HOLE_FRAME_FIX=1: reports detected screw-hole
+            # markers about the detection pose (the OBB centre) instead of the body origin. Read once here.
+            self._hole_frame_fix = os.environ.get("STEWARD_HOLE_FRAME_FIX") == "1"
             self.grasp = grasp or GraspConfig()
             self.fasten = fasten if fasten is not None else FastenConfig.from_env()
             self.tool_contacts = tool_contacts
@@ -351,6 +373,7 @@ class WorldSim:
             self.appearance = appearance
             self.lock = threading.RLock()
             self._clock = threading.Condition(self.lock)
+            self._lease_lock = threading.Lock()
             self._thread: threading.Thread | None = None
             self._running = False
             self.paused = False
@@ -364,6 +387,7 @@ class WorldSim:
     def _start_goal(self, goal: dict | None) -> None:
         self.subscribe_steps(self._step_cleaning)
         self._goal = goal
+        self._kitchen_goal = ImportedKitchenGoal(goal, self) if goal and goal.get("kind") == "imported-kitchen" else None
         self._episode_goal = EpisodeGoal(goal, self) if goal and goal.get("kind") == EPISODE_CHECKS else None
         if self._episode_goal is not None:
             self.subscribe_steps(self._episode_goal.sample)
@@ -376,26 +400,44 @@ class WorldSim:
         with self.lock:
             if self._episode_goal is not None:
                 return self._episode_goal.report()
+            if self._kitchen_goal is not None:
+                return self._kitchen_goal.report()
             return evaluate_goal(self._goal, self._entity_pose) if self._goal is not None else None
 
     # ------------------------------------------------------------------ setup
+    def _build_scene(self, appearance: str) -> MjcfBuild:
+        cameras = [self._overview or self._default_overview()]
+        if self._imported_model is not None:
+            return self._imported_model.build(self.template, cameras, appearance)
+        return build_mjcf(self.template, timestep=self.timestep, extra_cameras=cameras,
+                          appearance=appearance, fasteners=self.fasten.mode != "off")
+
+    def world_view_build(self, appearance: str) -> MjcfBuild:
+        """Build the scene for a private World State renderer. The caller holds the simulation lock."""
+        build = self._build_scene(appearance)
+        if _assembly_enabled():
+            reserve_support_fixtures(build, self.template, self.support_fixture and self._imported_model is None)
+        return build
+
     def _load(self, scene_dict: dict) -> None:
         self.episode = next(_EPISODES)
         self.template = SceneState.from_dict(scene_dict)
-        cameras = [self._overview or self._default_overview()]
-        self.build: MjcfBuild = build_mjcf(self.template, timestep=self.timestep, extra_cameras=cameras,
-                                           appearance=self.appearance, fasteners=self.fasten.mode != "off")
+        self.build = self._build_scene(self.appearance)
         if _assembly_enabled():
-            fixture_slots = reserve_support_fixtures(self.build, self.template, self.support_fixture)
+            fixture_slots = reserve_support_fixtures(self.build, self.template,
+                                                     self.support_fixture and self._imported_model is None)
         self.model = self.build.compile()
+        self.timestep = float(self.model.opt.timestep)
         self.data = mujoco.MjData(self.model)
         self.build.apply_initial(self.model, self.data)
+        self._pandaomron_drive: PandaOmronDrive | None = None
         self.robots = {e.id: _robot_state(e) for e in self.template.entities if e.role == "robot"}
         for renderer in getattr(self, "_renderers", {}).values():
             close_renderer(renderer)
         self._epoch = getattr(self, "_epoch", 0) + 1
         self.odometry_frame_id = uuid.uuid4().hex
-        self._holds: dict[str, _Hold] = {}
+        with self._lease_lock:
+            self._holds: dict[str, _Hold] = {}
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
         self._index_bodies()
         self.cleaning = SurfaceCleaning(self, HIDDEN_GROUP)
@@ -506,6 +548,8 @@ class WorldSim:
             self.events = [{"t": 0.0, "type": "episode/reset"}]
             if self._episode_goal is not None:
                 self._episode_goal.reset()
+            if self._kitchen_goal is not None:
+                self._kitchen_goal.reset()
 
     # -------------------------------------------------------------- mirroring
     def joint_state(self) -> dict[str, list[float]]:
@@ -577,7 +621,7 @@ class WorldSim:
 
     def _entity_pose(self, entity_id: str) -> dict:
         ent = self.template.entity(entity_id)
-        if ent.rigid.root.value == "free":
+        if self._imported_model is not None or ent.rigid.root.value == "free":
             bid = self._root_body(entity_id)
             return {"p": self.data.xpos[bid].tolist(), "q": quat_normalize(self.data.xquat[bid].tolist())}
         if ent.rigid.root.value == "planar":
@@ -586,6 +630,8 @@ class WorldSim:
         return copy.deepcopy(ent.pose.value)
 
     def _editable(self, entity_id: str) -> object:
+        if self._imported_model is not None:
+            raise EditError("Installed RoboCasa365 scenes cannot be edited")
         ent = self.template.find(entity_id)
         if ent is None:
             raise EditError(f"unknown entity {entity_id!r}")
@@ -792,7 +838,7 @@ class WorldSim:
             with self.lock:
                 for _ in range(n):
                     self._drive_handles()
-                    mujoco.mj_step(self.model, self.data)
+                    self._physics_step()
                     self._follow_attached()
                     checked = bool(self._fastening.slots) and self.step_count % _FASTEN_EVERY == 0
                     if checked:
@@ -810,7 +856,7 @@ class WorldSim:
             with self.lock:
                 for _ in range(n):
                     self._drive_handles()
-                    mujoco.mj_step(self.model, self.data)
+                    self._physics_step()
                     self._follow_attached()
                     if self._fastening.slots:
                         # mj_step leaves position caches at the previous integration point.
@@ -821,6 +867,69 @@ class WorldSim:
                     self.step_count += 1
                     for listener in tuple(self._step_listeners):
                         listener()
+
+    def _physics_step(self) -> None:
+        if self._pandaomron_drive is None:
+            mujoco.mj_step(self.model, self.data)
+        else:
+            self._pandaomron_drive.step()
+
+    def step_pandaomron(self, action: Sequence[float] | np.ndarray) -> list[float]:
+        """Apply one native 12-value S0 action and return the next 14-value observation.
+
+        The action order is end-effector position delta, rotation delta, gripper, base motion,
+        torso increment and control mode. Each call advances 50 ms of simulated time.
+        """
+        return self._step_pandaomron(action)
+
+    def _step_pandaomron(self, action: Sequence[float] | np.ndarray, *, base_only: bool = False) -> list[float]:
+        with self.lock:
+            if self._imported_model is None:
+                raise ValueError("PandaOmron S0 requires an installed RoboCasa365 scene")
+            if self.paused or not self.freeze_idle:
+                raise RuntimeError("PandaOmron S0 requires a resumed, freeze-idle world")
+            drive = self._pandaomron_drive
+            if drive is None:
+                initial = self._imported_model.initial
+                drive = PandaOmronDrive(
+                    self.model, self.data, initial.get("arm_rest_qpos"), initial.get("arm_initial_goal"),
+                )
+            drive.queue(action, base_only=base_only)
+            self._pandaomron_drive = drive
+            self.step(round(PANDAOMRON_ACTION_DT / self.timestep))
+            # Refresh the Cartesian observation at the final integration point.
+            mujoco.mj_forward(self.model, self.data)
+            if self._kitchen_goal is not None:
+                self._kitchen_goal.sample()
+            return policy_state(self.data)
+
+    def _pandaomron_base_command(self, cmd: dict) -> dict:
+        """Track a map-frame base setpoint for one S0 interval."""
+        if not isinstance(cmd, dict) or set(cmd) - {"base", "episode", "stamp"} or "base" not in cmd:
+            raise ValueError("Native Robot Port supports base targets; use WorldSim.step_pandaomron for full control")
+        target = np.asarray(cmd["base"], dtype=float)
+        if target.shape != (3,) or not np.isfinite(target).all():
+            raise ValueError("base requires finite [x, y, yaw]")
+        with self.lock:
+            if cmd.get("episode", self.episode) != self.episode or cmd.get("stamp", self.time) != self.time:
+                raise RuntimeError("Navigation observation is stale; predict again")
+            state = policy_state(self.data)
+            x, y, yaw = state[8], state[9], state[13]
+            dx, dy = target[:2] - [x, y]
+            distance = math.hypot(dx, dy)
+            # Small velocity commands do not reliably overcome the simulated wheel friction.
+            scale = np.clip(4.0 * distance, 0.32, 0.55) / distance if distance >= 0.023 else 0.0
+            error = math.remainder(target[2] - yaw, math.tau)
+            turn = math.copysign(float(np.clip(3.0 * abs(error), 0.18, 0.6)), error) if abs(error) >= 0.03 else 0.0
+            c, s = math.cos(yaw), math.sin(yaw)
+            action = np.zeros(12)
+            action[7:10] = (scale * (c * dx + s * dy), scale * (-s * dx + c * dy), turn)
+            action[11] = 1.0
+            measured = self._step_pandaomron(action, base_only=True)
+            # Each command drives one interval. The next physics step starts with a stopped setpoint.
+            self._pandaomron_drive.base.fill(0.0)
+            return {"ok": True, "t": self.time, "episode": self.episode,
+                    "odometry": {"x": measured[8], "y": measured[9], "yaw": measured[13]}}
 
     def subscribe_steps(self, listener):
         """Subscribe a nonblocking recorder callback under the physics lock; return its disposer."""
@@ -848,7 +957,11 @@ class WorldSim:
         with self.lock:
             names = self.build.names[robot_id]
             roots = names.root_joints
-            x, y, yaw = tuple(self._joint_q(j) for j in roots) if roots else (0.0, 0.0, 0.0)
+            if self._imported_model is not None:
+                measured = policy_state(self.data)
+                x, y, yaw = measured[8], measured[9], measured[13]
+            else:
+                x, y, yaw = tuple(self._joint_q(j) for j in roots) if roots else (0.0, 0.0, 0.0)
             if self.perception.odom_scale_error or self.perception.odom_yaw_drift_per_m:
                 x, y, yaw = self._odometry_tracks[robot_id].pose
             p, rng = self.perception, self._sensor_rng(robot_id, "body")
@@ -926,7 +1039,8 @@ class WorldSim:
             if self._thread is None and step > self._step_now():
                 self.step(step - self._step_now())
             if hold is not None:
-                self._holds[hold] = _Hold(step, rank, pulls)
+                with self._lease_lock:
+                    self._holds[hold] = _Hold(step, rank, pulls)
                 self._clock.notify_all()
             pulling = hold is None and pulls and step > self._step_now()
             self._pulling_waits += pulling
@@ -935,7 +1049,8 @@ class WorldSim:
             finally:
                 self._pulling_waits -= pulling
             if hold is not None and self._epoch == epoch and hold in self._holds:
-                self._holds[hold] = _Hold(step, rank, pulls, woken=True)
+                with self._lease_lock:
+                    self._holds[hold] = _Hold(step, rank, pulls, woken=True)
             return self.time
 
     def _wait_due(self, step: int, hold: str | None, epoch: int, end: float | None) -> None:
@@ -945,20 +1060,20 @@ class WorldSim:
             if left is not None and left <= 0:
                 raise TimeoutError(f"the world clock did not let {hold or 'the caller'} wake at step {step}")
             if hold is not None:
-                self._holds[hold].seen = time.monotonic()
+                self.renew(hold)
             self._clock.wait(0.05 if left is None else min(0.05, left))
 
     def renew(self, hold: str) -> None:
-        """Keep ``hold`` live while its woken owner works longer than ``HOLD_LEASE_S`` wall seconds
-        (a remote segmentation request); unknown holds are ignored."""
-        with self._clock:
+        """Refresh an existing lease even while a camera render owns the simulation lock."""
+        with self._lease_lock:
             if hold in self._holds:
                 self._holds[hold].seen = time.monotonic()
 
     def release(self, hold: str) -> None:
         """End ``hold``: the world no longer waits for its owner."""
         with self._clock:
-            self._holds.pop(hold, None)
+            with self._lease_lock:
+                self._holds.pop(hold, None)
             self._clock.notify_all()
 
     def _step_index(self, t: float) -> int:
@@ -970,8 +1085,9 @@ class WorldSim:
         return round(self.time / self.timestep)
 
     def _live_holds(self) -> dict[str, _Hold]:
-        now = time.monotonic()
-        return {name: h for name, h in self._holds.items() if now - h.seen < HOLD_LEASE_S}
+        with self._lease_lock:
+            now = time.monotonic()
+            return {name: h for name, h in self._holds.items() if now - h.seen < HOLD_LEASE_S}
 
     def _due(self, step: int, hold: str | None) -> bool:
         """True when the caller of :meth:`wait_until` may wake: ``step`` is reached and, for a hold, no
@@ -1008,68 +1124,67 @@ class WorldSim:
         """Apply a robot actuator command: base [x, y, yaw], lift, reach, wrist_yaw, wrist_roll,
         gripper "open"/"close", or generic ``joints`` {joint id: target} for any actuated joint of
         any embodiment, and ``gripper`` {grasp-point link id: "open"/"close"} for multi-gripper robots."""
-        if _assembly_enabled():
+        if self._imported_model is not None:
             with self.lock:
-                rs = self._robot(robot_id)
-                names = self.build.names[robot_id]
-                if "base" in cmd:
-                    for key, value in zip(("root_x", "root_y", "root_yaw"), cmd["base"], strict=True):
-                        self._set_ctrl(names.actuators[key], value)
-                for joint in ("lift", "reach", "wrist_yaw", "wrist_roll"):
-                    if joint in cmd:
-                        self._set_ctrl(names.actuators[joint], cmd[joint])
-                for name, value in (cmd.get("joints") or {}).items():
-                    if name not in names.actuators:
-                        raise KeyError(f"robot {robot_id!r} has no actuated joint {name!r}")
-                    self._set_ctrl(names.actuators[name], float(value))
-                if "gripper" in cmd:
-                    grip = cmd["gripper"]
-                    wanted = dict(grip) if isinstance(grip, dict) else {self._sole_gripper(rs): grip}
-                    for link_id, action in wanted.items():
-                        g = rs.grippers.get(link_id)
-                        if g is None:
-                            raise KeyError(f"robot {robot_id!r} has no gripper link {link_id!r}")
-                        if action == "close" and not g.closed:
-                            g.closed = True
-                            self._set_fingers(rs, link_id, closed=True)
-                            self._try_attach(rs, g, link_id)
-                            self._finger_display_set(rs, link_id, closed=True)
-                        elif action == "open" and g.closed:
-                            g.closed = False
-                            self._set_fingers(rs, link_id, closed=False)
-                            self._release(rs, g)
-                            self._finger_display_set(rs, link_id, closed=False)
-                return {"ok": True, "t": self.time}
-        else:
-            with self.lock:
-                rs = self._robot(robot_id)
-                names = self.build.names[robot_id]
-                if "base" in cmd:
-                    for key, value in zip(("root_x", "root_y", "root_yaw"), cmd["base"], strict=True):
-                        self._set_ctrl(names.actuators[key], value)
-                for joint in ("lift", "reach", "wrist_yaw", "wrist_roll"):
-                    if joint in cmd:
-                        self._set_ctrl(names.actuators[joint], cmd[joint])
-                for name, value in (cmd.get("joints") or {}).items():
-                    if name not in names.actuators:
-                        raise KeyError(f"robot {robot_id!r} has no actuated joint {name!r}")
-                    self._set_ctrl(names.actuators[name], float(value))
-                if "gripper" in cmd:
-                    grip = cmd["gripper"]
-                    wanted = dict(grip) if isinstance(grip, dict) else {self._sole_gripper(rs): grip}
-                    for link_id, action in wanted.items():
-                        g = rs.grippers.get(link_id)
-                        if g is None:
-                            raise KeyError(f"robot {robot_id!r} has no gripper link {link_id!r}")
-                        if action == "close" and not g.closed:
-                            g.closed = True
-                            self._set_fingers(rs, link_id, closed=True)
-                            self._try_attach(rs, g, link_id)
-                        elif action == "open" and g.closed:
-                            g.closed = False
-                            self._set_fingers(rs, link_id, closed=False)
-                            self._release(rs, g)
-                return {"ok": True, "t": self.time}
+                self._robot(robot_id)
+                return self._pandaomron_base_command(cmd)
+        with self.lock:
+            rs = self._robot(robot_id)
+            names = self.build.names[robot_id]
+            if "base" in cmd:
+                for key, value in zip(("root_x", "root_y", "root_yaw"), cmd["base"], strict=True):
+                    self._set_ctrl(names.actuators[key], value)
+            for joint in ("lift", "reach", "wrist_yaw", "wrist_roll"):
+                if joint in cmd:
+                    self._set_ctrl(names.actuators[joint], cmd[joint])
+            for name, value in (cmd.get("joints") or {}).items():
+                if name not in names.actuators:
+                    raise KeyError(f"robot {robot_id!r} has no actuated joint {name!r}")
+                self._set_ctrl(names.actuators[name], float(value))
+            if "gripper" in cmd:
+                grip = cmd["gripper"]
+                wanted = grip if isinstance(grip, dict) else {self._sole_gripper(rs): grip}
+                for link, mode in wanted.items():
+                    self._grip(rs, link, mode)
+            for link, spacing in cmd.get("aperture", {}).items():
+                maximum = self.gripper_apertures(robot_id).get(link)
+                if (maximum is None or type(spacing) not in (int, float)
+                        or not 0 <= spacing <= maximum):
+                    raise ValueError(f"Invalid aperture for {link}: {spacing}")
+                self._grip(rs, link, "close" if spacing == 0 else "open")
+                rs.grippers[link].aperture = spacing
+                for joint, closed, opened in rs.grippers[link].finger_travel:
+                    self._set_ctrl(names.actuators[joint], closed + (opened - closed) * spacing / maximum)
+            return {"ok": True, "t": self.time}
+
+    def gripper_apertures(self, robot_id: str) -> dict:
+        """Full spacing in metres for parallel fingers with two independent position actuators."""
+        with self.lock:
+            names = self.build.names[robot_id]
+            out = {}
+            for link, hand in self._robot(robot_id).grippers.items():
+                fingers = hand.finger_travel
+                if len(fingers) == 2 and all(j in names.actuators and a != b for j, a, b in fingers):
+                    out[link] = sum(abs(b - a) for _, a, b in fingers)
+            return out
+
+    def _grip(self, rs, link, mode):
+        g = rs.grippers[link]
+        closed = mode == "close"
+        if mode not in ("open", "close"):
+            raise ValueError(f"Unknown gripper mode {mode!r}")
+        if closed == g.closed and g.aperture is None:
+            return
+        changed = closed != g.closed
+        g.closed, g.aperture = closed, None
+        self._set_fingers(rs, link, closed=closed)
+        if changed:
+            if closed:
+                self._try_attach(rs, g, link)
+            else:
+                self._release(rs, g)
+            if _assembly_enabled():
+                self._finger_display_set(rs, link, closed=closed)
 
     @staticmethod
     def _sole_gripper(rs: _RobotState) -> str:
@@ -1131,6 +1246,16 @@ class WorldSim:
         grip = np.asarray(self.grasp_point(rs.entity_id, gripper_link)["p"])
         relations = [r for r in self._relations() if r.type == "supported-by"
                      and r.a["entity"] not in self._fastening.component(r.b["entity"])]
+        if os.environ.get("STEWARD_MUTUAL_SUPPORT_FIX") == "1":
+            # Of two entities 'supporting' each other (posts in
+            # holes), only the higher one rests on the other.
+            pairs = {(r.a["entity"], r.b["entity"]) for r in relations}
+
+            def _cz(eid: str) -> float:
+                return float(self.entity_obb(eid).center[2])
+
+            relations = [r for r in relations if (r.b["entity"], r.a["entity"]) not in pairs
+                         or _cz(r.a["entity"]) >= _cz(r.b["entity"])]
         supporting = {r.b["entity"] for r in relations if self.template.entity(r.a["entity"]).rigid.root.value == "free"}
         container = {r.a["entity"]: r.b["entity"] for r in relations}
         candidates = []
@@ -1162,14 +1287,16 @@ class WorldSim:
         # gripper meets the topmost object under it first (a lid before the pieces in the box);
         # elsewhere the nearest one.
         walls = {ent_id for ent_id, _, _, _, wall in candidates if wall}
+        piper = self.perception.mode == "ideal" and self.template.entity(rs.entity_id).category.value in (
+            "cobot-magic", "agilex-usd")
         best, best_rank, best_d = None, None, None
         for ent_id, obb, d, centred, _ in candidates:
-            # Skip contents only when the fingers are not centred on them: a centred piece in a
-            # pourable box must still beat the box wall (flip-in-air picks were attaching w:box).
-            if container.get(ent_id) in walls and not centred:
-                continue
             over = _under(obb, grip)
             top = obb.center[2] + obb.size[2] / 2 if over else -math.inf
+            # A piece can be within the capture radius while the fingers straddle the rim.
+            # The Piper jaws must also overlap the piece and reach its top to lift it.
+            if container.get(ent_id) in walls and (not centred or (piper and grip[2] > top + FINGER_THICKNESS_M)):
+                continue
             rank = (centred and (over or not walls), top, -d)
             if best_rank is None or rank > best_rank:
                 best, best_rank, best_d = ent_id, rank, d
@@ -1312,7 +1439,7 @@ class WorldSim:
 
     def _root_body(self, entity_id: str) -> int:
         names = self.build.names[entity_id]
-        return mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, next(iter(names.bodies.values())))
+        return mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, names.root_body or next(iter(names.bodies.values())))
 
     def _free_joint_dof(self, entity_id: str) -> int:
         jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, self.build.names[entity_id].root_joints[0])
@@ -1327,7 +1454,7 @@ class WorldSim:
                 names = self.build.names[ent.id]
                 tree: RigidTree = ent.rigid
                 root_type = tree.root.value
-                if root_type == "free":
+                if self._imported_model is not None or root_type == "free":
                     bid = self._root_body(ent.id)
                     ent.pose = exact({"p": self.data.xpos[bid].tolist(), "q": quat_normalize(self.data.xquat[bid].tolist())})
                 elif root_type == "planar":
@@ -1433,7 +1560,11 @@ class WorldSim:
                 rs = self._robot(robot_id)
                 names = self.build.names[robot_id]
                 roots = names.root_joints
-                x, y, yaw = ((self._joint_q(j) for j in roots) if roots else (0.0, 0.0, 0.0))
+                if self._imported_model is not None:
+                    measured = policy_state(self.data)
+                    x, y, yaw = measured[8], measured[9], measured[13]
+                else:
+                    x, y, yaw = ((self._joint_q(j) for j in roots) if roots else (0.0, 0.0, 0.0))
                 p = self.perception
                 rng = self._sensor_rng(robot_id, "body")
                 odom = {
@@ -1514,7 +1645,13 @@ class WorldSim:
                            "holding": g.attached is not None or g.handle is not None,
                            "holdingHandle": g.handle is not None}
                      for lid, g in rs.grippers.items()}
+            for lid, g in rs.grippers.items():
+                if len(g.finger_travel) == 2 and all(j in names.actuators for j, _, _ in g.finger_travel):
+                    grips[lid]["openingM"] = sum(abs(joints[j] - closed) for j, closed, _ in g.finger_travel)
             frame = {"stamp": self.time, "episode": self.episode, "joints": joints, "grippers": grips}
+            if self._imported_model is not None:
+                measured = policy_state(self.data)
+                frame["odometry"] = {"x": measured[8], "y": measured[9], "yaw": measured[13]}
             if len(grips) == 1:
                 frame["gripper"] = next(iter(grips.values()))
             else:
@@ -1553,6 +1690,18 @@ class WorldSim:
             if blob is not None:
                 return blob
         return self._rgbd_render(robot_id, sensor_id, timeout)
+
+    def rgbd_snapshot(self, robot_id: str, sensor_id: str | None) -> bytes:
+        """Render this camera once, including any configured remote segmentation."""
+        import os
+
+        blob = self._rgbd_render(robot_id, sensor_id)
+        url = os.environ.get("STEWARD_SEGMENTER_URL")
+        if url:
+            from steward.world.realseg import RealSegmenter
+
+            return RealSegmenter(self, robot_id, url).segment_frame(blob)
+        return blob
 
     def _realseg(self, robot_id: str):
         """The robot's real-segmentation worker, or None unless STEWARD_SEGMENTER_URL is set."""
@@ -1599,13 +1748,16 @@ class WorldSim:
                 width, height = sensor["intrinsics"]["width"], sensor["intrinsics"]["height"]
                 key = (width, height)
                 if key not in self._renderers:
-                    self._renderers[key] = mujoco.Renderer(self.model, height, width)
+                    self._renderers[key] = world_renderer(self.model, height, width, scene=self.template)
                 renderer = self._renderers[key]
                 from steward.world.camera_optics import clip_planes
                 with clip_planes(self.model, sensor):
                     renderer.update_scene(self.data, camera=self.robot_camera_name(robot_id, sensor["id"]))
                     self._shade(renderer)
                     rgb = renderer.render().copy()
+                    if os.environ.get("STEWARD_SEG_NOMSAA_FIX") == "1":
+                        renderer = self._segmentation_renderer(width, height)
+                        renderer.update_scene(self.data, camera=self.robot_camera_name(robot_id, sensor["id"]))
                     renderer.enable_depth_rendering()
                     try:
                         depth = renderer.render().copy()
@@ -1626,17 +1778,30 @@ class WorldSim:
                 width, height = sensor["intrinsics"]["width"], sensor["intrinsics"]["height"]
                 key = (width, height)
                 if key not in self._renderers:
-                    self._renderers[key] = mujoco.Renderer(self.model, height, width)
+                    self._renderers[key] = world_renderer(self.model, height, width, scene=self.template)
                 renderer = self._renderers[key]
                 renderer.update_scene(self.data, camera=self.robot_camera_name(robot_id, sensor["id"]))
                 self._shade(renderer)
                 rgb = renderer.render().copy()
+                if os.environ.get("STEWARD_SEG_NOMSAA_FIX") == "1":
+                    # A multisampled framebuffer resolves the
+                    # id colours of an edge pixel to their mean, which decodes to an unrelated geom: a
+                    # few stray pixels of the screwdriver's id far out between two screws. In the
+                    # 480x360 wide camera they stretched the driver's cloud along the view by 0.2 m.
+                    # Depth and segmentation render without multisampling instead, so both are the
+                    # pixel centre's.
+                    renderer = self._segmentation_renderer(width, height)
+                    renderer.update_scene(self.data, camera=self.robot_camera_name(robot_id, sensor["id"]))
                 renderer.enable_depth_rendering()
-                depth = renderer.render().copy()
-                renderer.disable_depth_rendering()
+                try:
+                    depth = renderer.render().copy()
+                finally:
+                    renderer.disable_depth_rendering()
                 renderer.enable_segmentation_rendering()
-                seg = renderer.render().copy()
-                renderer.disable_segmentation_rendering()
+                try:
+                    seg = renderer.render().copy()
+                finally:
+                    renderer.disable_segmentation_rendering()
                 part_of, transparent = self._geom_parts(robot_id)
         geom = np.where(seg[..., 1] == int(mujoco.mjtObj.mjOBJ_GEOM), seg[..., 0], -1)
         clear = np.where(geom >= 0, transparent[np.clip(geom, 0, None)], False)
@@ -1652,6 +1817,20 @@ class WorldSim:
                 depth_mm[(depth < near) | (depth > far)] = 0
         return _npz({"camera": np.array(sensor["id"]), "rgb": rgb, "depth": depth_mm,
                      "fovy": np.float32(sensor["intrinsics"]["fovy"]), "header": np.array(json.dumps(header)), **masks})
+
+    def _segmentation_renderer(self, width: int, height: int) -> mujoco.Renderer:
+        """A renderer of this size whose framebuffer has no
+        multisampling, for the depth and segmentation passes (``STEWARD_SEG_NOMSAA_FIX``); kept with
+        the others so it is closed with them."""
+        key = (width, height, "segmentation")
+        if key not in self._renderers:
+            samples = self.model.vis.quality.offsamples
+            self.model.vis.quality.offsamples = 0
+            try:
+                self._renderers[key] = world_renderer(self.model, height, width, scene=getattr(self, "template", None))
+            finally:
+                self.model.vis.quality.offsamples = samples
+        return self._renderers[key]
 
     def _geom_parts(self, robot_id: str) -> tuple[np.ndarray, np.ndarray]:
         """Per geom: the index of the perception part it belongs to (-1 for the floor and the
@@ -1714,7 +1893,7 @@ class WorldSim:
         if not geoms:
             return "unknown", 1.0
         big = max(geoms, key=lambda g: float(self.model.geom_rbound[g]))
-        rgba = self.model.geom_rgba[big]
+        rgba = names.collision_colours.get(self.model.geom(big).name, self.model.geom_rgba[big])
         return color_name(rgba), float(rgba[3])
 
     @staticmethod
@@ -1757,6 +1936,13 @@ class WorldSim:
                    "pose": {"p": noisy_p, "q": noisy_q}, "size": size, "range": rng_m,
                    "color": "clear" if alpha < 0.5 else color, "camera": sensor["id"]}
             holes = self._screw_holes(ent, links)
+            if holes and self._hole_frame_fix:
+                # The detection pose is the OBB centre (root axes); markers are authored about the body
+                # origin, which for the catalogue parts is the bottom centre. Laid on a side, that
+                # vertical offset turns into a sideways hole error (car body: 30 mm).
+                root = self._entity_pose(ent.id)
+                off = matrix_from_quat(root["q"]).T @ (np.asarray(obb.center) - np.asarray(root["p"]))
+                holes = [{**h, "p": [round(float(v - o), 4) for v, o in zip(h["p"], off)]} for h in holes]
             if holes:
                 det["screwHoles"] = holes
             dets.append(det)
@@ -1865,49 +2051,31 @@ class WorldSim:
                 return
 
     def _render_now(self, camera: str | dict, width: int, height: int, fmt: str = "png") -> bytes:
-        if _assembly_enabled():
-            with self.lock:
-                key = (width, height)
-                if key not in self._renderers:
-                    self._renderers[key] = mujoco.Renderer(self.model, height, width)
-                renderer = self._renderers[key]
-                if isinstance(camera, dict):
-                    hidden = self.cutaway_walls(camera)
-                    saved = {gid: int(self.model.geom_group[gid]) for gid in hidden}
-                    try:
-                        for gid in hidden:
-                            self.model.geom_group[gid] = HIDDEN_GROUP
-                        # Free cameras are observer views; named (robot/overview) cameras keep the fixed jaws.
-                        with shown_fingers(self.model, self.data, self.finger_display()):
-                            renderer.update_scene(self.data, camera=free_camera(camera))
-                        self._shade(renderer)
-                    finally:
-                        for gid, group in saved.items():
-                            self.model.geom_group[gid] = group
-                else:
-                    renderer.update_scene(self.data, camera=camera)
-                    self._shade(renderer)
-        else:
-            with self.lock:
-                key = (width, height)
-                if key not in self._renderers:
-                    self._renderers[key] = mujoco.Renderer(self.model, height, width)
-                renderer = self._renderers[key]
-                if isinstance(camera, dict):
-                    hidden = self.cutaway_walls(camera)
-                    saved = {gid: int(self.model.geom_group[gid]) for gid in hidden}
-                    try:
-                        for gid in hidden:
-                            self.model.geom_group[gid] = HIDDEN_GROUP
+        with self.lock:
+            key = (width, height)
+            if key not in self._renderers:
+                self._renderers[key] = world_renderer(self.model, height, width, scene=self.template)
+            renderer = self._renderers[key]
+            if isinstance(camera, dict):
+                saved = {gid: int(self.model.geom_group[gid]) for gid in self.cutaway_walls(camera)}
+                try:
+                    for gid in saved:
+                        self.model.geom_group[gid] = HIDDEN_GROUP
+                    # Deferred mesh export also reads the model during render().
+                    fingers = (shown_fingers(self.model, self.data, self.finger_display())
+                               if _assembly_enabled() else contextlib.nullcontext())
+                    with fingers:
                         renderer.update_scene(self.data, camera=free_camera(camera))
                         self._shade(renderer)
-                    finally:
-                        for gid, group in saved.items():
-                            self.model.geom_group[gid] = group
-                else:
-                    renderer.update_scene(self.data, camera=camera)
-                    self._shade(renderer)
-        return encode_image(renderer.render(), fmt)
+                        pixels = renderer.render()
+                finally:
+                    for gid, group in saved.items():
+                        self.model.geom_group[gid] = group
+            else:
+                renderer.update_scene(self.data, camera=camera)
+                self._shade(renderer)
+                pixels = renderer.render()
+        return encode_image(pixels, fmt)
 
     def _shade(self, renderer: mujoco.Renderer) -> None:
         """Cast the key light when this world was built in the textured appearance."""
@@ -1915,13 +2083,17 @@ class WorldSim:
             renderer.scene.flags[int(mujoco.mjtRndFlag.mjRND_SHADOW)] = True
 
     def cutaway_walls(self, spec: dict) -> list[int]:
-        """Geoms of environment walls on the camera side of the room, hidden in free-camera views
-        so the camera looks into the room (rendering only; physics and robot cameras keep them)."""
+        """Geoms to hide in a free-camera view so the camera can see into the room."""
+        bodies = self.cutaway_wall_bodies(spec)
+        return [gid for gid, body in enumerate(self.model.geom_bodyid) if body in bodies]
+
+    def cutaway_wall_bodies(self, spec: dict) -> set[int]:
+        """Environment wall bodies on the camera's side, in simulation model order."""
         az, el = math.radians(float(spec["azimuth"])), math.radians(float(spec["elevation"]))
         if el < math.radians(-80):
-            return []
+            return set()
         toward_camera = np.array([-math.cos(az), -math.sin(az)])
-        hidden = []
+        hidden = set()
         for ent in self.template.entities:
             if ent.role != "environment":
                 continue
@@ -1932,7 +2104,7 @@ class WorldSim:
                 offset = self.data.xpos[bid][:2] - center
                 norm = float(np.linalg.norm(offset))
                 if norm > 1e-6 and float(offset @ toward_camera) / norm > 0.35:
-                    hidden += [gid for gid in range(self.model.ngeom) if int(self.model.geom_bodyid[gid]) == bid]
+                    hidden.add(bid)
         return hidden
 
     def robot_camera_name(self, robot_id: str, sensor_id: str | None = None) -> str:

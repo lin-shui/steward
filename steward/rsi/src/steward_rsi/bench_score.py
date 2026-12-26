@@ -39,13 +39,39 @@ def _official_success(ev: dict) -> bool:
     return bool(ev.get("success_ever"))
 
 
+INFRA_END_REASONS = frozenset({
+    "cancelled",
+    "port_startup_failed", "ego_startup_failed", "driver_error",
+    "port_crash", "ego_crash", "dsh_crash", "worker_error", "missing_report",
+})
+_CANCEL_OR_INFRA_REASONS = INFRA_END_REASONS | {"interrupted", "exit_130", "exit_143"}
+
+
+def _is_infra(ev: dict, ep: dict | None = None) -> bool:
+    """The driver marks crashes/startup failures/cancellations so an init ``eval.json`` is never scored."""
+    if bool(ev.get("infra_error")):
+        return True
+    if str(ev.get("endReason") or "") in _CANCEL_OR_INFRA_REASONS:
+        return True
+    if ep is not None and str(ep.get("endReason") or "") in _CANCEL_OR_INFRA_REASONS:
+        return True
+    return False
+
+
 def _infer_stage(ev: dict, ep: dict) -> str:
+    if _is_infra(ev, ep):
+        ev_end = str(ev.get("endReason") or "")
+        ep_end = str(ep.get("endReason") or "")
+        tag = ev_end if (ev.get("infra_error") or ev_end in _CANCEL_OR_INFRA_REASONS) else ep_end
+        return f"infra_{tag or 'error'}"[:80]
+    if not ev or not ("success" in ev or "success_ever" in ev):
+        return "infra_missing_eval"
     if _official_success(ev):
         return "success"
-    if not ev:
-        return "infra_missing_eval"
-    if ep.get("endReason") in ("wall_limit", "interrupted"):
+    if ep.get("endReason") == "wall_limit":
         return str(ep["endReason"])
+    if str(ev.get("endReason") or "") == "timeout":
+        return "timeout"
     reason = str(ev.get("failure_reason") or ev.get("error") or ev.get("reason") or "").strip()
     if reason:
         return reason[:80]
@@ -61,12 +87,14 @@ def _infer_stage(ev: dict, ep: dict) -> str:
 def score_benchmark_episode(run_dir: Path) -> dict:
     ev = _read_json(run_dir / "eval.json")
     ep = _read_json(run_dir / "episode.json")
-    valid = bool(ev) and ("success" in ev or "success_ever" in ev)
+    infra = _is_infra(ev, ep)
+    valid = bool(ev) and ("success" in ev or "success_ever" in ev) and not infra
     success = _official_success(ev) if valid else False
     steps = int(ev.get("steps", ev.get("take_action_cnt", 0)) or 0) if ev else 0
     horizon = ev.get("horizon_steps", ev.get("step_lim"))
-    benchmark = str(ev.get("benchmark") or ep.get("benchmark") or "unknown")
-    task = str(ev.get("task") or ev.get("suite") or ev.get("env") or ep.get("task") or "default")
+    # Pair runs by configured job name even when the port reports an alias such as "robotwin2".
+    benchmark = str(ep.get("benchmark") or ev.get("benchmark") or "unknown")
+    task = str(ep.get("task") or ev.get("task") or ev.get("suite") or ev.get("env") or "default")
     seed_raw = ep.get("seed", ev.get("seed", ev.get("init", ev.get("episode", ev.get("variant", 0)))))
     try:
         seed = int(seed_raw)
@@ -74,6 +102,12 @@ def score_benchmark_episode(run_dir: Path) -> dict:
         seed = 0
     stage = _infer_stage(ev, ep)
     renderer = str(ev.get("renderer") or ep.get("renderer") or "native")
+    ep_end = str(ep.get("endReason") or "")
+    ev_end = str(ev.get("endReason") or "")
+    if ep_end in ("", "completed") and (ev_end == "timeout" or (infra and ev_end)):
+        end_reason = ev_end
+    else:
+        end_reason = ep_end or ev_end or stage
     return {
         "run": run_dir.name,
         "valid": valid,
@@ -88,7 +122,7 @@ def score_benchmark_episode(run_dir: Path) -> dict:
         "steps": steps,
         "horizonSteps": int(horizon) if horizon is not None else None,
         "wallS": ep.get("wallS"),
-        "endReason": ep.get("endReason") or stage,
+        "endReason": end_reason,
         "stage": stage,
         "success": success,
         "complete": success,
@@ -128,6 +162,7 @@ def benchmark_funnel(results: list[dict]) -> dict:
         "success": n_success,
         "complete": n_success,
         "successRate": round(n_success / n_valid, 4) if n_valid else 0.0,
+        "successRateAll": round(n_success / len(results), 4) if results else 0.0,
         "movedRate": round(n_moved / n_valid, 4) if n_valid else 0.0,
         "failureStages": dict(stages),
         "worstStage": worst_stage,
@@ -138,11 +173,15 @@ def benchmark_funnel(results: list[dict]) -> dict:
 def benchmark_markdown(results: list[dict], summary: dict) -> str:
     n_valid = summary["valid"]
     rate = f"{100.0 * summary['successRate']:.1f}%" if n_valid else "n/a"
+    total = summary["episodes"]
+    all_rate = f"{100.0 * summary['successRateAll']:.1f}%" if total else "n/a"
     lines = [
         "# Benchmark Funnel",
         "",
         f"Episodes: {summary['episodes']} total, {n_valid} valid, {summary['infraFailures']} infra failures.",
-        f"Moved (>0 steps): {summary['moved']}/{n_valid}; Official success: **{summary['success']}/{n_valid} ({rate})**.",
+        f"Moved (>0 steps): {summary['moved']}/{n_valid}.",
+        f"Success among valid episodes: **{summary['success']}/{n_valid} ({rate})**. "
+        f"Success among all episodes: **{summary['success']}/{total} ({all_rate})**.",
         f"Dominant failure stage: `{summary['worstStage']}`.",
         "",
         "## By benchmark / task",

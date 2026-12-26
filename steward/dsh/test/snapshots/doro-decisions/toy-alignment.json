@@ -1,0 +1,4 @@
+[
+  {"step":92,"t":176.66000000011542,"observedPoint":[1.4677,-0.4141,0.8801],"targetPoint":[1.4305,-0.4185,0.8801],"clearanceZ":0.9,"expectedDeltaMm":[-37.2,-4.4,0]},
+  {"step":97,"t":185.08000000015562,"observedPoint":[1.4469,-0.417,0.8801],"targetPoint":[1.4305,-0.4185,0.8801],"clearanceZ":0.9,"expectedDeltaMm":[-16.4,-1.5,0]}
+]

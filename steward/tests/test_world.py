@@ -32,7 +32,11 @@ def test_free_camera_view_hides_walls_on_the_camera_side_only(kitchen_scene):
     sim = WorldSim(kitchen_scene)
     south = sim.cutaway_walls({"azimuth": 90, "elevation": -50})
     southeast = sim.cutaway_walls({"azimuth": 135, "elevation": -45})
-    assert len(south) == 1 and len(southeast) == 2
+    # Each textured wall has a collision box and a visual mesh. Both must disappear together.
+    for geoms, expected in ((south, 1), (southeast, 2)):
+        bodies = {sim.model.geom_bodyid[g] for g in geoms}
+        assert len(bodies) == expected
+        assert geoms == [g for g, body in enumerate(sim.model.geom_bodyid) if body in bodies]
     assert sim.cutaway_walls({"azimuth": 90, "elevation": -89}) == []
     groups = sim.model.geom_group.copy()
     png = sim.render({"lookat": [0, 0, 0.5], "distance": 8, "azimuth": 90, "elevation": -50}, 160, 120)
@@ -96,9 +100,11 @@ def test_render_without_main_thread_pump_times_out_without_blocking_physics(kitc
 
 def test_a_woken_control_loop_holds_the_clock_until_it_waits_again(kitchen_scene):
     sim = WorldSim(kitchen_scene, speed=math.inf)
-    sim.start()
     try:
-        woke = sim.wait_until(0.5, hold="loop")
+        # Register the first wake-up before the unpaced simulation can pass it.
+        with sim.lock:
+            sim.start()
+            woke = sim.wait_until(0.5, hold="loop")
         assert 0.5 <= woke < 0.5 + sim.timestep * 1.5, "the world stops at the loop's wake-up time"
         time.sleep(0.2)
         assert sim.time == woke, "the world does not step while the woken loop runs"
@@ -125,6 +131,22 @@ def test_a_woken_loop_that_renews_its_hold_keeps_the_clock_past_the_lease(kitche
         assert sim.time > woke, "not renewed, the lease runs out and the world runs on"
     finally:
         sim.stop()
+
+
+def test_perception_can_renew_while_rendering_owns_the_world_lock(kitchen_scene):
+    from concurrent.futures import ThreadPoolExecutor
+
+    sim = WorldSim(kitchen_scene)
+    sim.wait_until(hold="perception")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sim.lock:
+            sim._holds["perception"].seen = -math.inf
+            assert sim._hold_limit() == math.inf
+            pool.submit(sim.renew, "perception").result(timeout=5)
+            assert sim._hold_limit() == sim._step_now()
+    sim.release("perception")
+    sim.renew("perception")
+    assert sim._hold_limit() == math.inf
 
 
 def test_with_freeze_idle_the_world_steps_only_while_a_caller_waits_for_time_to_pass(kitchen_scene):

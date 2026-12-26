@@ -114,9 +114,10 @@ def _runtime(live, on_read=None):
 
     from steward.assets.generators import steward_bot
     from steward.ego.estimator import EgoEstimator
-    from steward.ego.runtime import EgoRuntime
+    from steward.ego.runtime import EgoRuntime, RuntimeConfig
 
     rt = EgoRuntime.__new__(EgoRuntime)
+    rt.config = RuntimeConfig()
     rt._lock = threading.RLock()
     rt.estimator = EgoEstimator(robot_model=steward_bot().to_dict())
     rt._episode, rt._generation, rt._motion_belief = None, 0, None

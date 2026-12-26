@@ -146,8 +146,38 @@ def front_spots(planner, scene, table, half):
     return [p.tolist() for p in result]
 
 
+def baked_record(record):
+    """Opt-in, STEWARD_ASSEMBLY_PINCH_FIX=1: a record registered
+    while its body lay tipped (``tipRollRad``, the observed roll about the body x axis) carries
+    catalogue-frame size and holes under a yaw-only frame. Return a copy with the roll turned into
+    them (size extents, hole positions and normals), so every yaw-frame user (local bounds, the flip's
+    landing height, the post-flip holes) sees the body as it lies. Other records are returned as is."""
+    import os
+    ref = record.get('reference') or {}
+    tip = ref.get('tipRollRad')
+    if tip is None or ref.get('tipBaked') or os.environ.get('STEWARD_ASSEMBLY_PINCH_FIX') != '1':
+        return record
+    from steward.math3d import quat_from_axis_angle
+    rt = matrix_from_quat(quat_from_axis_angle([1.0, 0.0, 0.0], float(tip)))
+    new = deepcopy(record)
+    r = new['reference']
+    r['size'] = (abs(rt) @ np.asarray(r['size'], float)).tolist()
+    for h in r.get('holes', []):
+        h['p'] = (rt @ np.asarray(h['p'][:3], float)).tolist()
+        if 'positionsByRegistration' in h:
+            h['positionsByRegistration'] = [(rt @ np.asarray(q[:3], float)).tolist() for q in h['positionsByRegistration']]
+        if h.get('n') is not None:
+            h['n'] = (rt @ np.asarray(h['n'][:3], float)).tolist()
+    base = np.asarray(r['rotationM'], float) if 'rotationM' in r else matrix_from_quat(quat_from_yaw(r['yaw']))
+    r['rotationM'] = (base @ rt).tolist()
+    r['tipBaked'] = True
+    r.pop('tipRollRad', None)
+    return new
+
+
 def released_record(record, spot, table, delta, stamp, view=None):
     """Rebase the commanded frame; retain independent views as separate evidence."""
+    record = baked_record(record)
     new = deepcopy(record)
     old = record['reference']; ref = new['reference']
     r0 = matrix_from_quat(quat_from_yaw(old['yaw']))
@@ -193,15 +223,26 @@ def released_record(record, spot, table, delta, stamp, view=None):
             contact['yaw'] = math.atan2(axis[1], axis[0])
             contact['transportedAt'] = stamp
     r1 = matrix_from_quat(quat_from_yaw(yaw))
+    # The entity keeps a yaw-only quaternion, so the rest of
+    # the turn (a roll of pi for a flip) must be carried by the hole markers: position (3D) AND
+    # normal. Rotating only xy left a belly-up fuselage reporting its gear holes facing down.
+    import os
+    full_turn = os.environ.get('STEWARD_ASSEMBLY_PINCH_FIX') == '1'
+    m = r1.T @ delta @ r0
     for h in ref['holes']:
         points = h.get('positionsByRegistration', [h['p']])
-        moved = []
-        for point in points:
-            q = r1.T @ delta @ r0 @ np.array([*point[:2],0.])
-            moved.append([*q[:2].tolist(), point[2]])
+        if full_turn:
+            moved = [(m @ np.asarray(point[:3], float)).tolist() for point in points]
+        else:
+            moved = []
+            for point in points:
+                q = r1.T @ delta @ r0 @ np.array([*point[:2],0.])
+                moved.append([*q[:2].tolist(), point[2]])
         h['p'] = moved[0]
         if 'positionsByRegistration' in h:
             h['positionsByRegistration'] = moved
+        if full_turn and h.get('n') is not None:
+            h['n'] = (m @ np.asarray(h['n'][:3], float)).tolist()
         h['transportSource'] = ref['source']
     from steward.scene.schema import Est
     ent = new['entity']

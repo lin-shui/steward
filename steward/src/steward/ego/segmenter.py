@@ -28,13 +28,18 @@ import base64
 import hashlib
 import io
 import json
+import os
+import sys
+import threading
 import time
 import tomllib
 import urllib.error
 import urllib.request
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
+from concurrent.futures import wait as futures_wait
+from concurrent.futures import TimeoutError as FuturesTimeout
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -174,33 +179,217 @@ def load_config(path: Path = DEFAULT_PATH) -> SegmenterConfig:
     return config
 
 
+def _options(prompts: list[str], threshold: float) -> str:
+    """The ``options`` field of a ``/api/segment`` request.
+
+    Always asks for ``prompt`` and ``scores`` alongside the service's default masks (matching
+    upstream's default; ``STEWARD_SAM_OUTPUTS_FIX`` is retained as a no-op opt-in alias)."""
+    return json.dumps({
+        "prompts": [{"text": p} for p in prompts],
+        "threshold": threshold,
+        "outputs": ["prompt", "scores"],
+    })
+
+
+class _NotTheService(Exception):
+    """A URL that did not answer as the service."""
+
+
+# Opt-in, ``STEWARD_SAM_RETRY_FIX=1``: waits before the retries of a
+# request that failed transiently.
+_RETRY_DELAYS_S = (2.0, 5.0, 10.0)
+
+
+def _transient(exc: SegmenterError) -> bool:
+    """A failure worth asking again, as opposed to an error
+    status from the service."""
+    return "no reachable URL" in str(exc) or "malformed reply" in str(exc)
+
+
 class Sam3Client:
     """``POST /api/segment`` of a SAM 3.1 service: one image, several text prompts."""
 
     def __init__(self, service: perception_services.Service):
         self.service = service
         self._base: str = service.urls[0]
+        # Opt-in, STEWARD_SAM_URL_PROBE=1: the first request
+        # first times one tiny segment request on every configured base URL and keeps the fastest.
+        self._probe_pending = os.environ.get("STEWARD_SAM_URL_PROBE") == "1" and len(service.urls) > 1
+        self._probe_lock = threading.Lock()
+        self.probe: dict[str, float | str] = {}
+        # The same flag hedges every request: one not answered after STEWARD_SAM_HEDGE_S (20 s) is
+        # also sent to the next URL and the first answer is kept. The stall comes and goes on both
+        # paths, so a single probe can choose the URL that stalls a minute later.
+        self._hedge_s = float(os.environ.get("STEWARD_SAM_HEDGE_S") or 20.0) \
+            if os.environ.get("STEWARD_SAM_URL_PROBE") == "1" and len(service.urls) > 1 else None
+        self._hedge_pool: ThreadPoolExecutor | None = None
+        self.hedged = 0
+        # Opt-in, STEWARD_SAM_LOCAL_URL: pins that URL first for every
+        # request (no probe); the other URLs are only a per-request fallback.
+        self.pinned: str | None = None
+        self._probed_at = 0.0  # Last re-probe (STEWARD_SAM_RETRY_FIX)
 
-    def segment(self, png: bytes, prompts: list[str], threshold: float) -> list[tuple[str, float, np.ndarray]]:
+    def _probe_urls(self) -> None:
+        """Opt-in, ``STEWARD_SAM_URL_PROBE=1``: start from the
+        configured base URL that answers a segment request first. On this network path every POST
+        to the domain URL stalls about 60 s before it is answered (its health GET does not), while
+        the plain-HTTP address of the same gateway answers in about a second; the fallback above
+        moves on only when a connection fails, so every request paid the stall. The probe sends a
+        32 px grey image with one prompt to each configured URL at once and waits at most
+        ``STEWARD_SAM_PROBE_S`` (15 s) for any of them."""
+        with self._probe_lock:
+            if not self._probe_pending:
+                return
+            png = _png(np.full((32, 32, 3), 128, dtype=np.uint8))
+            boundary = uuid.uuid4().hex
+            options = _options(["cup"], 0.4)
+            body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"frame.png\"\r\n"
+                    f"Content-Type: image/png\r\n\r\n").encode() + png + \
+                   (f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"options\"\r\n\r\n{options}\r\n"
+                    f"--{boundary}--\r\n").encode()
+            limit = float(os.environ.get("STEWARD_SAM_PROBE_S") or 15.0)
+
+            def ask(base: str) -> float:
+                method, url = self.service.url(base, "segment")
+                request = urllib.request.Request(url, data=body, method=method,
+                                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+                started = time.monotonic()
+                with urllib.request.urlopen(request, timeout=limit) as resp:
+                    resp.read()
+                    if not resp.headers.get("Content-Type", "").startswith("application/json"):
+                        raise SegmenterError("not the service")
+                return time.monotonic() - started
+
+            pool = ThreadPoolExecutor(max_workers=len(self.service.urls), thread_name_prefix="sam-probe")
+            futures = {pool.submit(ask, base): base for base in self.service.urls}
+            try:
+                for future in as_completed(futures, timeout=limit + 1.0):
+                    base = futures[future]
+                    try:
+                        self.probe[base] = round(future.result(), 2)
+                    except Exception as exc:  # noqa: BLE001 - a URL that fails the probe is not chosen
+                        self.probe[base] = f"{type(exc).__name__}: {exc}"[:120]
+                        continue
+                    self._base = base
+                    break
+            except FuturesTimeout:
+                pass  # no URL answered within the limit: keep the configured order
+            pool.shutdown(wait=False, cancel_futures=True)
+            self._probe_pending = False  # only now: concurrent requests wait on the lock until the choice is made
+            print(f"sam3 URL probe (STEWARD_SAM_URL_PROBE): {self.probe}; using {self._base}", file=sys.stderr, flush=True)
+
+    def _hedged(self, body: bytes, boundary: str, order: list[str]) -> bytes:
+        """Opt-in, ``STEWARD_SAM_URL_PROBE=1``: the reply to one
+        request body, asked of ``order[0]`` and, when it has not answered within ``_hedge_s`` or
+        failed as not the service, of the next URL too; the first answer wins and becomes the base.
+        An error status from the service itself is raised as in :meth:`segment`."""
+        with self._probe_lock:
+            if self._hedge_pool is None:
+                self._hedge_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="sam-hedge")
+        failures: list[str] = []
+
+        def post(base: str) -> bytes:
+            method, url = self.service.url(base, "segment")
+            request = urllib.request.Request(url, data=body, method=method,
+                                             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+            try:
+                with urllib.request.urlopen(request, timeout=self.service.timeout_s) as resp:
+                    raw, kind = resp.read(), resp.headers.get("Content-Type", "")
+            except urllib.error.HTTPError as exc:
+                if exc.headers.get("Content-Type", "").startswith("application/json"):
+                    raise SegmenterError(f"{self.service.name}: HTTP {exc.code}: {exc.read()[:300]!r}") from None
+                raise _NotTheService(f"{base}: HTTP {exc.code} (not the service)") from None
+            except (urllib.error.URLError, OSError) as exc:
+                raise _NotTheService(f"{base}: {getattr(exc, 'reason', exc)}") from None
+            if not kind.startswith("application/json"):
+                raise _NotTheService(f"{base}: {kind or 'no content type'} reply (not the service)")
+            return raw
+
+        queue, pending = list(order), {}
+        while queue or pending:
+            if queue and not pending:
+                base = queue.pop(0)
+                pending[self._hedge_pool.submit(post, base)] = base
+            done, _ = futures_wait(list(pending), timeout=self._hedge_s if queue else None, return_when=FIRST_COMPLETED)
+            if not done:  # slow: ask the next URL as well and take whichever answers first
+                base = queue.pop(0)
+                pending[self._hedge_pool.submit(post, base)] = base
+                self.hedged += 1
+                continue
+            for future in done:
+                base = pending.pop(future)
+                try:
+                    raw = future.result()
+                except _NotTheService as exc:
+                    failures.append(str(exc))
+                    continue
+                self._base = base
+                return raw
+        raise SegmenterError(f"{self.service.name}: no reachable URL ({'; '.join(failures)})")
+
+    def segment(self, png: bytes, prompts: list[str], threshold: float, *,
+                retry: bool = True) -> list[tuple[str, float, np.ndarray]]:
+        """Every detection as ``(prompt, score, mask)``, the mask a boolean array of the image's size;
+        see :meth:`_segment_once`.
+
+        Opt-in, ``STEWARD_SAM_RETRY_FIX=1``: the
+        service path sometimes fails one request with ``no reachable URL`` (connection error or
+        timeout on every URL) or a reply missing its keys, while a probe a moment later answers in
+        0.1-0.3 s. With the flag such a failure is asked again after 2 s, 5 s and 10 s, the URL list
+        re-probed before each retry when there is more than one URL; the last try's error is raised.
+        An error status from the service itself is not retried. Pass ``retry=False`` when the caller owns retries."""
+        if not retry or os.environ.get("STEWARD_SAM_RETRY_FIX") != "1":
+            return self._segment_once(png, prompts, threshold)
+        for attempt, delay in enumerate((*_RETRY_DELAYS_S, None)):
+            failed_at = time.monotonic()
+            try:
+                return self._segment_once(png, prompts, threshold)
+            except SegmenterError as exc:
+                if delay is None or not _transient(exc):
+                    raise
+                print(f"sam3 retry (STEWARD_SAM_RETRY_FIX) {attempt + 1}/{len(_RETRY_DELAYS_S)} in {delay:g} s "
+                      f"after: {str(exc)[:200]}", file=sys.stderr, flush=True)
+            time.sleep(delay)
+            self._reprobe(failed_at)
+        raise AssertionError("unreachable")
+
+    def _reprobe(self, failed_at: float) -> None:
+        """Opt-in, ``STEWARD_SAM_RETRY_FIX=1``: probe the URL list
+        again before a retry, unless a pinned URL leads or another request re-probed after this
+        one failed (concurrent retries share one probe)."""
+        if self.pinned or len(self.service.urls) < 2:
+            return
+        with self._probe_lock:
+            if self._probed_at > failed_at:
+                return
+            self._probe_pending = True
+        self._probe_urls()
+        self._probed_at = time.monotonic()
+
+    def _segment_once(self, png: bytes, prompts: list[str], threshold: float) -> list[tuple[str, float, np.ndarray]]:
         """Every detection as ``(prompt, score, mask)``, the mask a boolean array of the image's size.
 
         Request prompt and score metadata alongside the service's default masks. Connection failures
         and non-service replies try the next URL, starting with the last URL whose reply decoded
         successfully. Service errors and invalid replies raise ``SegmenterError``."""
+        if self._probe_pending and not self.pinned:
+            self._probe_urls()
         boundary = uuid.uuid4().hex
-        options = json.dumps({
-            "prompts": [{"text": p} for p in prompts],
-            "threshold": threshold,
-            "outputs": ["prompt", "scores"],
-        })
+        options = _options(prompts, threshold)
         body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"frame.png\"\r\n"
                 f"Content-Type: image/png\r\n\r\n").encode() + png + \
                (f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"options\"\r\n\r\n{options}\r\n"
                 f"--{boundary}--\r\n").encode()
-        preferred = self._base
-        order = [preferred, *(u for u in self.service.urls if u != preferred)]
+        urls = self.service.urls
+        first = self.pinned or self._base
+        order = [first, *(u for u in urls if u != first)]
         failures = []
-        for base in order:
+        raw = self._hedged(body, boundary, order) if self._hedge_s is not None else None
+        # ``raw`` also keeps the last non-JSON block page of
+        # the loop below; only a reply that passed its checks counts, as with the original for/else.
+        answered = raw is not None
+        chosen = None
+        for base in ([] if answered else order):
             method, url = self.service.url(base, "segment")
             request = urllib.request.Request(url, data=body, method=method,
                                              headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
@@ -218,8 +407,10 @@ class Sam3Client:
             if not kind.startswith("application/json"):
                 failures.append(f"{base}: {kind or 'no content type'} reply (not the service)")
                 continue
+            chosen = base
+            answered = True
             break
-        else:
+        if not answered:
             raise SegmenterError(f"{self.service.name}: no reachable URL ({'; '.join(failures)})")
         try:
             reply = json.loads(raw)
@@ -230,7 +421,8 @@ class Sam3Client:
                           for r in reply["results"] for score, png_b64 in zip(r["scores"], r["masks"], strict=True)]
         except (KeyError, TypeError, ValueError) as exc:
             raise SegmenterError(f"{self.service.name}: malformed reply ({type(exc).__name__}: {exc})") from None
-        self._base = base
+        if chosen is not None:
+            self._base = chosen
         return detections
 
 
@@ -437,10 +629,22 @@ class Segmenter:
                    cache_dir: Path | None = None) -> Segmenter:
         """The segmenter configured in ``config_path`` with its service from ``services_path``."""
         config = load_config(config_path)
+        if os.environ.get("STEWARD_SAM_CONCURRENCY"):
+            # Fewer requests per image when several cases
+            # share the service's four workers; every request pays the image encoder again.
+            config = replace(config, concurrency=max(1, int(os.environ["STEWARD_SAM_CONCURRENCY"])))
         services = perception_services.load(services_path)
         if config.service not in services:
             raise ValueError(f"{config_path}: segmenter.service {config.service!r} is not in {services_path}")
-        return cls(config, Sam3Client(services[config.service]), cache_dir)
+        service = services[config.service]
+        local = os.environ.get("STEWARD_SAM_LOCAL_URL", "").strip().rstrip("/")
+        if local:
+            # A local SAM 3 server that speaks the
+            # same /api/segment comes first; the configured URLs stay behind it as the fallback.
+            service = replace(service, urls=(local, *(u for u in service.urls if u != local)))
+        client = Sam3Client(service)
+        client.pinned = local or None
+        return cls(config, client, cache_dir)
 
     def segment(self, rgb: np.ndarray, detail: np.ndarray | None = None) -> Segmentation:
         """Instances of one RGB image; see :meth:`segment_frames`."""
@@ -505,13 +709,21 @@ class Segmenter:
             out[i].seconds = seconds  # the images were asked together: each waited for the whole batch
         return out
 
-    def clusters(self, depth: np.ndarray, fovy_deg: float, up_cam: np.ndarray) -> DepthClusters:
+    def clusters(
+        self,
+        depth: np.ndarray,
+        fovy_deg: float,
+        up_cam: np.ndarray,
+        *,
+        fixed_base: bool = False,
+    ) -> DepthClusters:
         """The depth clusters :meth:`zoom_frames` and :meth:`fill` work from. It reads only the
         depth, so a caller with several images runs it beside :meth:`segment_frames` and hands the
         result to both; they compute it themselves when it is not given.
 
         :param depth: (H, W) metres of the segmented image, with the robot's own body cleared.
-        :param up_cam: the world's up direction in the camera frame (x forward, z up)."""
+        :param up_cam: the world's up direction in the camera frame (x forward, z up).
+        :param fixed_base: whether the observing robot has a fixed tabletop base (single-plane support)."""
         cfg = self.config
         if _assembly_enabled():
             geometry = (_DepthGeometry(depth, fovy_deg, up_cam)
@@ -520,19 +732,21 @@ class Segmenter:
         if _assembly_enabled():
             if cfg.crop_prompts and cfg.crop_target_px > 0:
                 specks = support_speck_boxes(depth, fovy_deg, up_cam, min_pixels=cfg.crop_min_pixels,
-                                             max_pixels=cfg.min_pixels, _geometry=geometry)
+                                             max_pixels=cfg.min_pixels, fixed_base=fixed_base, _geometry=geometry)
         else:
             if cfg.crop_prompts and cfg.crop_target_px > 0:
-                specks = support_speck_boxes(depth, fovy_deg, up_cam, min_pixels=cfg.crop_min_pixels, max_pixels=cfg.min_pixels)
+                specks = support_speck_boxes(depth, fovy_deg, up_cam, min_pixels=cfg.crop_min_pixels,
+                                             max_pixels=cfg.min_pixels, fixed_base=fixed_base)
         filled = None
         if _assembly_enabled():
             if cfg.geometric_fill:
-                filled = masks_from_depth(depth, fovy_deg, GeometricMaskConfig(min_pixels=cfg.min_pixels), up_cam=up_cam,
-                                          supports_only=cfg.fill_supports_only, _geometry=geometry)
+                filled = masks_from_depth(depth, fovy_deg, GeometricMaskConfig(min_pixels=cfg.min_pixels, fixed_base=fixed_base),
+                                          up_cam=up_cam, supports_only=cfg.fill_supports_only, fixed_base=fixed_base,
+                                          _geometry=geometry)
         else:
             if cfg.geometric_fill:
-                filled = masks_from_depth(depth, fovy_deg, GeometricMaskConfig(min_pixels=cfg.min_pixels), up_cam=up_cam,
-                                          supports_only=cfg.fill_supports_only)
+                filled = masks_from_depth(depth, fovy_deg, GeometricMaskConfig(min_pixels=cfg.min_pixels, fixed_base=fixed_base),
+                                          up_cam=up_cam, supports_only=cfg.fill_supports_only, fixed_base=fixed_base)
         return DepthClusters(specks, filled)
 
     def fill(self, seg: Segmentation, depth: np.ndarray, fovy_deg: float, up_cam: np.ndarray,
@@ -816,11 +1030,17 @@ class Segmenter:
         else:
             requests = [(j, _png(image), prompts[k::share])
                         for j, ((image, prompts), share) in enumerate(zip(jobs, shares)) for k in range(share)]
+        asked_at = time.monotonic()
         if len(requests) <= 1:
             replies = [self.client.segment(png, prompts, cfg.threshold) for _j, png, prompts in requests]
         else:
             with ThreadPoolExecutor(max_workers=cfg.concurrency, thread_name_prefix="segment") as pool:
                 replies = list(pool.map(lambda r: self.client.segment(r[1], r[2], cfg.threshold), requests))
+        if os.environ.get("STEWARD_SAM_TIMING") == "1":  # Per-round cost log
+            print(f"sam3 round: {len(jobs)} images {[tuple(image.shape[:2]) for image, _p in jobs]}, {len(requests)} requests, "
+                  f"{sum(len(p) for _j, _png, p in requests)} prompts, {time.monotonic() - asked_at:.2f} s, "
+                  f"hedged so far {getattr(self.client, 'hedged', 0)}",
+                  file=sys.stderr, flush=True)
         out: list[list[tuple[str, float, np.ndarray, bool]]] = [[] for _ in jobs]
         for (j, _png_bytes, _prompts), reply in zip(requests, replies):
             shape = jobs[j][0].shape[:2]
@@ -830,6 +1050,24 @@ class Segmenter:
             order = {prompt: n for n, prompt in enumerate(prompts)}
             out[j] = [(cfg.vocabulary[prompt], score, mask, from_crop)
                       for prompt, score, mask, from_crop in sorted(out[j], key=lambda d: order.get(d[0], len(order)))]
+        # Generic zero-detection fallback: if the primary vocabulary pass returned 0 boxes on a
+        # camera image (e.g. untextured geometric tabletop parts), retry once with generic shape
+        # prompts at a slightly relaxed threshold so downstream VLM grounding can still name them.
+        _fallback_prompts = ["object", "block", "rectangle", "cylinder"]
+        _fb_thr = min(float(cfg.threshold), 0.35)
+        for j, (image, prompts) in enumerate(jobs):
+            if out[j] or not prompts:
+                continue
+            try:
+                fb_reply = self.client.segment(_png(image), _fallback_prompts, _fb_thr)
+            except Exception:
+                continue
+            shape = image.shape[:2]
+            out[j] = [
+                (cfg.vocabulary.get(prompt, prompt), score, mask, False)
+                for prompt, score, mask in fb_reply
+                if score >= _fb_thr and mask.shape == shape
+            ]
         return out
 
     def _crop_boxes(self, shape: tuple[int, int], found: list[tuple[str, float, np.ndarray, bool]],

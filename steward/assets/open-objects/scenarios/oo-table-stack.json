@@ -1,0 +1,25 @@
+{
+  "name": "oo-table-stack",
+  "entities": [
+    {"id": "w:room", "asset": "kitchen-room", "at": {"x": 0.0, "y": 0.0}},
+    {"id": "w:counter-1", "asset": "counter", "at": {"x": 0.0, "y": 2.18}},
+    {"id": "w:table-1", "asset": "dining-table", "at": {"x": 0.6, "y": -0.9}},
+    {"id": "w:plate-1", "asset": "ds-plate", "on": "w:table-1", "offset": [-0.28, 0.12]},
+    {"id": "w:bowl-flower", "asset": "ds-flower-bowl", "on": "w:table-1", "offset": [-0.05, -0.18]},
+    {"id": "w:bowl-akita", "asset": "libero-akita-black-bowl", "on": "w:table-1", "offset": [0.18, -0.16]},
+    {"id": "w:bowl-white", "asset": "ds-bowl", "on": "w:table-1", "offset": [0.38, -0.10]},
+    {"id": "w:cup-1", "asset": "ds-coffeecup", "on": "w:counter-1", "offset": [-0.45, 0.0]},
+    {"id": "w:board-1", "asset": "ds-wood", "on": "w:counter-1", "offset": [0.35, 0.05]},
+    {"id": "w:pot-1", "asset": "eg-pot", "on": "w:counter-1", "offset": [0.05, 0.0]},
+    {"id": "w:libero-bowl", "asset": "libero-white-bowl", "on": "w:table-1", "offset": [-0.35, -0.18]},
+    {"id": "w:pawn-1", "asset": "eg-pawn", "on": "w:table-1", "offset": [0.05, 0.18]},
+    {"id": "w:robot-1", "asset": "steward-bot", "at": {"x": -1.6, "y": -1.3, "yaw": 0.0}}
+  ],
+  "regions": [
+    {"id": "kitchen", "label": "kitchen", "polygon": [[-3, -2.5], [3, -2.5], [3, 2.5], [-3, 2.5]]}
+  ],
+  "scenario": {
+    "robots": ["w:robot-1"],
+    "task": "柜台上有杯子、砧板和锅，餐桌上有盘子、若干大小不同的碗和一个小棋子。先把柜台上的杯子搬到餐桌上；再把餐桌上能叠的碗按从小到大叠在盘子上；最后把锅从柜台搬到餐桌空处。不要把碗叠在杯子上。"
+  }
+}

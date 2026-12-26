@@ -21,6 +21,8 @@ import copy
 import dataclasses
 import itertools
 import math
+import os
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -55,6 +57,9 @@ from steward.scene.schema import Entity, Est, Link, Relation, RigidTree, SceneSt
 SELF_ID = "e:self"
 ASSEMBLY_PARTS = {"toy_screw", "airplane_fuselage", "airplane_wing", "airplane_propeller",
                   "airplane_landing_gear", "car_body", "car_wheel", "electric_screwdriver"}
+
+
+HELD_CLOUD_SIGMA_M = 0.008  # STEWARD_HELD_CLOUD_FIX: std (m) of an in-hand RGB-D view's centre
 
 
 @dataclass
@@ -148,6 +153,9 @@ class Track:
         tip_roll_source: str = "unknown"  # "observed" once a detection snapped tip; else "unknown"
         tip_pending: float | None = None
         tip_pending_n: int = 0
+    # Set by flip_assembly when it left the body upside down,
+    # so a later look keeps tip_roll = pi instead of snapping it back to upright.
+    flip_upside_down: bool = False
     # The place spot the belief was told without seeing it (a release's planned spot); the next
     # real view of the object clears it, so consumers can tell a predicted pose from an observed one.
     predicted_spot: np.ndarray | None = None
@@ -591,10 +599,14 @@ class EgoEstimator:
             q = float(self.joints.get(joint["id"], (joint["q"]["value"] or [0.0])[0]))
             poses[joint["child"]] = _apply_joint(poses[joint["parent"]], joint, q)
         boxes = []
+        # Some arms render collision capsules on links without visuals. Include them in the depth mask so
+        # the robot does not track its own forearm.
+        kinds = ("visual", "collision") if os.environ.get("STEWARD_BODY_COLLISION_MASK_FIX") == "1" else ("visual",)
         for link in tree["links"]:
             if link.get("selfMask") is False:
                 continue  # drawn for planning only; the robot's real bodies are elsewhere in the tree
-            for geom in link.get("geometry", {}).get("visual", []):
+            geometry = link.get("geometry", {})
+            for geom in [g for kind in kinds for g in geometry.get(kind, [])]:
                 if geom.get("kind") == "mesh":
                     from steward.ego.selfmask import _surface_points
 
@@ -942,6 +954,8 @@ class EgoEstimator:
                 # What the robot is carrying moves with it: a region at the load belongs to the load,
                 # never to a neighbour it is carried past.
                 at_load = held is not None and float(np.linalg.norm(held.pos - m["centre"])) < max(0.15, 0.6 * held.footprint)
+                if at_load and _held_screw_region_too_big(held, m["footprint"]):
+                    at_load = False
                 for track in self.tracks.values():
                     # A pinned drawer is being pulled: leave it unmatched so its contents can start
                     # their own tracks. A pinned cabinet still takes the view, and the fuse then
@@ -991,6 +1005,8 @@ class EgoEstimator:
                     # top drifted up would join the table and lift its top further, round after round)
                     if d > gate and not part_of_large:
                         continue
+                    if track.held and _held_screw_region_too_big(track, m["footprint"]):
+                        continue
                     if track.held and m["footprint"] > HELD_LARGER * track.footprint + 0.05:
                         continue  # the gripper hides part of what it holds, but a region much larger than the
                         # load (the table under it) is never the load
@@ -1032,6 +1048,8 @@ class EgoEstimator:
                 matched.add(tid)
                 if not measurements[i]["deferred"]:
                     self._fuse_cloud(self.tracks[tid], measurements[i], cam_p)
+                    if os.environ.get("STEWARD_RGBD_SEAT_FIX") == "1":
+                        _remember_rgbd_view(self.tracks[tid], measurements[i], self.stamp)
             for i, m in enumerate(measurements):
                 if m["deferred"]:
                     continue
@@ -1055,6 +1073,8 @@ class EgoEstimator:
                     track = self._new_cloud_track(m, cam_p)
                     if track is not None: matched.add(track.id)
             self._decay_unseen_rgbd(cam, matched, frame)
+            if os.environ.get("STEWARD_UNGRASPABLE_GHOST_FIX") == "1":
+                self._drop_ungraspable_ghosts(cam, frame)
             self._drop_printed_fragments()
             self._drop_assembly_composites()
             self._merge_duplicates()
@@ -1123,7 +1143,21 @@ class EgoEstimator:
             self._drop_false_chairs()
             self._drop_inside_shut_furniture()
             self._drop_second_airplane()
+            if os.environ.get("STEWARD_DRAWER_WALL_SLIVER_FIX") == "1":
+                self._drop_drawer_wall_slivers()
+            if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1":
+                self._keep_placed_names()
             self._follow_shut_front()
+            if os.environ.get("STEWARD_BOARD_KEEP_ID_FIX") == "1":
+                self._reclaim_board_ids()
+            if os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") == "1":
+                self._board_prior_boxes()
+            if os.environ.get("STEWARD_BOSS_REGISTER_FIX") == "1":
+                self._register_board_bosses()
+            if os.environ.get("STEWARD_BOARD_RELOCATE_FIX") == "1":
+                self._relocate_moved_boards([m for m in measurements if not m["deferred"]])
+            if os.environ.get("STEWARD_FLOATING_GHOST_FIX") == "1":
+                self._drop_floating_ghosts()
             recovered = 0
             for eid in precision_targets:
                 track = self.tracks.get(eid)
@@ -1194,6 +1228,8 @@ class EgoEstimator:
                 # What the robot is carrying moves with it: a region at the load belongs to the load,
                 # never to a neighbour it is carried past.
                 at_load = held is not None and float(np.linalg.norm(held.pos - m["centre"])) < max(0.15, 0.6 * held.footprint)
+                if at_load and _held_screw_region_too_big(held, m["footprint"]):
+                    at_load = False
                 for track in self.tracks.values():
                     # A pinned drawer is being pulled: leave it unmatched so its contents can start
                     # their own tracks. A pinned cabinet still takes the view, and the fuse then
@@ -1237,6 +1273,8 @@ class EgoEstimator:
                     # top drifted up would join the table and lift its top further, round after round)
                     if d > gate and not part_of_large:
                         continue
+                    if track.held and _held_screw_region_too_big(track, m["footprint"]):
+                        continue
                     if track.held and m["footprint"] > HELD_LARGER * track.footprint + 0.05:
                         continue  # the gripper hides part of what it holds, but a region much larger than the
                         # load (the table under it) is never the load
@@ -1278,6 +1316,10 @@ class EgoEstimator:
                 matched.add(tid)
                 if not measurements[i]["deferred"]:
                     self._fuse_cloud(self.tracks[tid], measurements[i], cam_p)
+                    if os.environ.get("STEWARD_RGBD_SEAT_FIX") == "1":
+                        _remember_rgbd_view(self.tracks[tid], measurements[i], self.stamp)
+                    if os.environ.get("STEWARD_RGBD_TIP_FIX") == "1":
+                        _confirm_rgbd_tip(self.tracks[tid], measurements[i])
             for i, m in enumerate(measurements):
                 if m["deferred"]:
                     continue
@@ -1301,6 +1343,8 @@ class EgoEstimator:
                     track = self._new_cloud_track(m, cam_p)
                     matched.add(track.id)
             self._decay_unseen_rgbd(cam, matched, frame)
+            if os.environ.get("STEWARD_UNGRASPABLE_GHOST_FIX") == "1":
+                self._drop_ungraspable_ghosts(cam, frame)
             self._drop_printed_fragments()
             self._drop_assembly_composites()
             self._merge_duplicates()
@@ -1369,8 +1413,41 @@ class EgoEstimator:
             self._drop_false_chairs()
             self._drop_inside_shut_furniture()
             self._drop_second_airplane()
+            if os.environ.get("STEWARD_DRAWER_WALL_SLIVER_FIX") == "1":
+                self._drop_drawer_wall_slivers()
+            if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1":
+                self._keep_placed_names()
             self._follow_shut_front()
+            if os.environ.get("STEWARD_BOARD_KEEP_ID_FIX") == "1":
+                self._reclaim_board_ids()
+            if os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") == "1":
+                self._board_prior_boxes()
+            if os.environ.get("STEWARD_BOSS_REGISTER_FIX") == "1":
+                self._register_board_bosses()
+            if os.environ.get("STEWARD_BOARD_RELOCATE_FIX") == "1":
+                self._relocate_moved_boards([m for m in measurements if not m["deferred"]])
+            if os.environ.get("STEWARD_FLOATING_GHOST_FIX") == "1":
+                self._drop_floating_ghosts()
             self.version += 1
+
+    FLOATING_GHOST_UNSEEN_S = 15.0
+
+    def _drop_floating_ghosts(self) -> None:
+        """Drop small, unsupported tracks with few observations after their last view expires."""
+        for track in list(self.tracks.values()):
+            if (track.held or track.carried or track.pinned or track.observations >= ESTABLISHED_VIEWS
+                    or track.footprint >= SMALL_M or track.category in ("wall", "table")
+                    or self.stamp - track.last_seen < self.FLOATING_GHOST_UNSEEN_S):
+                continue
+            # Not :meth:`unsupported`: that exempts what tops wall_like_top (a wall), and the forearm
+            # ghosts hang at 1.3-1.4 m.
+            tol = 2 * self.config.rest_gap_m + 2 * math.sqrt(float(track.var[2]))
+            if track.bottom() <= tol:
+                continue
+            if any(other is not track and not other.held and _inside(other, track.pos, tol)
+                   and other.bottom() - tol <= track.bottom() <= other.top() + tol for other in self.tracks.values()):
+                continue
+            self._drop(track, "a floating ghost: a young track resting on nothing, not seen again")
 
     def finalize_map(self, cam_p: np.ndarray | None = None) -> None:
         """Apply the late seating and false-positive drops once perception has stopped.
@@ -1606,6 +1683,69 @@ class EgoEstimator:
             if views >= required and (not established or self._viewpoints(track) >= self.config.absence_viewpoints):
                 self._drop(track, f"seen through from {views} views")
 
+    def note_grasp_miss(self, track_id: str) -> None:
+        """Opt-in, STEWARD_UNGRASPABLE_GHOST_FIX=1: a pick of
+        ``track_id`` closed the gripper on nothing at every probe (:meth:`_drop_ungraspable_ghosts`)."""
+        if track_id not in self.tracks:
+            return
+        misses = self.__dict__.setdefault("_grasp_misses", {})
+        count, _ = misses.get(track_id, (0, 0.0))
+        misses[track_id] = (count + 1, float(self.stamp))
+        self.version += 1
+
+    def grasp_misses(self, track_id: str) -> int:
+        """How many picks of the track missed."""
+        return int((self.__dict__.get("_grasp_misses") or {}).get(track_id, (0, 0.0))[0])
+
+    def _drop_ungraspable_ghosts(self, cam: dict, frame: dict) -> None:
+        """Opt-in, STEWARD_UNGRASPABLE_GHOST_FIX=1: drop a track every pick of which missed (at least two picks) once fresh views show no
+        surface where its top should be. A "car_body" in the sideboard drawer was a fragment: 2-6
+        grasps of 7 probes each closed on nothing in every swap call, and it kept its place in the
+        drawer because a track in an open drawer never decays (:meth:`_decay_unseen_rgbd` skips it,
+        and its 15 cm see-through margin is deeper than the drawer). Here the rays to points on the
+        box top must not pass 1.5 cm beyond them, from two views taken at least a second
+        apart after the second miss; something nearer hiding the point is not evidence. The points
+        are on the top itself: 2 cm under the top of a 3 cm pistol is the drawer floor, which
+        always answers."""
+        misses = self.__dict__.get("_grasp_misses") or {}
+        if not misses:
+            return
+        depth = frame["depth"]
+        h, w = depth.shape
+        f = (h / 2.0) / math.tan(math.radians(frame["fovy"]) / 2.0)
+        inv = pose_inverse(cam)
+        views = self.__dict__.setdefault("_ghost_free_views", {})
+        for tid, (count, since) in list(misses.items()):
+            track = self.tracks.get(tid)
+            if track is None:
+                misses.pop(tid, None)
+                views.pop(tid, None)
+                continue
+            if count < 2 or track.held or track.carried or self.stamp <= since:
+                continue
+            free = filled = 0
+            for probe in self._probes(track):
+                probe = np.array([float(probe[0]), float(probe[1]), float(track.top())])
+                x, y, z = pose_compose(inv, {"p": probe.tolist(), "q": [1, 0, 0, 0]})["p"]
+                if x < 0.3 or x > self.config.max_range * 0.8:
+                    continue
+                u, v = int(round((w - 1) / 2 - y * f / x)), int(round((h - 1) / 2 - z * f / x))
+                if not (0 <= u < w and 0 <= v < h) or float(depth[v, u]) <= 0.05:
+                    continue
+                if float(depth[v, u]) > x + 0.015:
+                    free += 1
+                else:
+                    filled += 1
+            if free + filled < 5 or free < 0.7 * (free + filled):
+                continue
+            seen = views.setdefault(tid, [])
+            if not seen or self.stamp - seen[-1] >= 1.0:
+                seen.append(float(self.stamp))
+            if len(seen) >= 2:
+                self._drop(track, f"never grasped ({count} misses) and seen through from {len(seen)} fresh views")
+                misses.pop(tid, None)
+                views.pop(tid, None)
+
     @staticmethod
     def _probes(track: Track) -> list[np.ndarray]:
         """The centre and a 3×3 grid just below the top of a track's box: rays to an object that is
@@ -1662,6 +1802,8 @@ class EgoEstimator:
                 return  # A load hypothesis cannot absorb a stationary identity.
         if track.pinned:
             return
+        if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1" and self._spare_placed(track, reason, into):
+            return
         if _assembly_enabled():
             if track.held and track.id==self.held_id and sr.retain(self,track,'visual_track_removal'):
                 return
@@ -1679,6 +1821,433 @@ class EgoEstimator:
                              "size": [round(float(v), 3) for v in track.size],
                              "robot": [round(self.odometry["x"], 3), round(self.odometry["y"], 3)],
                              **({"into": into.id} if into is not None else {})})
+        if os.environ.get("STEWARD_BOARD_KEEP_ID_FIX") == "1" and _kept_board(track):
+            # Opt-in, STEWARD_BOARD_KEEP_ID_FIX=1: see _reclaim_board_ids.
+            self.__dict__.setdefault("_lost_boards", {})[track.id] = {
+                "pos": track.pos.copy(), "size": track.size.copy(), "views": int(getattr(track, "board_views", 0)),
+                "into": into.id if into is not None else None, "t": float(self.stamp)}
+        if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1":
+            self._hand_on_placed(track, reason, into)
+
+    def _rename(self, track: Track, new_id: str) -> None:
+        del self.tracks[track.id]
+        track.id = new_id
+        self.tracks[new_id] = track
+
+    def _reclaim_board_ids(self) -> None:
+        """Opt-in, STEWARD_BOARD_KEEP_ID_FIX=1: give a latched screw board's id back to the track that now stands where it lay. In
+        cobot-drive-screws phase1 the latched board e:9 was folded away at t=244 and the
+        same board came back as e:1054, e:1213, e:1262 and e:1516; the skill still held e:9, so
+        /ego/screw-holes answered "unknown object", the drive fell back to a loose screw as the board,
+        and insert said "e:1262 has no hole hole_0". The survivor of the merge, else the board-sized
+        flat track nearest the old centre (within 6 cm, 4 cm in height), takes the old id and the
+        latched name. Runs once per frame after every merge rule, so no rule sees an id change midway."""
+        lost = self.__dict__.get("_lost_boards")
+        if not lost:
+            return
+        for old_id, rec in list(lost.items()):
+            if old_id in self.tracks:
+                lost.pop(old_id)
+                continue
+            long_o = max(float(rec["size"][0]), float(rec["size"][1]))
+
+            def fits(t: Track) -> bool:
+                if t.held or t.carried or t.pinned or t.label not in (None, "screw_board"):
+                    return False
+                if t.id in lost or (t.label == "screw_board" and t.observations > 4 * BOARD_LATCH_VIEWS
+                                    and getattr(t, "board_views", 0) > rec["views"]):
+                    return False  # another established board, not this one re-made
+                long_t = max(float(t.size[0]), float(t.size[1]))
+                return (float(np.hypot(*(t.pos[:2] - rec["pos"][:2]))) <= 0.06
+                        and abs(float(t.pos[2] - rec["pos"][2])) <= 0.04
+                        and 0.7 * long_o <= long_t <= 1.3 * long_o and float(t.size[2]) < 0.08)
+
+            heir = self.tracks.get(rec["into"]) if rec["into"] else None
+            if heir is None or not fits(heir):
+                near = [t for t in self.tracks.values() if fits(t)]
+                heir = min(near, key=lambda t: float(np.hypot(*(t.pos[:2] - rec["pos"][:2]))), default=None)
+            if heir is None:
+                continue
+            lost.pop(old_id)
+            self._rename(heir, old_id)
+            heir.label = "screw_board"
+            heir.board_views = max(int(getattr(heir, "board_views", 0)), rec["views"], BOARD_LATCH_VIEWS)
+            self.board_ids_kept = getattr(self, "board_ids_kept", 0) + 1
+
+    def _board_prior_boxes(self) -> None:
+        """Fit the catalogue footprint to the raised depth points when a SAM board mask includes the
+        surrounding table or misses an edge."""
+        proto = prototype("screw_board")
+        long_p, short_p = max(float(proto[0]), float(proto[1])), min(float(proto[0]), float(proto[1]))
+        for t in list(self.tracks.values()):
+            if t.held or t.carried or t.voxels is None or len(t.voxels) < 60:
+                continue
+            if t.label not in (None, "screw_board"):
+                continue
+            if not (t.category == "screw_board" or t.perceived_category in ("screw_board", "puzzle_piece", "plate")):
+                continue
+            long_t, short_t = max(float(t.size[0]), float(t.size[1])), min(float(t.size[0]), float(t.size[1]))
+            # A screw or hand can enlarge the box; a partial view can shorten it. Fit only the board-top
+            # band.
+            if not (0.7 * long_p <= long_t <= 1.6 * long_p and 0.7 * short_p <= short_t <= 2.0 * short_p
+                    and float(t.size[2]) < 0.16):
+                continue
+            on_prior = (abs(long_t - long_p) <= 0.02 and abs(short_t - short_p) <= 0.02
+                        and long_t >= 1.2 * short_t)
+            if on_prior:
+                continue
+            fit = _board_prior_fit(_points(t.voxels), (long_p, short_p), float(t.yaw))
+            if fit is None:
+                continue
+            centre, yaw = fit
+            t.pos[:2], t.yaw = centre, yaw
+            t.size[0], t.size[1] = long_p, short_p
+            t.__dict__["prior_boxed"] = True
+            self.boards_prior_boxed = getattr(self, "boards_prior_boxed", 0) + 1
+
+    def _register_board_bosses(self) -> None:
+        """Opt-in, STEWARD_BOSS_REGISTER_FIX=1: register the screw board to its four hole bosses. Under SAM (screw-board
+        phase1-sam) the dark bosses segment as their own 5 x 5 cm tracks, named manual, picture
+        or toy_screw, 2-6 mm from the true holes, while the board box moves with each view (0.28-0.32 x
+        0.21-0.25 m) and its holes drift 14-24 mm. In one run the board itself was a puzzle_piece. With three
+        or more bosses on a board-sized track, a 2-D rigid fit of the catalogue layout to them gives
+        the board centre and yaw (RMS within 8 mm); the box takes the prototype footprint, the track
+        is named screw_board, and the bosses are dropped as part of it. A registered pose is kept
+        on frames that do not see three bosses, until the box moves more than 4 cm or is held."""
+        proto = prototype("screw_board")
+        layout = np.array([h["p"][:2] for h in screw_holes("screw_board")], float)
+        long_p, short_p = max(float(proto[0]), float(proto[1])), min(float(proto[0]), float(proto[1]))
+
+        def boardlike(t: Track) -> bool:
+            if t.held or t.carried or t.label not in (None, "screw_board"):
+                return False
+            if t.category == "screw_board" or t.label == "screw_board":
+                return True
+            long_t, short_t = max(float(t.size[0]), float(t.size[1])), min(float(t.size[0]), float(t.size[1]))
+            return (0.85 * long_p <= long_t <= 1.25 * long_p and 0.85 * short_p <= short_t <= 1.25 * short_p
+                    and float(t.size[2]) < 0.05)
+
+        for board in sorted((t for t in self.tracks.values() if boardlike(t)), key=lambda t: -t.observations):
+            if board.id not in self.tracks:
+                continue
+            c, sn = math.cos(board.yaw), math.sin(board.yaw)
+            bosses = []
+            made = bool(board.__dict__.get("boss_made"))  # made by _board_from_bosses: its bosses are larger
+            if os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") == "1" and board.__dict__.get("prior_boxed"):
+                # A raised boss on a prior-fitted board can look like a separate toy screw and falsely
+                # occupy its hole.
+                made = True
+            for t in self.tracks.values():
+                if t is board or t.held or t.carried:
+                    continue
+                if made and not _boss_sized(t):
+                    continue
+                if not made and (t.label is not None or max(float(t.size[0]), float(t.size[1])) > 0.07
+                                 or float(t.size[2]) > 0.025):
+                    continue
+                d = t.pos[:2] - board.pos[:2]
+                u, v = c * d[0] + sn * d[1], -sn * d[0] + c * d[1]
+                if (abs(u) <= float(board.size[0]) / 2 + 0.03 and abs(v) <= float(board.size[1]) / 2 + 0.03
+                        and t.bottom() >= board.bottom() - 0.01):
+                    bosses.append(t)
+            fit = _boss_fit(board.pos[:2], float(board.yaw), layout, [t.pos[:2] for t in bosses])
+            kept = board.__dict__.get("boss_pose")
+            if fit is None:
+                if kept is not None and float(np.hypot(*(board.pos[:2] - kept[0]))) <= 0.04:
+                    board.pos[:2], board.yaw = kept[0], kept[1]
+                    board.size[0], board.size[1] = float(proto[0]), float(proto[1])
+                    # A boss seen again on a frame that sees fewer than three is still a boss, not a screw:
+                    # the hole_0 boss was re-made as a flat "toy_screw" e:343 2 mm from the insert spot,
+                    # and OCCUPIED_HOLE refused every insert into hole_0 (14 times).
+                    rot = np.array([[math.cos(kept[1]), -math.sin(kept[1])], [math.sin(kept[1]), math.cos(kept[1])]])
+                    holes = kept[0] + layout @ rot.T
+                    for t in bosses:
+                        if float(np.min(np.hypot(*(holes - t.pos[:2]).T))) <= 0.015:
+                            self._drop(t, "a hole boss of the screw board", into=board)
+                            if made:
+                                board.last_seen = max(board.last_seen, t.last_seen)
+                elif kept is not None:
+                    board.__dict__.pop("boss_pose")
+                continue
+            centre, yaw, matched = fit
+            board.pos[:2], board.yaw = centre, yaw
+            board.size[0], board.size[1] = float(proto[0]), float(proto[1])
+            board.label = "screw_board"
+            board.__dict__["boss_pose"] = (centre.copy(), yaw)
+            for i in matched:
+                self._drop(bosses[i], "a hole boss of the screw board", into=board)
+                if made:
+                    board.last_seen = max(board.last_seen, bosses[i].last_seen)
+            self.boards_registered = getattr(self, "boards_registered", 0) + 1
+            return
+        if not any(t.category == "screw_board" for t in self.tracks.values()):
+            self._board_from_bosses(layout, proto)
+
+    RELOCATE_M = 0.05  # STEWARD_BOARD_RELOCATE_FIX: a whole board view this far off the board's pose is a vote
+    RELOCATE_YAW = 0.12  # ... or turned this far (rad) from it
+    RELOCATE_AGREE_M = 0.02  # a view this close (and within RELOCATE_AGREE_YAW) agrees and clears the votes
+    RELOCATE_AGREE_YAW = 0.05
+    RELOCATE_KEEP_M = 0.03  # votes this close to their median (and within RELOCATE_KEEP_YAW) are one pose
+    RELOCATE_KEEP_YAW = 0.06
+    RELOCATE_VIEWS = 4  # consistent votes, at distinct instants, before the board moves
+    RELOCATE_SPAN_S = 1.0  # ... spanning at least this much world time
+    RELOCATE_REACH_M = 0.40  # a board view farther than this from the board is some other board
+    RELOCATE_SAME_M = 0.03  # a fresher track of the moved one's category this close is the same object
+
+    def _relocate_moved_boards(self, measurements: list) -> None:
+        """Relocate an established board only after consistent whole-board views agree on its new pose.
+        Move seated screws with it."""
+        proto = prototype("screw_board")
+        dims = (max(float(proto[0]), float(proto[1])), min(float(proto[0]), float(proto[1])))
+        votes = self.__dict__.setdefault("_relocate_votes", {})
+        for bid in list(votes):
+            if bid not in self.tracks:
+                votes.pop(bid)
+        boards = [t for t in self.tracks.values() if _relocatable_board(t, dims)]
+        if not boards:
+            return
+        near_any = [m for m in measurements
+                    if min(float(np.hypot(*(np.asarray(m["centre"][:2], float) - b.pos[:2]))) for b in boards)
+                    <= self.RELOCATE_REACH_M + 0.05]
+        views = [v for v in (_board_view_fit(m, dims) for m in near_any) if v is not None]
+        if not views:
+            return
+        for board in boards:
+            old_yaw = _long_yaw(board)
+            near = [v for v in views if float(np.hypot(*(v[0] - board.pos[:2]))) <= self.RELOCATE_REACH_M
+                    and abs(v[2] - board.top()) <= 0.03]
+            if not near:
+                continue
+            centre, yaw, _top, points = min(near, key=lambda v: float(np.hypot(*(v[0] - board.pos[:2]))))
+            d = float(np.hypot(*(centre - board.pos[:2])))
+            dyaw = _half_turn(yaw - old_yaw)
+            if d <= self.RELOCATE_AGREE_M and abs(dyaw) <= self.RELOCATE_AGREE_YAW:
+                votes.pop(board.id, None)
+                continue
+            if d <= self.RELOCATE_M and abs(dyaw) <= self.RELOCATE_YAW:
+                continue  # a few centimetres off: neither agreement nor a move
+            if any(o is not board and _relocatable_board(o, dims)
+                   and float(np.hypot(*(centre - o.pos[:2]))) <= self.RELOCATE_AGREE_M for o in self.tracks.values()):
+                continue  # the view of another board
+            row = votes.setdefault(board.id, [])
+            if row and row[-1][0] == self.stamp:
+                continue  # one vote per instant (another camera of the same instant)
+            if row:
+                mc, my = _vote_median(row)
+                if (float(np.hypot(*(centre - mc))) > self.RELOCATE_KEEP_M
+                        or abs(_half_turn(yaw - my)) > self.RELOCATE_KEEP_YAW):
+                    row.clear()
+            row.append((float(self.stamp), np.asarray(centre, float).copy(), float(yaw), points))
+            if len(row) < self.RELOCATE_VIEWS or row[-1][0] - row[0][0] < self.RELOCATE_SPAN_S:
+                continue
+            since = row[0][0]
+            new_c, new_yaw = _vote_median(row)
+            latest = row[-1][3]
+            votes.pop(board.id)
+            self._move_board(board, new_c, new_yaw, old_yaw, latest, since)
+
+    def _move_board(self, board: Track, new_c: np.ndarray, new_yaw: float, old_yaw: float,
+                    points: np.ndarray, since: float) -> None:
+        """Apply the observed board displacement and rotation to its attached observations."""
+        old_c = board.pos[:2].copy()
+        old_long, old_short = board.footprint, float(min(board.size[0], board.size[1]))
+        dyaw = _half_turn(new_yaw - old_yaw)
+        c, s = math.cos(dyaw), math.sin(dyaw)
+        rot = np.array([[c, -s], [s, c]])
+
+        def moved(xy: np.ndarray) -> np.ndarray:
+            return new_c + (np.asarray(xy, float) - old_c) @ rot.T
+
+        fa, fl = np.array([math.cos(old_yaw), math.sin(old_yaw)]), np.array([-math.sin(old_yaw), math.cos(old_yaw)])
+        riders = []
+        for t in list(self.tracks.values()):
+            if t is board or t.held or t.carried or t.pinned or t.footprint >= 0.12 or t.last_seen >= since:
+                continue
+            rel = t.pos[:2] - old_c
+            if (abs(float(rel @ fa)) <= old_long / 2 + 0.02 and abs(float(rel @ fl)) <= old_short / 2 + 0.02
+                    and board.bottom() - 0.01 <= t.bottom() <= board.top() + 0.03):
+                riders.append(t)
+        proto = prototype("screw_board")
+        board.pos = board.pos.copy()
+        board.pos[:2], board.yaw = new_c, float(new_yaw)
+        board.size = board.size.copy()
+        board.size[0], board.size[1] = max(float(proto[0]), float(proto[1])), min(float(proto[0]), float(proto[1]))
+        board.voxels = _voxelize(points)
+        if board.span is not None:
+            board.span = np.column_stack([moved(board.span[:, :2]), board.span[:, 2]])
+        board.recent.clear()
+        if "boss_pose" in board.__dict__:
+            board.__dict__["boss_pose"] = (np.asarray(new_c, float).copy(), float(new_yaw))
+        record = {"t": round(self.stamp, 2), "id": board.id, "from": [round(float(v), 3) for v in old_c],
+                  "to": [round(float(v), 3) for v in new_c], "turnDeg": round(math.degrees(dyaw), 1), "riders": []}
+        for t in riders:
+            step = np.zeros(3)
+            step[:2] = moved(t.pos[:2]) - t.pos[:2]
+            self._translate_track(t, step)
+            t.yaw = float(t.yaw) + dyaw
+            twin = min((o for o in self.tracks.values()
+                        if o is not t and o not in riders and o is not board and not (o.held or o.carried or o.pinned)
+                        and o.category == t.category and o.last_seen >= since and o.footprint < 0.12
+                        and float(np.hypot(*(o.pos[:2] - t.pos[:2]))) <= self.RELOCATE_SAME_M
+                        and abs(o.bottom() - t.bottom()) <= 0.02),
+                       key=lambda o: float(np.hypot(*(o.pos[:2] - t.pos[:2]))), default=None)
+            entry = {"id": t.id, "to": [round(float(v), 3) for v in t.pos[:2]]}
+            if twin is not None:
+                old_id, label = t.id, t.label
+                self._drop(t, "moved with the screw board onto a fresher view of itself", into=twin)
+                if old_id not in self.tracks:
+                    entry["took"] = twin.id
+                    self._rename(twin, old_id)
+                    if twin.label is None:
+                        twin.label = label
+            record["riders"].append(entry)
+        self.__dict__.setdefault("board_relocations", []).append(record)
+        self.boards_relocated = getattr(self, "boards_relocated", 0) + 1
+
+    def _board_from_bosses(self, layout: np.ndarray, proto) -> None:
+        """Opt-in, STEWARD_BOSS_REGISTER_FIX=1: make the screw board from its hole bosses when no track is the board at all. In
+        cobot-drive-screws phase1-sam SAM never segmented the board: the Ego held only its four
+        bosses, flat "toy_screw" tracks 7.7-8.2 cm square and 3.2 cm tall in the exact +-7 x +-5 cm
+        layout turned 12 degrees, and the recipe ended with "no screw_board in the Ego state". With
+        three or more boss-sized tracks (:func:`_boss_sized`, bottoms within 2 cm, within 20 cm of
+        each other) that a rigid fit of the catalogue layout matches with an RMS within 8 mm, a
+        screw_board track with the prototype box is made at the fitted centre and yaw, its top at
+        the bosses' tops but no higher than their base plus the board, and the bosses are dropped
+        into it. Later frames register it like any board, taking bosses of this size."""
+        cands = [t for t in self.tracks.values() if _boss_sized(t)]
+        best = None
+        for seed in cands:
+            group = [t for t in cands if float(np.hypot(*(t.pos[:2] - seed.pos[:2]))) <= 0.20
+                     and abs(t.bottom() - seed.bottom()) <= 0.02]
+            if len(group) < 3:
+                continue
+            centre = np.mean([t.pos[:2] for t in group], axis=0)
+            for yaw0 in np.arange(0.0, math.pi / 2, math.pi / 12):
+                fit = _boss_fit(centre, float(yaw0), layout, [t.pos[:2] for t in group])
+                if fit is None:
+                    continue
+                c, yaw, matched = fit
+                rot = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
+                holes = c + layout @ rot.T
+                rms = float(np.sqrt(np.mean([np.min(np.sum((holes - group[i].pos[:2]) ** 2, axis=1))
+                                             for i in matched])))
+                key = (-len(matched), rms)
+                if best is None or key < best[0]:
+                    best = (key, c, yaw, [group[i] for i in matched])
+        if best is None:
+            return
+        _key, c, yaw, bosses = best
+        h = float(proto[2])
+        top = min(float(np.median([t.top() for t in bosses])), float(np.median([t.bottom() for t in bosses])) + h)
+        board = Track(id=f"e:{next(self._ids)}", category_counts={"screw_board": 5.0},
+                      pos=np.array([float(c[0]), float(c[1]), top - h / 2]), var=np.full(3, 0.01 ** 2),
+                      yaw=float(yaw), yaw_var=0.03 ** 2, size=np.array([float(proto[0]), float(proto[1]), h]),
+                      observations=max(t.observations for t in bosses), first_seen=self.stamp,
+                      last_seen=max(t.last_seen for t in bosses), existence=1.0)
+        board.label = "screw_board"
+        board.bottom_seen = True
+        board.board_views = BOARD_LATCH_VIEWS
+        board.__dict__["boss_pose"] = (np.array(c, float).copy(), float(yaw))
+        board.__dict__["boss_made"] = True
+        self.tracks[board.id] = board
+        for t in bosses:
+            self._drop(t, "a hole boss of the screw board", into=board)
+        self.boards_from_bosses = getattr(self, "boards_from_bosses", 0) + 1
+
+    def _spare_placed(self, track: Track, reason: str, into: Track | None) -> bool:
+        """Opt-in, STEWARD_PLACED_ITEMS_FIX=1: whether to keep a track the robot itself put down (:meth:`release_at`) that a per-frame
+        rule wants to drop. The chores rules encode where things start: the bottles stand in the
+        cabinet drawer, the pistol and the bear in the sideboard drawer, one airplane. Once the
+        robot has swapped the drawers those rules delete what it just placed ("a bottle on the
+        sideboard", "a glass in the drawer", "an airplane still out in front"), and the next move
+        of that item finds its id gone. Being seen through and being merged as a duplicate still
+        remove it (:meth:`_hand_on_placed`)."""
+        placed = self.__dict__.setdefault("_placed_items", {})
+        if track.id not in placed or reason.startswith("merged"):
+            return False
+        if reason.startswith("seen through"):
+            placed.pop(track.id)
+            return False
+        self.__dict__["placed_spared"] = self.__dict__.get("placed_spared", 0) + 1
+        return True
+
+    def _hand_on_placed(self, track: Track, reason: str, into: Track | None) -> None:
+        """Opt-in, STEWARD_PLACED_ITEMS_FIX=1: a track the robot put
+        down that was just merged into another copy of it hands that copy its id and its name: the
+        skill that placed it moves it next by that id. The airplane put into the sideboard drawer
+        was merged into a fresh view of it a second after the release, and the swap reported it
+        lost while it lay in the drawer."""
+        placed = self.__dict__.get("_placed_items") or {}
+        name = placed.pop(track.id, None)
+        if name is None or into is None or not reason.startswith("merged"):
+            return
+        if into.id in self.tracks and into.id not in placed and not into.held and track.id not in self.tracks:
+            self._rename(into, track.id)
+            placed[track.id] = name
+
+    def _keep_placed_names(self) -> None:
+        """Opt-in, STEWARD_PLACED_ITEMS_FIX=1: a track the robot put
+        down keeps the name it had when the robot carried it: the chores renames (a long flat
+        pistol in the cabinet is the airplane, a glass beside a drawer, ...) assume the start
+        layout, and a renamed item is not found under its kind by the next call."""
+        placed = self.__dict__.get("_placed_items") or {}
+        for tid, name in list(placed.items()):
+            track = self.tracks.get(tid)
+            if track is None:
+                placed.pop(tid, None)
+            elif not track.held and track.category != name:
+                track.category_counts = {name: float(min(max(track.observations, 1), 20))}
+
+    def _settle_released(self, track: Track) -> None:
+        """Opt-in, STEWARD_PLACED_ITEMS_FIX=1: remember that the robot
+        put ``track`` down, under the name it had when grasped (a carried airplane flickered to
+        "car_body"), and rest it on the surface under it. The hand opens a few centimetres
+        above the table and the object drops: a flat pistol was believed 8 cm above the table top,
+        every later view looked through that box, and after 8 views it was dropped ("seen through")
+        while its own detection 8 cm lower started a new track under a new id."""
+        carried = self.__dict__.get("_carried_names") or {}
+        self.__dict__.setdefault("_placed_items", {})[track.id] = carried.pop(track.id, track.category)
+        support = self.support_of(track)
+        if support is None or "receptacle" in support.affordances or "pourable" in support.affordances:
+            return
+        rest = float(support.top()) + float(track.size[2]) / 2
+        if rest < float(track.pos[2]):
+            track.pos = np.array([float(track.pos[0]), float(track.pos[1]), rest])
+
+    def _drop_drawer_wall_slivers(self) -> None:
+        """Opt-in, STEWARD_DRAWER_WALL_SLIVER_FIX=1: drop a sliver of an open drawer's side wall boxed as an object in it: at most 2.5 cm thin,
+        its long side along the drawer's pull axis, lying within 4 cm of a side wall. The wide
+        camera sees the inner face of each side wall over the drawer floor; those faces were kept
+        as a 0.18 x 0.01 m "car_body" and a 0.23 x 0.02 m "airplane_fuselage" against the two walls
+        of the cabinet drawer (seen 3 times in 170 s, never dropped, since a track in an open drawer
+        does not decay), and the pistol's place there was refused three times with "no free spot
+        left in the open part". The wall is the fused box's side or the drawer prior's, whichever
+        is nearer: an open drawer's box swells sideways too."""
+        proto = prototype("drawer")
+        half_width = float(proto[0]) / 2 if proto is not None else None
+        for drawer in [t for t in self.tracks.values() if t.category == "drawer" and not t.held]:
+            if drawer.id not in self.tracks or not self._drawer_open(drawer):
+                continue
+            box = self.front(drawer)
+            n = np.array([math.cos(box.yaw), math.sin(box.yaw)])
+            lateral = np.array([-n[1], n[0]])
+            centre = np.array([box.cx, box.cy])
+            for track in list(self.tracks.values()):
+                if track.id == drawer.id or track.held or track.pinned or track.category in ("drawer", "wall"):
+                    continue
+                if float(min(track.size[0], track.size[1])) > 0.025 or float(max(track.size[0], track.size[1])) > 0.35:
+                    continue
+                if not box.contains(float(track.pos[0]), float(track.pos[1]), inflate=0.03):
+                    continue
+                if not (drawer.bottom() - 0.05 <= float(track.pos[2]) <= drawer.top() + 0.05):
+                    continue
+                long_yaw = float(track.yaw) + (0.0 if track.size[0] >= track.size[1] else math.pi / 2)
+                if abs(math.cos(long_yaw) * n[0] + math.sin(long_yaw) * n[1]) < math.cos(math.radians(20)):
+                    continue  # not along the pull axis: not a side wall
+                off = abs(float((track.pos[:2] - centre) @ lateral))
+                walls = [box.hy] + ([half_width] if half_width is not None else [])
+                if min(abs(w - off) for w in walls) <= 0.04:
+                    self._drop(track, "a sliver of the drawer's side wall")
 
     def _dedupe_furniture(self, cam_p: np.ndarray) -> None:
         """Fold furniture-scale duplicates at one spot into the copy that can be trusted.
@@ -1783,6 +2352,12 @@ class EgoEstimator:
                         continue
                     if float(np.linalg.norm(a.pos - b.pos)) > 0.5 * max(a.footprint, b.footprint) + 0.05:
                         continue
+                    if _part_on_board(a, b) or _swells_board(a, b):
+                        # The driver parked against the board, or a strip
+                        # boxed beside it, shares a few surfaces with it; unioned in, the board swelled to 0.5-0.7 m
+                        # and was folded into the table as a furniture duplicate (label, id and holes lost).
+                        self.board_merge_skips = getattr(self, "board_merge_skips", 0) + 1
+                        continue
                     if _small_observations_apart(a.span, b.span):
                         continue
                     receptacles = "receptacle" in a.affordances and "receptacle" in b.affordances
@@ -1864,6 +2439,12 @@ class EgoEstimator:
                     if a.id not in self.tracks or b.id not in self.tracks or a.pinned or b.pinned:
                         continue
                     if float(np.linalg.norm(a.pos - b.pos)) > 0.5 * max(a.footprint, b.footprint) + 0.05:
+                        continue
+                    if _part_on_board(a, b) or _swells_board(a, b):
+                        # The driver parked against the board, or a strip
+                        # boxed beside it, shares a few surfaces with it; unioned in, the board swelled to 0.5-0.7 m
+                        # and was folded into the table as a furniture duplicate (label, id and holes lost).
+                        self.board_merge_skips = getattr(self, "board_merge_skips", 0) + 1
                         continue
                     if _small_observations_apart(a.span, b.span):
                         continue
@@ -1962,6 +2543,12 @@ class EgoEstimator:
                     continue  # a pistol or perfume in the drawer is not a second name for the drawer front
                 if float(np.linalg.norm(a.pos[:2] - b.pos[:2])) > 0.08:
                     continue
+                if _part_on_board(a, b):
+                    # A screw standing in a board hole is a second
+                    # object, not a second name for the board; folding the board into the tighter screw
+                    # lost the board's track, its label and its holes.
+                    self.board_merge_skips = getattr(self, "board_merge_skips", 0) + 1
+                    continue
                 if (a.category in _CONTENT and b.category in _CONTENT and a.category != b.category
                         and {a.category, b.category} != {"pill_bottle", "perfume_bottle"}):
                     continue  # the airplane and the pill beside it are two objects
@@ -2027,6 +2614,14 @@ class EgoEstimator:
                     # of a bottle is tighter than the bottle. The box seen more often has the views
                     # its size and colour are taken from.
                     keep, drop = (a, b) if a.observations > b.observations else (b, a)
+                elif (_is_screw_board(a) != _is_screw_board(b)
+                      and (a if _is_screw_board(a) else b).observations >= ESTABLISHED_VIEWS):
+                    # A mask over the board and the screws
+                    # standing in it is boxed like the board but 9 cm tall, so _tighter kept it and the
+                    # board's track, label and holes ended (screw-board phase1: the board e:15, 922
+                    # views, folded into a "bowl" e:2571 of 0.29 x 0.21 x 0.09 m). The board is the object.
+                    keep, drop = (a, b) if _is_screw_board(a) else (b, a)
+                    self.board_merge_kept = getattr(self, "board_merge_kept", 0) + 1
                 elif a.observations >= ESTABLISHED_VIEWS and b.observations <= 2:
                     keep, drop = a, b  # one view beside an established box is a partial view of it
                 elif b.observations >= ESTABLISHED_VIEWS and a.observations <= 2:
@@ -2100,6 +2695,10 @@ class EgoEstimator:
                 if a.semantic_counts.get("chair", 0.0) > 0.0 and b.semantic_counts.get("chair", 0.0) > 0.0:
                     continue
                 if not _boxes_meet(a, b, 0.20):
+                    continue
+                if (max(a.footprint, b.footprint) > 2.0
+                        or float(np.linalg.norm(a.pos[:2] - b.pos[:2])) + (a.footprint + b.footprint) / 2 > 2.2):
+                    # A wall-length fragment can overlap several distinct cabinets.
                     continue
                 keep, drop = (a, b) if a.observations >= b.observations else (b, a)
                 keep.voxels = self._union(keep.voxels, drop.voxels)
@@ -2361,7 +2960,16 @@ class EgoEstimator:
             beside = [s for s in supports if abs(track.bottom() - s.top()) <= 0.12
                       and float(np.linalg.norm(track.pos[:2] - s.pos[:2])) < 0.5 * s.footprint + 0.3
                       and s.observations > track.observations]
-            if beside and not any(_inside(s, track.pos, TABLEWARE_EDGE_M) for s in beside):
+            edge_m = TABLEWARE_EDGE_M
+            if os.environ.get("STEWARD_PLATE_EDGE_FIX") == "1":
+                # The table box measured from depth can end short
+                # of the real edge (a plate at the edge hides it): tableware may stand with its centre up
+                # to half its width past the measured edge, and a piece standing on a plate is on the
+                # plate, not past the table.
+                edge_m = _plate_edge_margin(track)
+                if any(_on_plate(track, other) for other in self.tracks.values()):
+                    continue
+            if beside and not any(_inside(s, track.pos, edge_m) for s in beside):
                 self._drop(track, "tableware past the edge of its support")
         # The smallest bowl is 11 cm across. A smaller round box is a cup that the segmenter
         # called a bowl; left as a bowl it is merged with the counter strip beside it.
@@ -2467,9 +3075,10 @@ class EgoEstimator:
                 else:
                     self._drop(track, "the support surface boxed as a plate")
                 continue
+            plate_m = _plate_edge_margin(track) if os.environ.get("STEWARD_PLATE_EDGE_FIX") == "1" else 0.0
             if track.category == "plate" and not any(
                     "support-surface" in other.affordances and other.id != track.id
-                    and _inside(other, track.pos, 0.0)
+                    and _inside(other, track.pos, plate_m)
                     and other.top() - 0.05 <= float(track.pos[2]) <= other.top() + 0.05
                     for other in self.tracks.values()):
                 self._drop(track, "a plate that is not standing on a surface")
@@ -3952,6 +4561,8 @@ class EgoEstimator:
                 continue
             if track.id in self._opened_drawers and self.drawer_opening(track) >= 0.08:
                 continue
+            if track.front is not None and self.drawer_opening(track) >= 0.08:
+                continue  # Its front panel is out: a new track of the open drawer
             host = self._furniture_of(track)
             if host is None or host.category not in ("sideboard", "cabinet"):
                 continue
@@ -4071,6 +4682,9 @@ class EgoEstimator:
                 if (keep.category == "bowl" and self._separate_bowls(
                         keep.footprint, drop.footprint, keep.pos, drop.pos, keep.size, drop.size)):
                     continue  # a smaller bowl nested in a larger one, not one bowl seen twice
+                if (keep.category == "toy_screw" and os.environ.get("STEWARD_SCREW_MERGE_FIX") == "1"
+                        and float(np.linalg.norm(drop.pos[:2] - keep.pos[:2])) > 0.006):
+                    continue  # Two screws cannot overlap
                 if keep.category in ("pill_bottle", "perfume_bottle"):
                     apart = 0.06
                 elif keep.category == "toy_airplane":
@@ -4175,6 +4789,19 @@ class EgoEstimator:
             track.bottom_seen = track.bottom_seen or seg.bottom_seen
             if moving:
                 track.interface_sample_status['outcome'] = 'held_or_carried'
+                if (os.environ.get("STEWARD_HELD_CLOUD_FIX") == "1" and track.held and track.category == "toy_screw"
+                        and not seg.border and seg.invalid_frac <= 0.05):
+                    # Correct the held screw's grasp offset from its RGB-D centre, not the surrounding board
+                    # or hand.
+                    c = np.asarray(m["centre"], float)
+                    before = track.pos.copy()
+                    self._refine_held(track, np.array([c[0], c[1], before[2]]), HELD_CLOUD_SIGMA_M)
+                    moved = float(np.linalg.norm(track.pos[:2] - before[:2]))
+                    if moved > 0.002:
+                        self.held_cloud_fixes = getattr(self, 'held_cloud_fixes', 0) + 1
+                        print(f"[HELD_CLOUD] {track.id} moved {moved * 100:.1f} cm in the gripper "
+                              f"(std {float(np.sqrt(np.max(track.var))) * 100:.1f} cm) n={self.held_cloud_fixes}",
+                              file=sys.stderr, flush=True)
                 # What the robot holds was identified before the grasp; views of it in the gripper are
                 # partly hidden and may mix with what lies around, so they do not relabel it.
                 return
@@ -4221,10 +4848,28 @@ class EgoEstimator:
             points = seg.points
             if len(points) > self.config.points_per_cloud:
                 points = points[self._rng.choice(len(points), self.config.points_per_cloud, replace=False)]
+            board_box = ((track.voxels, track.span, track.pos.copy(), track.size.copy(), float(track.yaw))
+                         if track.observations >= ESTABLISHED_VIEWS and _is_screw_board(track) else None)
+            steady_box = ((track.voxels, track.span, track.pos.copy(), track.size.copy(), float(track.yaw))
+                          if os.environ.get("STEWARD_BOARD_STEADY_FIX") == "1" and track.label == "screw_board"
+                          and not track.held and not track.carried else None)
             track.voxels = self._union(track.voxels, _voxelize(points))
             if seg.span is not None:
                 track.span = _larger_span(track.span, seg.span)
             self._rebuild_geometry(track, cam_p, seg.range)
+            if board_box is not None and _holed_box_cut(track, board_box[3]):
+                track.voxels, track.span, track.pos, track.size, track.yaw = board_box
+                self.board_box_kept = getattr(self, "board_box_kept", 0) + 1
+            if steady_box is not None and _board_jumped(track, steady_box[2]):
+                # Opt-in, STEWARD_BOARD_STEADY_FIX=1: see _board_jumped.
+                track.voxels, track.span, track.pos, track.size, track.yaw = steady_box
+                self.board_jumps_kept = getattr(self, "board_jumps_kept", 0) + 1
+            if os.environ.get("STEWARD_BOARD_LATCH_FIX") == "1" and _board_view(track):
+                # Opt-in, STEWARD_BOARD_LATCH_FIX=1: see _board_view.
+                track.board_views = getattr(track, "board_views", 0) + 1
+                if track.board_views >= BOARD_LATCH_VIEWS:
+                    track.label = "screw_board"
+                    self.boards_latched = getattr(self, "boards_latched", 0) + 1
             track.interface_sample_status['outcome'] = 'sampled' if track.interface_sample_status.get('registration') == 'accepted' else 'fused'
             track.assembly_observation = {
                 "stamp": float(self.stamp), "source": "rgbd_segment",
@@ -4299,6 +4944,19 @@ class EgoEstimator:
             track.bottom_seen = track.bottom_seen or seg.bottom_seen
             if moving:
                 track.interface_sample_status['outcome'] = 'held_or_carried'
+                if (os.environ.get("STEWARD_HELD_CLOUD_FIX") == "1" and track.held and track.category == "toy_screw"
+                        and not seg.border and seg.invalid_frac <= 0.05):
+                    # Correct the held screw's grasp offset from its RGB-D centre, not the surrounding board
+                    # or hand.
+                    c = np.asarray(m["centre"], float)
+                    before = track.pos.copy()
+                    self._refine_held(track, np.array([c[0], c[1], before[2]]), HELD_CLOUD_SIGMA_M)
+                    moved = float(np.linalg.norm(track.pos[:2] - before[:2]))
+                    if moved > 0.002:
+                        self.held_cloud_fixes = getattr(self, 'held_cloud_fixes', 0) + 1
+                        print(f"[HELD_CLOUD] {track.id} moved {moved * 100:.1f} cm in the gripper "
+                              f"(std {float(np.sqrt(np.max(track.var))) * 100:.1f} cm) n={self.held_cloud_fixes}",
+                              file=sys.stderr, flush=True)
                 # What the robot holds was identified before the grasp; views of it in the gripper are
                 # partly hidden and may mix with what lies around, so they do not relabel it.
                 return
@@ -4346,10 +5004,28 @@ class EgoEstimator:
             points = seg.points
             if len(points) > self.config.points_per_cloud:
                 points = points[self._rng.choice(len(points), self.config.points_per_cloud, replace=False)]
+            board_box = ((track.voxels, track.span, track.pos.copy(), track.size.copy(), float(track.yaw))
+                         if track.observations >= ESTABLISHED_VIEWS and _is_screw_board(track) else None)
+            steady_box = ((track.voxels, track.span, track.pos.copy(), track.size.copy(), float(track.yaw))
+                          if os.environ.get("STEWARD_BOARD_STEADY_FIX") == "1" and track.label == "screw_board"
+                          and not track.held and not track.carried else None)
             track.voxels = self._union(track.voxels, _voxelize(points))
             if seg.span is not None:
                 track.span = _larger_span(track.span, seg.span)
             self._rebuild_geometry(track, cam_p, seg.range)
+            if board_box is not None and _holed_box_cut(track, board_box[3]):
+                track.voxels, track.span, track.pos, track.size, track.yaw = board_box
+                self.board_box_kept = getattr(self, "board_box_kept", 0) + 1
+            if steady_box is not None and _board_jumped(track, steady_box[2]):
+                # Opt-in, STEWARD_BOARD_STEADY_FIX=1: see _board_jumped.
+                track.voxels, track.span, track.pos, track.size, track.yaw = steady_box
+                self.board_jumps_kept = getattr(self, "board_jumps_kept", 0) + 1
+            if os.environ.get("STEWARD_BOARD_LATCH_FIX") == "1" and _board_view(track):
+                # Opt-in, STEWARD_BOARD_LATCH_FIX=1: see _board_view.
+                track.board_views = getattr(track, "board_views", 0) + 1
+                if track.board_views >= BOARD_LATCH_VIEWS:
+                    track.label = "screw_board"
+                    self.boards_latched = getattr(self, "boards_latched", 0) + 1
             track.interface_sample_status['outcome'] = 'sampled' if track.interface_sample_status.get('registration') == 'accepted' else 'fused'
             track.assembly_observation = {
                 "stamp": float(self.stamp), "source": "rgbd_segment",
@@ -5092,6 +5768,10 @@ class EgoEstimator:
                         continue
                     if _small_observations_apart(keep.span, drop.span):
                         continue
+                    screw_pair = (os.environ.get("STEWARD_SCREW_MERGE_FIX") == "1"
+                                  and keep.category == "toy_screw" and drop.category == "toy_screw")
+                    if screw_pair and float(np.linalg.norm(drop.pos[:2] - keep.pos[:2])) > 0.006:
+                        continue  # Two screws, not one seen twice
                     if apart and any(keep_id in seen and drop_id in seen for seen in apart):
                         continue
                     if not self._size_match(drop.footprint, keep.footprint):
@@ -5117,6 +5797,8 @@ class EgoEstimator:
                         keep.var = drop.var.copy()
                     elif _slice_of(keep, drop):
                         pass  # the slab adds its views to the piece; its centre is one edge of it
+                    elif screw_pair:
+                        pass  # Keep the kept screw's own centre
                     else:
                         w_keep, w_drop = 1.0 / keep.var, 1.0 / drop.var
                         keep.pos = (keep.pos * w_keep + drop.pos * w_drop) / (w_keep + w_drop)
@@ -5143,6 +5825,10 @@ class EgoEstimator:
                         continue
                     if _small_observations_apart(keep.span, drop.span):
                         continue
+                    screw_pair = (os.environ.get("STEWARD_SCREW_MERGE_FIX") == "1"
+                                  and keep.category == "toy_screw" and drop.category == "toy_screw")
+                    if screw_pair and float(np.linalg.norm(drop.pos[:2] - keep.pos[:2])) > 0.006:
+                        continue  # Two screws, not one seen twice
                     if apart and any(keep_id in seen and drop_id in seen for seen in apart):
                         continue
                     if not self._size_match(drop.footprint, keep.footprint):
@@ -5168,6 +5854,8 @@ class EgoEstimator:
                         keep.var = drop.var.copy()
                     elif _slice_of(keep, drop):
                         pass  # the slab adds its views to the piece; its centre is one edge of it
+                    elif screw_pair:
+                        pass  # Keep the kept screw's own centre
                     else:
                         w_keep, w_drop = 1.0 / keep.var, 1.0 / drop.var
                         keep.pos = (keep.pos * w_keep + drop.pos * w_drop) / (w_keep + w_drop)
@@ -5200,6 +5888,7 @@ class EgoEstimator:
                 color_counts={det["color"]: 1.0} if det.get("color") else {},
             )
             self._remember_screw_holes(track, det, pos, yaw)
+            self._remember_raw_detection(track, pos, None)
             self.tracks[track.id] = track
             return track
     else:
@@ -5223,6 +5912,7 @@ class EgoEstimator:
                 existence=self.config.floor_suspect_existence if suspect else 0.5,
             )
             self._remember_screw_holes(track, det, pos, yaw)
+            self._remember_raw_detection(track, pos, quat)
             if quat is not None:
                 self._adopt_tip_roll(track, quat)
             self.tracks[track.id] = track
@@ -5252,17 +5942,25 @@ class EgoEstimator:
 
     if not _assembly_enabled():
         @staticmethod
-        def _snap_tip_roll(raw: float) -> float | None:
-            """Nearest upright / side / upside-down tip, or None when ``raw`` is ambiguous."""
+        def _snap_tip_roll(raw: float, keep_upside_down: bool = False) -> float | None:
+            """Nearest upright / side / upside-down tip, or None when ``raw`` is ambiguous.
+
+            ``keep_upside_down``: a body flip_assembly turned over
+            keeps pi rather than collapsing to upright.
+            """
             candidates = (0.0, math.pi / 2, -math.pi / 2, math.pi, -math.pi)
             snapped = min(candidates, key=lambda c: abs(wrap_angle(raw - c)))
             if abs(wrap_angle(raw - snapped)) > 0.4:
                 return None
+            if keep_upside_down and abs(abs(snapped) - math.pi) < 0.2:
+                return math.pi
             return 0.0 if abs(snapped) < 0.2 or abs(abs(snapped) - math.pi) < 0.2 else snapped
 
         def _adopt_tip_roll(self, track: Track, quat: list[float]) -> None:
             """Update ``track.tip_roll`` from a detection quat with snap + two-view hysteresis."""
-            snapped = self._snap_tip_roll(tip_roll_from_quat(quat))
+            # A screw standing on its head has the opposite insertion direction.
+            keep_pi = track.flip_upside_down or track.category == "toy_screw"
+            snapped = self._snap_tip_roll(tip_roll_from_quat(quat), keep_upside_down=keep_pi)
             if snapped is None:
                 return
             if abs(wrap_angle(snapped - track.tip_roll)) < 0.25:
@@ -5281,6 +5979,19 @@ class EgoEstimator:
                 track.tip_pending = None
                 track.tip_pending_n = 0
 
+    def _remember_raw_detection(self, track: Track, pos, quat) -> None:
+        """Opt-in, STEWARD_HONEST_RECEIPTS=1: keep the latest raw
+        detection of a track (stamp, centre, tip roll of the detection quaternion) so a skill can
+        verify its effect against a view taken after it instead of against its own belief."""
+        if (os.environ.get("STEWARD_HONEST_RECEIPTS") != "1"
+                and os.environ.get("STEWARD_RECORD_REFRESH_FIX") != "1"):
+            return
+        track.raw_det = {"stamp": float(self.stamp), "pos": [float(v) for v in np.asarray(pos, float)[:3]],
+                         "tip": None if quat is None else float(tip_roll_from_quat(quat))}
+        if os.environ.get("STEWARD_BODY_TILT_FIX") == "1" and quat is not None:
+            # Keep the detection's full orientation (pitch).
+            track.raw_det["quat"] = [float(v) for v in quat]
+
     @staticmethod
     def _remember_screw_holes(track: Track, det: dict, pos: np.ndarray, yaw: float) -> None:
         """Re-express detection-frame holes (markers and normals) in the current fused entity frame.
@@ -5295,15 +6006,22 @@ class EgoEstimator:
         observed_r = np.array([[c, -sn, 0], [sn, c, 0], [0, 0, 1]])
         c, sn = math.cos(track.yaw), math.sin(track.yaw)
         entity_r = np.array([[c, -sn, 0], [sn, c, 0], [0, 0, 1]])
+        # Opt-in, STEWARD_HOLE_FUSE_FIX=1: the detection's hole
+        # offsets (about its own box centre) hang off the track's own centre (fused, or the grasp
+        # belief while held). Anchored to the latest detection's centre, the holes carried that one
+        # frame's position error while the box itself was filtered: a landing gear lying still had
+        # its mounts 6-25 mm off the World holes with its centre within 0-5 mm, and a held screw's
+        # tip marker sat 18-20 mm beside its shank, so the insert aimed the tip that far off.
+        anchor = track.pos if os.environ.get("STEWARD_HOLE_FUSE_FIX") == "1" else np.asarray(pos)
         if _assembly_enabled():
             track.screw_holes = [{"id": str(h["id"]),
-                                  "p": (entity_r.T @ (np.asarray(pos) + observed_r @ np.asarray(h["p"][:3], float)
+                                  "p": (entity_r.T @ (np.asarray(anchor) + observed_r @ np.asarray(h["p"][:3], float)
                                                       - track.pos)).tolist()} for h in holes]
         else:
             out = []
             for h in holes:
                 item = {"id": str(h["id"]),
-                        "p": (entity_r.T @ (np.asarray(pos) + observed_r @ np.asarray(h["p"][:3], float)
+                        "p": (entity_r.T @ (np.asarray(anchor) + observed_r @ np.asarray(h["p"][:3], float)
                                             - track.pos)).tolist()}
                 if h.get("n") is not None:
                     item["n"] = (entity_r.T @ observed_r @ np.asarray(h["n"][:3], float)).tolist()
@@ -5374,6 +6092,7 @@ class EgoEstimator:
         @observation_wins
         @sr.guard_fusion
         def _fuse(self, track: Track, det: dict, pos: np.ndarray, yaw: float, sigma: float) -> None:
+            self._remember_raw_detection(track, pos, None)
             track.category_counts[det["category"]] = track.category_counts.get(det["category"], 0.0) + 1.0
             if det.get("color"):
                 track.color_counts[det["color"]] = track.color_counts.get(det["color"], 0.0) + 1.0
@@ -5418,6 +6137,7 @@ class EgoEstimator:
     else:
         def _fuse(self, track: Track, det: dict, pos: np.ndarray, yaw: float, sigma: float,
                   quat: list[float] | None = None) -> None:
+            self._remember_raw_detection(track, pos, quat)
             track.category_counts[det["category"]] = track.category_counts.get(det["category"], 0.0) + 1.0
             if det.get("color"):
                 track.color_counts[det["color"]] = track.color_counts.get(det["color"], 0.0) + 1.0
@@ -5671,12 +6391,25 @@ class EgoEstimator:
             if joints is None or odometry is None:
                 joints = odometry = None
             closed_at = self.gripper_position(gripper, joints, odometry) if at is None else np.asarray(at, dtype=float)
+            if track_id not in self.tracks and os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") == "1":
+                revived = _revive_dropped_screw(self, track_id, closed_at)
+                if revived is not None:
+                    self.tracks[track_id] = revived
+                    self.screws_revived_at_grasp = getattr(self, "screws_revived_at_grasp", 0) + 1
+            if track_id not in self.tracks and os.environ.get("STEWARD_LOST_GRASP_FIX") == "1":
+                merged = _merged_load(self, track_id, closed_at)
+                if merged is not None:
+                    track_id = merged
+                    self.merged_loads_at_grasp = getattr(self, "merged_loads_at_grasp", 0) + 1
             if track_id not in self.tracks:
                 near = self._held_fallback_track(track_id, closed_at)
                 if near is None:
                     raise KeyError(f"{track_id} is no longer in the ego state and nothing else is in the gripper")
                 track_id = near.id
             track = self.tracks[track_id]
+            if os.environ.get("STEWARD_HELD_SNAP_FIX") == "1":
+                track = self._held_snap(track, closed_at)
+                track_id = track.id
             if track.held and track.held_by != gripper:
                 raise ValueError(f"{track_id} is already held by {track.held_by}")
             from steward.ego.fasten_release import grasp_frame
@@ -5740,6 +6473,9 @@ class EgoEstimator:
                 track.held_grasp_geometry['graspWrist'] = {
                     k:float((joints or self.joints).get(k, 0.)) for k in ('wrist_roll','wrist_pitch')}
             feature = (pregrasp if grasp_endpoints.enabled() and pregrasp else track.tool_feature or geometry)
+            feature = _measured_screw_feature(track, feature)
+            if os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") == "1" and feature and track.category == "toy_screw":
+                feature = _standing_screw_feature(track, feature, self.stamp)
             track.held_tool_feature = transform_feature(feature, rot.T, -rot.T @ closed_at) if feature else None
             if track.held_tool_feature:
                 track.held_tool_feature['graspWrist'] = {
@@ -5754,6 +6490,8 @@ class EgoEstimator:
             track.grasp_association['endpointEvidence'] = copy.deepcopy(evidence)
             grasp_endpoints.emit(evidence, 'grasp')
             grasp_endpoints.emit(evidence, 'offset')
+            if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1":
+                self.__dict__.setdefault("_carried_names", {})[track_id] = track.category
             track.recent.clear()  # it will be put down elsewhere
             self.held_id = track_id
             return track_id
@@ -5794,12 +6532,25 @@ class EgoEstimator:
             if joints is None or odometry is None:
                 joints = odometry = None
             closed_at = self.gripper_position(gripper, joints, odometry) if at is None else np.asarray(at, dtype=float)
+            if track_id not in self.tracks and os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") == "1":
+                revived = _revive_dropped_screw(self, track_id, closed_at)
+                if revived is not None:
+                    self.tracks[track_id] = revived
+                    self.screws_revived_at_grasp = getattr(self, "screws_revived_at_grasp", 0) + 1
+            if track_id not in self.tracks and os.environ.get("STEWARD_LOST_GRASP_FIX") == "1":
+                merged = _merged_load(self, track_id, closed_at)
+                if merged is not None:
+                    track_id = merged
+                    self.merged_loads_at_grasp = getattr(self, "merged_loads_at_grasp", 0) + 1
             if track_id not in self.tracks:
                 near = self._held_fallback_track(track_id, closed_at)
                 if near is None:
                     raise KeyError(f"{track_id} is no longer in the ego state and nothing else is in the gripper")
                 track_id = near.id
             track = self.tracks[track_id]
+            if os.environ.get("STEWARD_HELD_SNAP_FIX") == "1":
+                track = self._held_snap(track, closed_at)
+                track_id = track.id
             if track.held and track.held_by != gripper:
                 raise ValueError(f"{track_id} is already held by {track.held_by}")
             from steward.ego.fasten_release import grasp_frame
@@ -5853,12 +6604,17 @@ class EgoEstimator:
             from steward.ego.fasten_geometry import transform_feature, nominal_tool
             feature = track.tool_feature or nominal_tool(track.category, track.pos, track.size,
                                                          matrix_from_quat(quat_from_yaw(track.yaw)), self.stamp)
+            feature = _measured_screw_feature(track, feature)
+            if os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") == "1" and feature and track.category == "toy_screw":
+                feature = _standing_screw_feature(track, feature, self.stamp)
             track.held_tool_feature = transform_feature(feature, rot.T, -rot.T @ closed_at) if feature else None
             if track.held_tool_feature:
                 track.held_tool_feature['graspWrist'] = {
                     k:float((joints or self.joints).get(k, 0.)) for k in ('wrist_roll','wrist_pitch')}
                 if self.stamp-feature['stamp'] > 20:
                     track.held_tool_feature.setdefault('warnings', []).append(dict(reason='stale_grasp_endpoint'))
+            if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1":
+                self.__dict__.setdefault("_carried_names", {})[track_id] = track.category
             track.recent.clear()  # it will be put down elsewhere
             self.held_id = track_id
             return track_id
@@ -5874,6 +6630,22 @@ class EgoEstimator:
         if track is not None and at is not None:
             track.pos = np.asarray(at, dtype=float)
         self._unmark_held(track)
+
+    def _held_snap(self, track: Track, closed_at: np.ndarray) -> Track:
+        """Prefer a nearby live screw at the pinch to a stale screw track farther from it."""
+        if float(np.max(track.size)) > HELD_SNAP_SIZE_M:
+            return track
+        gap = float(np.linalg.norm(track.pos[:2] - closed_at[:2]))
+        near = min((o for o in self.tracks.values() if o is not track and not o.held and o.category == track.category
+                    and float(np.max(o.size)) <= HELD_SNAP_SIZE_M), default=None,
+                   key=lambda o: float(np.linalg.norm(o.pos[:2] - closed_at[:2])))
+        if near is None or float(np.linalg.norm(near.pos[:2] - closed_at[:2])) > gap - HELD_SNAP_M:
+            return track
+        self.held_snaps = getattr(self, "held_snaps", 0) + 1
+        near.observations += track.observations
+        self._drop(track, f"merged: a stale name of the part the hand closed on ({gap * 100:.1f} cm from the "
+                          f"pinch, {near.id} nearer)", into=near)
+        return near if track.id not in self.tracks else track
 
     def _unmark_held(self, track) -> None:
         if _assembly_enabled():
@@ -6393,16 +7165,50 @@ class EgoEstimator:
     def drawer_opening(self, drawer: Track) -> float:
         """How far a drawer sticks out of the furniture holding it, along the drawer's front axis.
 
-        After the robot pulls a drawer out (:attr:`_pulled_open`), a missing or mis-seated host can
-        make :func:`protrusion` read 0 cm while the drawer is still open. Floor the opening to the
-        remembered pull until :meth:`shift` records a push shut.
+        Use the panel and its host when available. A remembered pull sets the minimum
+        opening when no host can be identified.
         """
+        opening = self._panel_opening(drawer)
+        if opening is not None:
+            return opening
         furniture = [_box2d(t) for t in self.tracks.values()
                      if t.id != drawer.id and "support-surface" in t.affordances]
         geometric = protrusion(self.front(drawer), furniture)
         if drawer.id in self._pulled_open:
             return max(geometric, DRAWER_REMEMBERED_OPEN_M)
         return geometric
+
+    def _panel_opening(self, drawer: Track) -> float | None:
+        """Measure the front panel relative to its host, using a known shut position when available."""
+        if drawer.front is None:
+            return None
+        box = self.front(drawer)
+        n = np.array([math.cos(box.yaw), math.sin(box.yaw)])
+        back = (box.cx - n[0] * (box.hx - 0.03), box.cy - n[1] * (box.hx - 0.03))
+        hosts = [t for t in self.tracks.values() if t.id != drawer.id and t.category in DRAWER_HOSTS
+                 and _box2d(t).contains(back[0], back[1], inflate=0.05)]
+        if not hosts:
+            return None
+        host = max(hosts, key=lambda t: t.observations)
+        reach = max(float(c @ n) for c in _box2d(host).corners())
+        along = float(np.asarray(drawer.front, float)[:2] @ n)
+        # The front of the furniture is where the panel stood when the drawer was last seen shut: a
+        # view of the open drawer can re-centre the whole carcass box on it (a sideboard moved 22 cm
+        # toward the room), and its front then says the drawer is barely open.
+        # The panel of a shut drawer reads within about 1.5 cm of the face; one 2-5 cm out is the
+        # drawer starting to slide under the gripper before the hold pins it, and is not the face.
+        shut = self.__dict__.setdefault("_shut_panels", {})
+        ref = shut.get(host.id)
+        if ref is not None and float(ref[1] @ n) <= 0.9:
+            ref = None
+        base = ref[0] if ref is not None else reach
+        opening = max(0.0, along - base)
+        if not (drawer.pinned or drawer.held) and drawer.id not in getattr(self, "_pulled_open", ()):
+            if ref is None and along - reach < 0.05:
+                shut[host.id] = (along, n)
+            elif ref is not None and abs(along - ref[0]) < 0.02:
+                shut[host.id] = (0.8 * ref[0] + 0.2 * along, ref[1])
+        return opening
 
     def front(self, track: Track) -> Box2D:
         """The track's footprint with +x pointing out of its front (towards the room centre)."""
@@ -6500,6 +7306,13 @@ class EgoEstimator:
                     and track.held and self.held_id == track_id and track.held_offset is not None:
                 z = float(self.held_position(body["joints"], body["odometry"])[2])
             track.pos = np.array([float(spot[0]), float(spot[1]), z])
+            if os.environ.get("STEWARD_RELEASE_REST_FIX") == "1":
+                rest = _rest_on_support(self, track)
+                if rest is not None:
+                    print(f"[RELEASE_REST] {track.id} let go {(z - rest) * 100:.1f} cm over where it comes to rest; "
+                          f"booked at {rest:.3f} m, not {z:.3f} m", file=sys.stderr, flush=True)
+                    track.pos[2] = rest
+                    self.rest_releases = getattr(self, "rest_releases", 0) + 1
             track.placement = {"releasedAt": float((body or {}).get("stamp", self.stamp)),
                                "expectedXYM": [float(spot[0]), float(spot[1])], "observation": None}
             from steward.ego.geometry_relocalization import annotate_release
@@ -6508,8 +7321,21 @@ class EgoEstimator:
                 track.placement["orientationTarget"] = {**target, "sizeM": list(target["sizeM"])}
             self.assembly_memory.released(track_id, track.pos, target, track.placement["releasedAt"])
             self.stationary_assemblies.released(track_id, track.pos, target, track.placement["releasedAt"])
+            # A frozen post-flip record (ownReleaseAt) describes
+            # the body where flip_assembly set it down; stationary_assembly never invalidates it on
+            # displacement. A later ordinary place of the body itself (not the flip's own release, which
+            # rebases the record) would leave it stale, so drop it: the live, flip-aware track takes over.
+            record = self.stationary_assemblies.records.get(track_id)
+            own_flip = bool(capture and capture.get('body') == track_id)
+            if (os.environ.get("STEWARD_ASSEMBLY_PINCH_FIX") == "1"
+                    and record is not None and record.get('status') == 'frozen' and not own_flip
+                    and 'ownReleaseAt' in record.get('reference', {})):
+                self.stationary_assemblies.records.pop(track_id, None)
+                self.assembly_memory.invalidate(track_id)
+                self.stale_flip_records_dropped = getattr(self, 'stale_flip_records_dropped', 0) + 1
             track.var = np.maximum(track.var, 0.02**2)
             track.voxels = None
+            track.span = None  # The pre-grasp span belongs to the pick site.
             track.interface_motion_at = float(self.stamp)
             track.interface_last_geometry = None
             track.interface_views.clear()
@@ -6526,6 +7352,8 @@ class EgoEstimator:
                 if feature and feature['stamp'] == track.placement['releasedAt']:
                     remember_release(self, track, feature)
             self.stationary_assemblies.promote_release(self._track_entity(track), target, track.placement['releasedAt'])
+            if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1":
+                self._settle_released(track)
             self.version += 1
             return True
     else:
@@ -6594,17 +7422,37 @@ class EgoEstimator:
                     and track.held and self.held_id == track_id and track.held_offset is not None:
                 z = float(self.held_position(body["joints"], body["odometry"])[2])
             track.pos = np.array([float(spot[0]), float(spot[1]), z])
+            if os.environ.get("STEWARD_RELEASE_REST_FIX") == "1":
+                rest = _rest_on_support(self, track)
+                if rest is not None:
+                    print(f"[RELEASE_REST] {track.id} let go {(z - rest) * 100:.1f} cm over where it comes to rest; "
+                          f"booked at {rest:.3f} m, not {z:.3f} m", file=sys.stderr, flush=True)
+                    track.pos[2] = rest
+                    self.rest_releases = getattr(self, "rest_releases", 0) + 1
             track.placement = {"releasedAt": float((body or {}).get("stamp", self.stamp)),
                                "expectedXYM": [float(spot[0]), float(spot[1])], "observation": None}
             if target is not None:
                 track.placement["orientationTarget"] = {**target, "sizeM": list(target["sizeM"])}
             self.assembly_memory.released(track_id, track.pos, target, track.placement["releasedAt"])
             self.stationary_assemblies.released(track_id, track.pos, target, track.placement["releasedAt"])
+            # A frozen post-flip record (ownReleaseAt) describes
+            # the body where flip_assembly set it down; stationary_assembly never invalidates it on
+            # displacement. A later ordinary place of the body itself (not the flip's own release, which
+            # rebases the record) would leave it stale, so drop it: the live, flip-aware track takes over.
+            record = self.stationary_assemblies.records.get(track_id)
+            own_flip = bool(capture and capture.get('body') == track_id)
+            if (os.environ.get("STEWARD_ASSEMBLY_PINCH_FIX") == "1"
+                    and record is not None and record.get('status') == 'frozen' and not own_flip
+                    and 'ownReleaseAt' in record.get('reference', {})):
+                self.stationary_assemblies.records.pop(track_id, None)
+                self.assembly_memory.invalidate(track_id)
+                self.stale_flip_records_dropped = getattr(self, 'stale_flip_records_dropped', 0) + 1
             track.var = np.maximum(track.var, 0.02**2)
             # The xy is the plan's prediction, not a look: it is marked as such and the next view of
             # the object replaces it, rather than an unobserved spot standing as an observation.
             track.predicted_spot = track.pos.copy()
             track.voxels = None
+            track.span = None  # The pre-grasp span belongs to the pick site.
             track.interface_motion_at = float(self.stamp)
             track.interface_last_geometry = None
             track.interface_views.clear()
@@ -6623,6 +7471,8 @@ class EgoEstimator:
             if self.held_id == track_id:
                 self.held_id = None
             self.stationary_assemblies.promote_release(self._track_entity(track), target, track.placement['releasedAt'])
+            if os.environ.get("STEWARD_PLACED_ITEMS_FIX") == "1":
+                self._settle_released(track)
             self.version += 1
             return True
 
@@ -6804,6 +7654,9 @@ class EgoEstimator:
         rows = [(row[0] + step, *row[1:]) for row in track.recent]
         track.recent.clear()
         track.recent.extend(rows)
+        if track.front is not None:
+            # The front panel moves with the drawer.
+            track.front = track.front + step[:2]
 
     def _trim_shut_drawer(self, track: Track, step: np.ndarray) -> None:
         """Drop the open-travel points a shut drawer still carries.
@@ -7221,10 +8074,9 @@ class EgoEstimator:
                         feature['source'] = 'grasp_relative_plus_encoders'
                         feature['grip'] = self.gripper_position(self.held_gripper,
                             (self_frame or {}).get('joints'), (self_frame or {}).get('odometry')).tolist()
+                        feature = _refit_held_feature(feature, np.asarray(ent.pose.value['p'], float), track.category)
                     if feature and track.held:
-                        centre = np.asarray(ent.pose.value['p'])
-                        ends = np.array([feature['tip'], feature['head']])
-                        ent.rigid.links[0].geometry['collision'][0]['size'] = (2*np.max(abs(ends-centre),axis=0)+2*feature['radiusM']).tolist()
+                        ent.rigid.links[0].geometry['collision'][0]['size'] = _held_tool_size(ent.pose.value, feature)
                     if feature:
                         ent.state_vars['toolFeature'] = Est(value=feature, src='observed' if
                             not track.held and feature.get('source') == 'rgbd_endpoint_width' else 'inferred')
@@ -7257,6 +8109,16 @@ class EgoEstimator:
                     for estimate in ent.state_vars.values():
                         if estimate.src in ("observed", "fused"):
                             estimate.src = "prior"
+                if (track is not None and os.environ.get("STEWARD_UNGRASPABLE_GHOST_FIX") == "1"
+                        and self.grasp_misses(track.id) >= 2):
+                    # The planner does not keep room for it.
+                    ent.state_vars['graspMisses'] = Est(value=self.grasp_misses(track.id), src='observed')
+                if track is not None and track.category == "drawer" and track.front is not None:
+                    dbox = self.front(track)
+                    panel = float(np.asarray(track.front, float)[:2] @ np.array([math.cos(dbox.yaw), math.sin(dbox.yaw)]))
+                    ent.state_vars['drawerOpening'] = Est(value={'openingM': float(self.drawer_opening(track)),
+                                                                 'panelAlongM': panel, 'axisYaw': float(dbox.yaw)},
+                                                          src='observed')
             return EgoSceneState(mode="ego", entities=entities, relations=relations, version=self.version, stamp=self.stamp,
                               self_id=SELF_ID)
         else:
@@ -7289,10 +8151,9 @@ class EgoEstimator:
                         feature['source'] = 'grasp_relative_plus_encoders'
                         feature['grip'] = self.gripper_position(track.held_by,
                             (self_frame or {}).get('joints'), (self_frame or {}).get('odometry')).tolist()
+                        feature = _refit_held_feature(feature, np.asarray(ent.pose.value['p'], float), track.category)
                     if feature and track.held:
-                        centre = np.asarray(ent.pose.value['p'])
-                        ends = np.array([feature['tip'], feature['head']])
-                        ent.rigid.links[0].geometry['collision'][0]['size'] = (2*np.max(abs(ends-centre),axis=0)+2*feature['radiusM']).tolist()
+                        ent.rigid.links[0].geometry['collision'][0]['size'] = _held_tool_size(ent.pose.value, feature)
                     if feature:
                         ent.state_vars['toolFeature'] = Est(value=feature, src='observed' if
                             not track.held and feature.get('source') == 'rgbd_endpoint_width' else 'inferred')
@@ -7309,6 +8170,16 @@ class EgoEstimator:
                           if ent.id in (eid, f['body'])]
                 if frames:
                     ent.state_vars['releasedInterfaces'] = Est(value=frames, src='inferred')
+                if (track is not None and os.environ.get("STEWARD_UNGRASPABLE_GHOST_FIX") == "1"
+                        and self.grasp_misses(track.id) >= 2):
+                    # The planner does not keep room for it.
+                    ent.state_vars['graspMisses'] = Est(value=self.grasp_misses(track.id), src='observed')
+                if track is not None and track.category == "drawer" and track.front is not None:
+                    dbox = self.front(track)
+                    panel = float(np.asarray(track.front, float)[:2] @ np.array([math.cos(dbox.yaw), math.sin(dbox.yaw)]))
+                    ent.state_vars['drawerOpening'] = Est(value={'openingM': float(self.drawer_opening(track)),
+                                                                 'panelAlongM': panel, 'axisYaw': float(dbox.yaw)},
+                                                          src='observed')
             return SceneState(mode="ego", entities=entities, relations=relations, version=self.version, stamp=self.stamp,
                               self_id=SELF_ID)
 
@@ -7515,8 +8386,10 @@ class EgoEstimator:
             if assembly is not None and assembly['status'] != 'stationary_envelope_observed':
                 posture = {**posture, 'status': 'inconsistent',
                            'reason': 'stationary assembly reference unresolved; obtain fresh uncut body/union observations'}
+            tip_baked = False
             if assembly is not None and assembly['status'] == 'stationary_envelope_observed':
                 ref = assembly['reference']
+                tip_baked = bool(ref.get('tipBaked'))
                 at, yaw = ref['position'], ref['yaw']
                 size = assembly['collisionSize']
                 holes, hole_src, registration = ref['holes'], ref['holeSource'], ref['registration']
@@ -7550,7 +8423,8 @@ class EgoEstimator:
                 heading = track.yaw if yaw is None else yaw
                 orient = quat_from_yaw(heading)
                 # Tip enters the pose only after detections snap it — never from a place wristRoll claim.
-                if track.tip_roll_source == "observed" and abs(track.tip_roll) > 0.05:
+                if (track.tip_roll_source == "observed" and abs(track.tip_roll) > 0.05
+                        and not tip_baked):
                     orient = quat_mul(orient, quat_from_axis_angle([1.0, 0.0, 0.0], track.tip_roll))
             return Entity(
                 id=track.id,
@@ -7658,6 +8532,8 @@ HELD_FALLBACK_M = 0.1
 # When the planned pick id was dropped mid-approach, search this far for a same-role successor
 # near the live gripper (drawer contents often renumber; 0.10 m then finds nothing).
 HELD_FALLBACK_CONTENT_M = 0.35
+HELD_SNAP_M = 0.03  # STEWARD_HELD_SNAP_FIX: a same-category track this much nearer the pinch is the part
+HELD_SNAP_SIZE_M = 0.08  # STEWARD_HELD_SNAP_FIX: parts no larger than this sit in the pinch
 YAW_MOVED = 0.3  # a detected heading this far off a track's means the object was turned
 STACK_TOL = 0.005  # a region this little below another's top face still rests on it
 IDENTIFIED_SHARE = 0.6
@@ -7989,23 +8865,510 @@ def _printed_fragment(sheet: np.ndarray, points: np.ndarray) -> bool:
     return bool(np.all(np.abs(local) <= size[:2] / 2 + 0.008))
 
 
+def _hand_tool_apart(a: np.ndarray, b: np.ndarray) -> bool:
+    """Separate a tool from nearby parts when the oriented footprints have a 1 cm gap."""
+    rects = []
+    for span in (a, b):
+        centre, size, yaw = box_of(span)
+        if max(size[0], size[1]) > 0.26 or size[2] > 0.08:
+            return False
+        rects.append((np.asarray(centre[:2], float), np.asarray(size[:2], float) / 2.0, float(yaw)))
+    if max(float(np.max(r[1])) for r in rects) * 2.0 <= 0.12:
+        return False  # two small pieces: the small-hardware policy below decides
+    (ca, ha, ya), (cb, hb, yb) = rects
+    axes_a = (np.array([math.cos(ya), math.sin(ya)]), np.array([-math.sin(ya), math.cos(ya)]))
+    axes_b = (np.array([math.cos(yb), math.sin(yb)]), np.array([-math.sin(yb), math.cos(yb)]))
+    gap = -math.inf
+    for n in (*axes_a, *axes_b):
+        reach_a = ha[0] * abs(float(axes_a[0] @ n)) + ha[1] * abs(float(axes_a[1] @ n))
+        reach_b = hb[0] * abs(float(axes_b[0] @ n)) + hb[1] * abs(float(axes_b[1] @ n))
+        gap = max(gap, abs(float((cb - ca) @ n)) - reach_a - reach_b)
+    return gap > 0.01
+
+
+def _part_on_board(a: Track, b: Track) -> bool:
+    """Keep hardware separate from a larger board, including an uncertain flat board under a screw."""
+    board, part = (a, b) if a.footprint >= b.footprint else (b, a)
+    ratio = board.footprint / max(part.footprint, 0.01)
+    if _is_screw_board(board):
+        return ratio >= 1.4 or bool(part.label and part.label != "screw_board")
+    # A plate-like view can still have evidence for the board underneath a seated screw.
+    return (board.label is None and board.category_counts.get("screw_board", 0) > 0
+            and part.category == "toy_screw" and ratio >= 2.0
+            and float(board.size[2]) < 0.04 and float(part.size[2]) >= float(board.size[2]) + 0.02)
+
+
+def _is_screw_board(track: Track) -> bool:
+    """Assembly components can also have holes but require ordinary multi-view fusion."""
+    return track.category == "screw_board"
+
+
+def _swells_board(a: Track, b: Track) -> bool:
+    """Check whether a surface merge would exceed the expected board footprint."""
+    for body, other in ((a, b), (b, a)):
+        if not _is_screw_board(body) or body.voxels is None or other.voxels is None:
+            continue
+        proto = prototype(body.category)
+        if proto is None:
+            continue
+        _, grown, _ = box_of(np.vstack([_points(body.voxels), _points(other.voxels)]))
+        if max(float(grown[0]), float(grown[1])) > 1.25 * max(float(proto[0]), float(proto[1])) + 0.01:
+            return True
+    return False
+
+
+def _remember_rgbd_view(track: Track, m: dict, stamp: float) -> None:
+    """Opt-in, STEWARD_RGBD_SEAT_FIX=1: only the detection path kept a
+    track's raw view (``raw_det``), so with RGB-D perception the seat check of an insert never had a view
+    taken after the release (screw-board phase1: screw e:9 seen in hole_2 every frame, receipt "e:9 not seen
+    after the motion; seat unverified", and the skill re-picked the seated screw). Keep the measured box
+    centre of a whole view of a small part at rest, with tip 0 when it stands taller than wide (upright)
+    and 90 degrees when it lies."""
+    if track.held or track.carried or m["seg"].border or max(track.footprint, m["footprint"]) > 0.12:
+        return
+    size = np.asarray(m["size"], float)
+    upright = float(size[2]) >= 1.2 * float(max(size[0], size[1])) or _seated_screw_box(track, size)
+    track.raw_det = {"stamp": float(stamp), "pos": [float(v) for v in np.asarray(m["centre"], float)[:3]],
+                     "tip": 0.0 if upright else math.pi / 2, "source": "rgbd"}
+
+
+SEATED_TIP_MIN_H_M = 0.035  # STEWARD_SEATED_TIP_FIX: a toy screw box this tall stands (lying it is ~2.4 cm)
+SEATED_TIP_MAX_W_M = 0.06  # STEWARD_SEATED_TIP_FIX: and no wider than this (a lying screw is 6.6 cm long)
+
+
+def _seated_screw_box(track: Track, size: np.ndarray) -> bool:
+    """Whether a complete RGB-D box shows a screw standing, including a seated screw whose visible box
+    includes the boss ring."""
+    if os.environ.get("STEWARD_SEATED_TIP_FIX") != "1" or track.category != "toy_screw":
+        return False
+    return float(size[2]) >= SEATED_TIP_MIN_H_M and float(max(size[0], size[1])) <= SEATED_TIP_MAX_W_M
+
+
+def _confirm_rgbd_tip(track: Track, m: dict) -> None:
+    """Opt-in, STEWARD_RGBD_TIP_FIX=1: only a detection quaternion set
+    ``tip_roll_source = "observed"``, so with RGB-D perception a screw seated in a hole stayed
+    tipSource=unknown and drive_screw refused it (screw-board phase1: all four seated, drive refused for
+    e:1593). A box does not tell tip from head, but it tells upright from lying: two whole upright views
+    (at least 1.2 x taller than wide) of a toy screw at rest confirm the tip end it was believed to
+    have (tip-down unless it was taken head-down)."""
+    if (track.held or track.carried or track.category != "toy_screw" or m["seg"].border
+            or track.tip_roll_source == "observed"):
+        return
+    size = np.asarray(m["size"], float)
+    if float(size[2]) < 1.2 * float(max(size[0], size[1])) and not _seated_screw_box(track, size):
+        return
+    end = math.pi if abs(wrap_angle(float(track.tip_roll))) > math.pi / 2 else 0.0
+    if track.tip_pending is not None and abs(wrap_angle(track.tip_pending - end)) < 0.25:
+        track.tip_pending_n += 1
+    else:
+        track.tip_pending, track.tip_pending_n = end, 1
+    if track.tip_pending_n >= 2:
+        track.tip_roll, track.tip_roll_source = end, "observed"
+        track.tip_pending, track.tip_pending_n = None, 0
+
+
+def _holed_box_cut(track: Track, before: np.ndarray) -> bool:
+    """Detect a single view that cuts over 3 cm from an established, prototype-sized board."""
+    proto = prototype(track.category) if _is_screw_board(track) else None
+    if proto is None or track.observations < ESTABLISHED_VIEWS:
+        return False
+    long_p, short_p = max(float(proto[0]), float(proto[1])), min(float(proto[0]), float(proto[1]))
+    long_b, short_b = max(float(before[0]), float(before[1])), min(float(before[0]), float(before[1]))
+    if long_b < 0.9 * long_p or short_b < 0.9 * short_p:
+        return False
+    long_a, short_a = max(float(track.size[0]), float(track.size[1])), min(float(track.size[0]), float(track.size[1]))
+    return long_a < long_b - 0.03 or short_a < short_b - 0.03
+
+
+BOARD_LATCH_VIEWS = 10  # STEWARD_BOARD_LATCH_FIX: fused views read as a screw board after which the name holds
+
+
+def _board_view(track: Track) -> bool:
+    """Opt-in, STEWARD_BOARD_LATCH_FIX=1: whether this rebuild of an unnamed
+    track reads it as a screw board boxed like its prototype. Unnamed, the board's category is the shape
+    prior of each rebuild, a near tie of screw_board, plate and chair: in cobot-drive-screws phase1 the
+    board e:7 (78 views) was dropped at t=69.6 as "not a chair: it does not stand on the floor", and late
+    in another run the board was re-made five times (e:10, e:1317, e:1619, e:1738, e:2111), each new track
+    short of the views BOARD_BOX_FIX needs. After BOARD_LATCH_VIEWS such views the name is kept as a
+    label, so its holes, its id under the merges and its box stay."""
+    if track.label is not None or track.held or track.carried or track.perceived_category != "screw_board":
+        return False
+    proto = prototype("screw_board")
+    long_p, short_p = max(float(proto[0]), float(proto[1])), min(float(proto[0]), float(proto[1]))
+    long_t, short_t = max(float(track.size[0]), float(track.size[1])), min(float(track.size[0]), float(track.size[1]))
+    # A plate prior is square (0.24 m); the board is 1.4 x longer than wide.
+    return (0.85 * long_p <= long_t <= 1.2 * long_p and 0.85 * short_p <= short_t <= 1.2 * short_p
+            and long_t >= 1.2 * short_t and float(track.size[2]) < 0.05)
+
+
+def _board_jumped(track: Track, before_pos: np.ndarray) -> bool:
+    """Opt-in, STEWARD_BOARD_STEADY_FIX=1: whether one fuse moved a named
+    screw board more than 3 cm, or swelled it over 1.5 x its prototype height. Nothing moves the board
+    but a grasp (it is then held) or a release (release_at sets the pose, not a fuse): cobot-drive-screws
+    phase1 saw it shift 9 cm (hole fit [0.50,-0.018] -> [0.50,-0.105]) with nothing touching
+    it, read hole_0 and hole_1 as fallen and pulled screw-2 out re-inserting; elsewhere the parked driver
+    swelled its box to 0.19 m tall. The box before the fuse is kept."""
+    proto = prototype("screw_board")
+    return (float(np.hypot(*(track.pos[:2] - before_pos[:2]))) > 0.03
+            or float(track.size[2]) > 1.5 * float(proto[2]))
+
+
+def _half_turn(a: float) -> float:
+    """Wrap a box heading to [-pi/2, pi/2); a half turn gives the same box."""
+    return (float(a) + math.pi / 2) % math.pi - math.pi / 2
+
+
+def _long_yaw(track: Track) -> float:
+    """Heading of the box's long side."""
+    return _half_turn(float(track.yaw) + (0.0 if float(track.size[0]) >= float(track.size[1]) else math.pi / 2))
+
+
+def _relocatable_board(track: Track, dims: tuple[float, float]) -> bool:
+    """Whether the track is an established, unheld, board-sized screw board."""
+    if track.held or track.carried or track.pinned or track.observations < BOARD_LATCH_VIEWS:
+        return False
+    if not (track.label == "screw_board" or (track.label is None and track.category == "screw_board")):
+        return False
+    return 0.8 * dims[0] <= track.footprint <= 1.3 * dims[0] and float(track.size[2]) < 0.08
+
+
+def _board_view_fit(m: dict, dims: tuple[float, float]) -> tuple | None:
+    """Centre, long-side heading, top height and points of a whole-board region, or None for an incomplete
+    view."""
+    seg = m["seg"]
+    if seg.border or seg.invalid_frac > 0.1 or len(seg.points) < 60:
+        return None
+    if not (0.85 * dims[0] <= float(m["footprint"]) <= 0.6) or float(m["size"][2]) > 0.16:
+        return None
+    pts = np.asarray(seg.points, float)
+    fit = _board_prior_fit(pts, dims, float(m["yaw"]), min_share=0.7)
+    if fit is None:
+        return None
+    centre, yaw = fit
+    c, s = math.cos(yaw), math.sin(yaw)
+    d = pts[:, :2] - centre
+    u, v = d @ np.array([c, s]), d @ np.array([-s, c])
+    base = float(np.quantile(pts[:, 2], 0.02))
+    # The board top stands 1.8 cm over the table: only raised points (not the table strip a mask ran over,
+    # nor a screw or hand standing higher) show how much of the board was seen.
+    inside = ((np.abs(u) <= dims[0] / 2 + 0.005) & (np.abs(v) <= dims[1] / 2 + 0.005)
+              & (pts[:, 2] >= base + 0.008) & (pts[:, 2] <= base + 0.035))
+    if int(inside.sum()) < 40:
+        return None
+    ui, vi = u[inside], v[inside]
+    if (float(np.quantile(ui, 0.99) - np.quantile(ui, 0.01)) < 0.85 * dims[0]
+            or float(np.quantile(vi, 0.99) - np.quantile(vi, 0.01)) < 0.85 * dims[1]):
+        return None
+    cells = {(int((a + dims[0] / 2) // 0.03), int((b + dims[1] / 2) // 0.03)) for a, b in zip(ui, vi)}
+    if len(cells) < 0.6 * math.ceil(dims[0] / 0.03) * math.ceil(dims[1] / 0.03):
+        return None
+    top = float(np.median(pts[inside, 2]))
+    return np.asarray(centre, float), _half_turn(yaw), top, pts[inside]
+
+
+def _vote_median(row: list) -> tuple[np.ndarray, float]:
+    """Median centre and heading of the relocation votes."""
+    centre = np.median(np.stack([r[1] for r in row]), axis=0)
+    ref = row[0][2]
+    return centre, _half_turn(ref + float(np.median([_half_turn(r[2] - ref) for r in row])))
+
+HELD_FEATURE_GAP_M = 0.04  # a held tool's grasp-frame shaft whose middle lies this far off the held pose is stale
+
+
+def _measured_screw_feature(track: Track, feature: dict | None) -> dict | None:
+    """Extend catalogue endpoints for a longer observed screw, preserving measured endpoints."""
+    if not feature or track.category != "toy_screw" or feature.get("source") != "catalogue_pose_estimate":
+        return feature
+    # A wide, flat view can include the mounting boss. Only a distinct long axis
+    # supports replacing the catalogue length.
+    _, width, measured = sorted(float(d) for d in track.size)
+    if not max(width, feature["lengthM"]) + 0.01 < measured < 0.15:
+        return feature
+    half = np.asarray(feature["axis"], float) * (measured / 2)
+    return {**feature, "tip": (track.pos - half).tolist(), "head": (track.pos + half).tolist(),
+            "lengthM": measured, "warnings": [*feature.get("warnings", []),
+                                             dict(reason="measured_length_at_grasp", lengthM=round(measured, 4))]}
+
+
+def _held_tool_size(pose: dict, feature: dict) -> list[float]:
+    """Size the collision box in the heading frame used for the tool footprint."""
+    rel = np.asarray([feature["tip"], feature["head"]], float) - pose["p"]
+    yaw = yaw_from_quat(pose["q"])
+    c, s = math.cos(yaw), math.sin(yaw)
+    rel[:, :2] = rel[:, :2] @ np.array([[c, -s], [s, c]])
+    return (2 * (np.max(np.abs(rel), axis=0) + feature["radiusM"])).tolist()
+
+
+def _refit_held_feature(feature: dict, centre: np.ndarray, category: str) -> dict:
+    """Re-centre a displaced or implausibly long driver shaft on the held pose before carrying it in the
+    gripper frame."""
+    if category != 'electric_screwdriver':
+        return feature  # a held screw keeps the length measured at the grasp
+    tip, head = np.asarray(feature['tip'], float), np.asarray(feature['head'], float)
+    length = float(np.linalg.norm(head - tip))
+    proto = prototype(category)
+    longest = float(max(proto)) if proto is not None else None
+    gap = float(np.linalg.norm((tip + head) / 2 - centre))
+    if gap <= HELD_FEATURE_GAP_M and (longest is None or length <= 1.5 * longest):
+        return feature
+    axis = (head - tip) / length if length > 1e-6 else np.asarray(feature.get('axis') or [1.0, 0.0, 0.0], float)
+    if longest is not None:
+        length = min(length, 1.3 * longest) if length > 1e-6 else longest
+    out = {**feature, 'tip': (centre - axis * length / 2).tolist(), 'head': (centre + axis * length / 2).tolist(),
+           'lengthM': length, 'source': 'grasp_relative_recentred_on_held_pose',
+           'warnings': [*feature.get('warnings', []), dict(reason='held_feature_recentred', gapM=round(gap, 4))]}
+    if longest is not None and proto is not None:
+        out['radiusM'] = min(float(feature.get('radiusM') or 0.0), float(sorted(proto)[1]) / 2 + 0.01)
+    return out
+
+
+def _boss_sized(t: Track) -> bool:
+    """Opt-in, STEWARD_BOSS_REGISTER_FIX=1: a track that may be a hole
+    boss of a board made from its bosses (:meth:`EgoEstimator._board_from_bosses`): 3-9 cm across, at
+    most 3.5 cm tall, not held, unnamed or named toy_screw. A seated screw reads about 4 cm tall."""
+    if t.held or t.carried or t.label not in (None, "toy_screw") or t.category == "screw_board":
+        return False
+    across = max(float(t.size[0]), float(t.size[1]))
+    return 0.03 <= across <= 0.09 and float(t.size[2]) <= 0.035
+
+
+HELD_SCREW_REGION_M = 0.15  # STEWARD_SAM_BOARD_PRIOR_FIX: a held toy screw's own region is at most this across
+
+
+def _held_screw_region_too_big(held: Track, footprint: float) -> bool:
+    """Whether the region is too wide to be a view of the held screw."""
+    if os.environ.get("STEWARD_SAM_BOARD_PRIOR_FIX") != "1":
+        return False
+    if held.category != "toy_screw" and held.label != "toy_screw":
+        return False
+    return float(footprint) > HELD_SCREW_REGION_M
+
+
+LOST_INTO_M = 0.25  # STEWARD_LOST_GRASP_FIX: the track a lost target was merged into, this near the pinch
+REST_GAP_M = 0.015  # STEWARD_RELEASE_REST_FIX: a small part let go with more air than this under it falls
+REST_SMALL_M = 0.08  # ... parts no larger than this
+REST_SUPPORT_M = 0.4  # ... onto furniture at least this long
+
+
+def _rest_on_support(est, track) -> float | None:
+    """Resting centre height for a small part released above an observed support, or None when there is no
+    suitable support."""
+    if float(np.max(track.size)) > REST_SMALL_M:
+        return None
+    half = float(np.min(track.size)) / 2
+    bottom = float(track.pos[2]) - half
+    best = None
+    for other in est.tracks.values():
+        if other is track or getattr(other, "held", False):
+            continue
+        board = other.category == "screw_board"
+        if not board and float(max(other.size[0], other.size[1])) < REST_SUPPORT_M:
+            continue
+        dx, dy = float(track.pos[0] - other.pos[0]), float(track.pos[1] - other.pos[1])
+        c, s = math.cos(-float(other.yaw)), math.sin(-float(other.yaw))
+        pad = 0.02 if board else 0.0
+        if abs(c * dx - s * dy) > float(other.size[0]) / 2 + pad or abs(s * dx + c * dy) > float(other.size[1]) / 2 + pad:
+            continue
+        if board:
+            return None
+        top = float(other.pos[2]) + float(other.size[2]) / 2
+        if top <= bottom + 1e-9 and (best is None or top > best):
+            best = top
+    if best is None or bottom - best <= REST_GAP_M:
+        return None
+    return best + half
+
+
+def _merged_load(est, track_id: str, grip: np.ndarray) -> str | None:
+    """Follow the picked track's merge history to a live object near the pinch point."""
+    current = track_id
+    for _ in range(6):
+        record = next((r for r in reversed(est.dropped) if r.get("id") == current), None)
+        if record is None or not record.get("into"):
+            return None
+        current = record["into"]
+        heir = est.tracks.get(current)
+        if heir is not None:
+            if getattr(heir, "held", False):
+                return None
+            far = float(np.linalg.norm(np.asarray(heir.pos, float) - np.asarray(grip, float)))
+            return current if far <= LOST_INTO_M else None
+    return None
+
+
+def _revive_dropped_screw(est, track_id: str, grip: np.ndarray) -> Track | None:
+    """Recover a dropped toy screw near the pinch when the arm occluded it on approach."""
+    record = next((r for r in reversed(est.dropped) if r.get("id") == track_id), None)
+    if record is None or record.get("category") != "toy_screw":
+        return None
+    pos = np.asarray(record["position"], float)
+    if float(np.linalg.norm(pos - np.asarray(grip, float))) > HELD_FALLBACK_M:
+        return None
+    n = max(int(record.get("observations") or 1), 1)
+    return Track(id=track_id, category_counts={"toy_screw": float(min(n, 20))}, pos=pos.copy(),
+                 var=np.full(3, 0.01**2), yaw=0.0, yaw_var=0.5**2, size=np.asarray(record["size"], float),
+                 observations=n, first_seen=float(est.stamp), last_seen=float(est.stamp), existence=1.0,
+                 label="toy_screw")
+
+
+def _standing_screw_feature(track: Track, feature: dict, stamp: float) -> dict:
+    """Orient the tool endpoints vertically for a screw grasped standing, even when its SAM box includes
+    part of the board."""
+    tall = float(track.size[2])
+    axis = np.asarray(feature.get("axis") or [0.0, 0.0, 1.0], float)
+    lying = track.tip_roll_source == "observed" and abs(wrap_angle(float(track.tip_roll))) > 0.6
+    if tall < 0.05 or lying or abs(float(axis[2])) >= 0.7:
+        return feature
+    length = min(max(tall, 0.05), 0.09)
+    up = np.array([0.0, 0.0, 1.0])
+    centre = np.asarray(track.pos, float)
+    return {**feature, "axis": up.tolist(), "tip": (centre - up * length / 2).tolist(),
+            "head": (centre + up * length / 2).tolist(), "lengthM": length,
+            "warnings": [*feature.get("warnings", []), dict(reason="measured_length_at_grasp", lengthM=round(length, 4)),
+                         dict(reason="standing_screw_axis", fromAxis=[round(float(v), 3) for v in axis])]}
+
+
+def _board_prior_fit(points: np.ndarray, dims: tuple[float, float], yaw0: float,
+                     min_share: float = 0.55) -> tuple[np.ndarray, float] | None:
+    """Fit the catalogue rectangle to raised board points. Return its centre and long-axis yaw only if
+    enough points fall inside."""
+    pts = np.asarray(points, float)
+    if len(pts) < 30:
+        return None
+    base = float(np.quantile(pts[:, 2], 0.02))
+    # The board top stands 1.8 cm over the table: a screw or a hand merged into the cloud stands higher,
+    # and every 1 cm column that rises above the board belongs to it, its foot included.
+    cell = np.floor(pts[:, :2] / VOXEL).astype(np.int64)
+    key = cell[:, 0] * 1_000_003 + cell[:, 1]
+    order = np.argsort(key)
+    uniq, start = np.unique(key[order], return_index=True)
+    col_top = np.maximum.reduceat(pts[order, 2], start)
+    tall = set(uniq[col_top > base + 0.035].tolist())
+    low = np.fromiter((k not in tall for k in key), bool, len(key))
+    raised = pts[(pts[:, 2] >= base + 0.008) & low]
+    xy = (raised if len(raised) >= max(30, 0.25 * len(pts)) else pts)[:, :2]
+    mean = xy.mean(axis=0)
+    rel = xy - mean
+    ev, evec = np.linalg.eigh(np.cov(rel.T))
+    pca = math.atan2(float(evec[1, 1]), float(evec[0, 1]))
+    lx, ly = float(dims[0]), float(dims[1])
+    nx, ny = int(round(lx / VOXEL)), int(round(ly / VOXEL))
+
+    def best_at(yaw: float) -> tuple[int, np.ndarray]:
+        c, s = math.cos(yaw), math.sin(yaw)
+        u, v = rel @ np.array([c, s]), rel @ np.array([-s, c])
+        iu, iv = np.floor(u / VOXEL).astype(int), np.floor(v / VOXEL).astype(int)
+        iu0, iv0 = iu.min(), iv.min()
+        grid = np.zeros((iu.max() - iu0 + 1 + nx, iv.max() - iv0 + 1 + ny), int)
+        np.add.at(grid, (iu - iu0, iv - iv0), 1)
+        cs = np.pad(grid.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        win = cs[nx:, ny:] - cs[:-nx, ny:] - cs[nx:, :-ny] + cs[:-nx, :-ny]
+        n = int(win.max())
+        hits = np.argwhere(win == n)
+        # Among equal windows the middle one: a strip of the merged table on one side ties along it.
+        i, j = hits.mean(axis=0)
+        cu, cv = (iu0 + i) * VOXEL + lx / 2, (iv0 + j) * VOXEL + ly / 2
+        return n, mean + cu * np.array([c, s]) + cv * np.array([-s, c])
+
+    yaws = [math.radians(a) for a in range(0, 180, 2)] + [pca, yaw0, yaw0 + math.pi / 2]
+    scored = [(best_at(y), y) for y in yaws]
+    (n, centre), yaw = max(scored, key=lambda r: r[0][0])
+    for y in [yaw + math.radians(float(k)) for k in np.arange(-2.0, 2.01, 0.5)]:
+        n2, c2 = best_at(y)
+        if n2 > n:
+            n, centre, yaw = n2, c2, y
+    if n < min_share * len(xy):
+        return None
+    # The grid places the window to a centimetre: the raised points inside it are the board's top,
+    # spread evenly over it, so their centroid is the board's centre.
+    c, s = math.cos(yaw), math.sin(yaw)
+    for _ in range(2):
+        d = xy - centre
+        inside = (np.abs(d @ np.array([c, s])) <= lx / 2 + 0.005) & (np.abs(d @ np.array([-s, c])) <= ly / 2 + 0.005)
+        if int(inside.sum()) < 30:
+            break
+        # Midway between the edges the board's own points reach along each side (a mean leans to
+        # where the rotated voxel grid happens to hold more cells).
+        du, dv = d[inside] @ np.array([c, s]), d[inside] @ np.array([-s, c])
+        mu = (float(np.quantile(du, 0.01)) + float(np.quantile(du, 0.99))) / 2
+        mv = (float(np.quantile(dv, 0.01)) + float(np.quantile(dv, 0.99))) / 2
+        centre = centre + mu * np.array([c, s]) + mv * np.array([-s, c])
+    return np.asarray(centre, float), (yaw + math.pi / 2) % math.pi - math.pi / 2
+
+
+def _boss_fit(centre: np.ndarray, yaw: float, layout: np.ndarray, seen: list) -> tuple | None:
+    """Opt-in, STEWARD_BOSS_REGISTER_FIX=1: a 2-D rigid fit of the board's
+    catalogue hole layout to the observed boss centres, starting from the box (its yaw and the quarter
+    turn, since a box mixes up its sides). Returns (centre, yaw, indices of the matched bosses), or None
+    with fewer than three bosses within 4 cm of a hole or an RMS over 8 mm."""
+    if len(seen) < 3:
+        return None
+    seen = np.asarray(seen, float)
+    best = None
+    for yaw0 in (yaw, yaw + math.pi / 2):
+        rot = np.array([[math.cos(yaw0), -math.sin(yaw0)], [math.sin(yaw0), math.cos(yaw0)]])
+        holes = centre + layout @ rot.T
+        pairs, used = [], set()
+        for i, p in enumerate(seen):
+            d = np.hypot(*(holes - p).T)
+            j = int(np.argmin(d))
+            if d[j] <= 0.04 and j not in used:
+                pairs.append((i, j))
+                used.add(j)
+        if len(pairs) < 3:
+            continue
+        src = layout[[j for _, j in pairs]]
+        dst = seen[[i for i, _ in pairs]]
+        sc, dc = src.mean(0), dst.mean(0)
+        a, b = src - sc, dst - dc
+        theta = math.atan2(float(np.sum(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])), float(np.sum(a * b)))
+        r = np.array([[math.cos(theta), -math.sin(theta)], [math.sin(theta), math.cos(theta)]])
+        t = dc - r @ sc
+        rms = float(np.sqrt(np.mean(np.sum((src @ r.T + t - dst) ** 2, axis=1))))
+        if rms <= 0.008 and (best is None or rms < best[0]):
+            best = (rms, t, wrap_angle(theta), [i for i, _ in pairs])
+    if best is None:
+        return None
+    return best[1], best[2], best[3]
+
+
+def _kept_board(track: Track) -> bool:
+    """Opt-in, STEWARD_BOARD_KEEP_ID_FIX=1: whether a dropped track was an
+    established screw board whose id the skills hold: named screw_board and fused at least
+    BOARD_LATCH_VIEWS times, not in hand."""
+    return (track.label == "screw_board" and track.observations >= BOARD_LATCH_VIEWS
+            and not track.held and not track.carried)
+
+
 def _small_observations_apart(a: np.ndarray | None, b: np.ndarray | None) -> bool:
     """Disjoint measured boxes of small hardware must survive proximity-based fusion.
 
-    Use full-resolution observation corners, before prior completion or voxel rounding.
-    A two-centimetre gap allowance accommodates small viewpoint/depth errors; larger
-    objects retain the existing fragment-merging policy. Missing geometry is not evidence
-    of separation. This also gates association, so a track cannot walk onto its neighbour.
+    Compare small parts by gap and centre distance. Longer hand tools require an oriented
+    footprint check. Missing geometry alone cannot distinguish objects.
     """
     if a is None or b is None:
         return False
     alo, ahi = a.min(0), a.max(0)
     blo, bhi = b.min(0), b.max(0)
-    for extent in (ahi - alo, bhi - blo):
-        if max(extent[:2]) > 0.12 or extent[2] > 0.08:
-            return False
+    da, db = ahi - alo, bhi - blo
+    if max(da[2], db[2]) > 0.08:
+        return False
+    # Only fit oriented boxes if a span could contain a 12–26 cm hand tool.
+    if max(da[0], da[1], db[0], db[1]) > 0.26 * math.sqrt(2):
+        return False
+    # Two opposite corners describe bounds but cannot establish a shaft heading.
+    if (min(len(a), len(b)) >= 4 and max(da[:2] @ da[:2], db[:2] @ db[:2]) > 0.12 ** 2
+            and _hand_tool_apart(a, b)):
+        return True
+    if max(da[0], da[1], db[0], db[1]) > 0.12:
+        return False
     gap = np.maximum(alo[:2] - bhi[:2], blo[:2] - ahi[:2])
-    return bool(np.any(gap > 0.02))
+    if np.any(gap > 0.02):
+        return True
+    # A row of small screws can have gaps below the 2 cm allowance.
+    reach = max(0.03, 0.6 * max(da[0], da[1], db[0], db[1]))
+    delta = (alo[:2] + ahi[:2] - blo[:2] - bhi[:2]) / 2
+    return bool(delta @ delta > reach * reach)
 
 
 def _voxelize(points: np.ndarray) -> np.ndarray:
@@ -8014,6 +9377,10 @@ def _voxelize(points: np.ndarray) -> np.ndarray:
 
 def _points(voxels: np.ndarray) -> np.ndarray:
     return (voxels.astype(np.float64) + 0.5) * VOXEL
+
+
+# Categories that can contain a drawer.
+DRAWER_HOSTS = ("cabinet", "sideboard", "counter")
 
 
 def _box2d(track: Track) -> Box2D:
@@ -8399,6 +9766,20 @@ def _footprint_inside(track: Track, m: dict, margin: float) -> bool:
     hx, hy = m["size"][0] / 2, m["size"][1] / 2
     return all(_inside(track, np.array([m["centre"][0] + c * dx - s * dy, m["centre"][1] + s * dx + c * dy]), margin)
                for dx in (-hx, hx) for dy in (-hy, hy))
+
+
+def _plate_edge_margin(track: Track) -> float:
+    """Opt-in, STEWARD_PLATE_EDGE_FIX=1: how far a piece's centre may
+    lie past its support's measured edge: half its short side (at most 12 cm, at least the tableware
+    default). A table box measured from depth can end well short of the real edge (17 cm on the
+    cobot kitchen table), and a plate or bowl standing near that edge was dropped as past it."""
+    return float(min(0.12, max(TABLEWARE_EDGE_M, 0.5 * min(track.size[0], track.size[1]))))
+
+
+def _on_plate(track: Track, other: Track) -> bool:
+    """Opt-in, STEWARD_PLATE_EDGE_FIX=1: ``track`` stands on the plate ``other``."""
+    return (other.id != track.id and other.category == "plate" and not other.held
+            and _inside(other, track.pos, 0.02) and abs(track.bottom() - other.top()) <= 0.03)
 
 
 def _inside(track: Track, point: np.ndarray, margin: float) -> bool:

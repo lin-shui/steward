@@ -1,0 +1,43 @@
+{
+  "approval": {
+    "approve": true
+  },
+  "approval_sha256": "3445d0b695ae1f3025c307e4ab82b60a5ad9002b3d7e9a2a6da6cf9075884c92",
+  "baseline_sha256": {
+    "universal_runtime.py": "0c85d845ebb61c42c54879703a89c64bba32c3cf074fb2c159b0c0e476bc2a4d",
+    "vlm_grounder.py": "f8bfd6b56200606c6a8c48b8d50bffa9bcfc2a66c2fdbaa0f5ecd2579352f7f5"
+  },
+  "candidate_sha256": {
+    "universal_runtime.py": "38db5643e94a65f79ed719c4cd1c0b3e9bbbb46e1f173ea95f5d4963dad2b53a",
+    "vlm_grounder.py": "3e8138f7d08c269f9bc7f0b56b2f7114afdbef9ea2d074f2874679f48acd2213"
+  },
+  "checks": {
+    "failed": 0,
+    "inconclusive": 16,
+    "passed": 23
+  },
+  "controller_sha256": "4a35c4fb2ad9078aa0456fa00118c6964e3bfa7ed664b8c38ab98bc6598e6be7",
+  "decision_sha256": "40598128b5a1216d761f224f77b662f92d115173552d642fece191b95d677163",
+  "diff_sha256": "b94005172243afea19838035f5f9efc4a90fb920dd16d2bfeb115fbb7b31109f",
+  "held": {
+    "r1-hold": [
+      5,
+      5
+    ],
+    "r1-hold-base": [
+      3,
+      5
+    ]
+  },
+  "prior": "945c6558dfa6ac6b5b9fe20a7eee04c07ab6e0f5",
+  "review_inputs_sha256": "3959217519f003c34fb51bb1ef963e10dc994bbf3eee2fb4cde6980843dafdc6",
+  "review_order": [
+    "2026-12-15T09:09:02+08:00",
+    "2026-12-15T10:08:57+08:00",
+    "2026-12-15T10:15:38+08:00",
+    "2026-12-15T10:15:38+08:00",
+    "2026-12-15T10:15:38+08:00"
+  ],
+  "revision": "fbbd346b07a0335fded90ec945fc54fb5324f605",
+  "shared_old": "41c5683b4260ad6b46636141f711122f398ccabb"
+}

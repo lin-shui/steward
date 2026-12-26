@@ -479,3 +479,31 @@ def test_drive_screw_runtime_requires_observed_upright_tip():
     est.tracks["e:screw"].tip_roll = 0.0
     ok = EgoRuntime.predict(rt, "drive_screw", {"target": "e:screw"})
     assert ok["feasible"], ok["issues"]
+
+
+def test_insert_release_rises_straight_up_clear_of_the_screw_before_drawing_back():
+    """STEWARD_INSERT_LIFT_CLEAR_FIX: the rise after an insert release is straight up, by up to 12 cm,
+    and keeps the highest height the arm reaches when the full rise is out of reach."""
+    from steward.ego.skills import Job, OutOfReach, SkillExecutor
+
+    joints = {"lift": 0.82, "reach": 0.4}
+    moves = []
+
+    class FakeExec(SkillExecutor):
+        def _ramp_joint(self, name, target, seconds):  # noqa: ANN001
+            moves.append((name, round(target, 3)))
+            if target > 0.92:
+                joints[name] = 0.92
+                raise OutOfReach("ridge")
+            joints[name] = target
+
+        def _wait(self, seconds):  # noqa: ANN001
+            pass
+
+    ex = FakeExec(lambda _c: None, lambda: {"joints": dict(joints), "stamp": 0.0}, lambda *_a, **_k: None)
+    job = Job(id="j", skill="insert_screw_into_hole", receipt="r")
+    rose = ex._rise_clear_of_insert(job)
+    assert all(name == "lift" for name, _ in moves)  # no reach or wrist motion in the rise
+    assert moves[0] == ("lift", 0.94)
+    assert abs(rose - 0.10) < 1e-6 and joints["reach"] == 0.4
+    assert "[INSERT_LIFT_CLEAR]" in job.log[-1]

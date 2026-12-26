@@ -115,6 +115,8 @@ class PiperArmConfig:
     working_lift: float = 0.85
     working_reach: float = 0.40
     deploy_joints: tuple[float, ...] = WORKING_JOINTS  # working seed, distinct from the zero-joint home
+    # At a table-height rim the full pitch clears the frame only past about 0.48 m.
+    rim_grasp_min_reach: float = 0.52
 
 
 class PiperArm(Arm):

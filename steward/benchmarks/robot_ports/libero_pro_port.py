@@ -23,6 +23,7 @@ import argparse
 import importlib
 import json
 import os
+from pathlib import Path
 import sys
 
 import numpy as np
@@ -49,7 +50,14 @@ class LiberoProPort(lb.LiberoPort):
         import mujoco
         import torch
         from libero.libero import benchmark, get_libero_path
-        from libero.libero.envs import OffScreenRenderEnv
+        # The stock suite registrar supplies task order, but its simulator lacks the PRO objects.
+        package = Path(get_libero_path("benchmark_root"))
+        separate_pro = package.parts[-2:] == ("liberopro", "liberopro")
+        if separate_pro:
+            sys.path.insert(0, str(package.parents[1]))
+            from liberopro.liberopro.envs import OffScreenRenderEnv
+        else:
+            from libero.libero.envs import OffScreenRenderEnv
 
         self.out, self.frame_dt, self.max_steps = out, frame_dt, max_steps
         os.makedirs(out, exist_ok=True)
@@ -81,6 +89,8 @@ class LiberoProPort(lb.LiberoPort):
             self.obs = self.env.set_init_state(states[init])
             state0 = np.asarray(states[init])
         else:
+            if separate_pro:
+                raise FileNotFoundError(f"missing LIBERO-PRO initial states at {init_path}")
             if init != 0:
                 raise FileNotFoundError(f"no init-state archive at {init_path} (only --init 0 available)")
             state0 = np.asarray(self.env.get_sim_state())

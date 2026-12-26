@@ -1,0 +1,8 @@
+Built from a local DISCOVERSE download (MJCF + meshes + SuperSplat PLYs).
+
+Normalise with the open-objects ``build_library.py`` pipeline into
+``discoverse/objects/<id>/{object.xml,assets/,gaussians.ply?,metadata.json}``.
+The ``objects/`` tree is gitignored; restore it locally before ``import.sh``.
+
+Upstream: https://github.com/discoverse-dev/DISCOVERSE  (MIT)
+3DGS snapshot: https://huggingface.co/tatp/DISCOVERSE-models

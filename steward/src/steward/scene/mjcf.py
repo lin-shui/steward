@@ -37,6 +37,7 @@ import numpy as np
 if TYPE_CHECKING:
     import mujoco
 
+from steward.assets.open_meshes import fitted_plate, read_mesh
 from steward.math3d import quat_from_matrix, quat_mul, yaw_from_quat
 from steward.scene.finish import finish_kind, finish_png
 from steward.scene.fasteners import active_welds, features, records, weld_pairs
@@ -58,6 +59,9 @@ class EntityNames:
     actuator_joints: dict[str, str] = field(default_factory=dict)
     cameras: dict[str, str] = field(default_factory=dict)
     collision_geoms: list[str] = field(default_factory=list)
+    root_body: str | None = None
+    ignored_extent_geoms: set[str] = field(default_factory=set)
+    collision_colours: dict[str, list[float]] = field(default_factory=dict)
 
 
 @dataclass
@@ -70,6 +74,10 @@ class MjcfBuild:
     shadows: bool = False
     """Whether the renderer should cast the key light. Flat appearance leaves this off."""
     fastener_welds: dict[tuple[str, str], str] = field(default_factory=dict)
+
+    initial_qvel: dict[str, list[float]] = field(default_factory=dict)
+    initial_ctrl: dict[str, float] = field(default_factory=dict)
+    initial_warmstart: dict[str, list[float]] = field(default_factory=dict)
 
     def compile(self) -> mujoco.MjModel:
         import mujoco
@@ -102,7 +110,14 @@ class MjcfBuild:
                 if model.actuator_biastype[aid] == mujoco.mjtBias.mjBIAS_AFFINE:
                     jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, names.actuator_joints[key])
                     data.ctrl[aid] = data.qpos[model.jnt_qposadr[jid]]
+        for name, values in self.initial_qvel.items():
+            data.joint(name).qvel[:] = values
+        for name, value in self.initial_ctrl.items():
+            data.actuator(name).ctrl[0] = value
         mujoco.mj_forward(model, data)
+        for name, values in self.initial_warmstart.items():
+            adr = int(model.joint(name).dofadr[0])
+            data.qacc_warmstart[adr:adr + len(values)] = values
 
 
 def camera_xyaxes(pos: list[float], target: list[float]) -> str:
@@ -229,7 +244,7 @@ class _Textures:
         key = (ref, None if scale is None else tuple(float(s) for s in scale))
         if key not in self.meshes:
             path = Path(ref)
-            content = path.read_bytes()
+            content = read_mesh(path)
             digest = hashlib.sha256(content).hexdigest() if scale is None else hashlib.sha256(
                 content + repr(key[1]).encode()).hexdigest()
             name = "mesh-" + digest + "-" + path.suffix.lstrip(".")
@@ -432,10 +447,7 @@ def _emit_link(body: ET.Element, ent: Entity, link_id: str, names: EntityNames, 
     link = ent.rigid.link(link_id)
     material = link.material.value if link.material else {}
     collision = link.geometry.get("collision", [])
-    # Open-license meshes are the textured picture. Flat keeps the primitives, so the default
-    # frame and the ideal-detection bounds stay on the collision shapes.
-    # Open scans are marked ``when="textured"`` so flat mode keeps fitted primitives (and ideal
-    # OBBs). Imported MJCF meshes have no ``when`` and stay visible in both appearances.
+    # Imported MJCF meshes have no ``when`` and stay visible in both appearances.
     raw_visual = [g for g in link.geometry.get("visual", []) if g.get("when") in (None, appearance)]
     if appearance == "textured":
         meshes = [g for g in raw_visual if g.get("kind") == "mesh"]
@@ -477,14 +489,22 @@ def _emit_link(body: ET.Element, ent: Entity, link_id: str, names: EntityNames, 
         elif "density" in material:
             attrs["density"] = f"{material['density']}"
         if "rgba" not in attrs:
+            if "rgba" in g and "texture" not in g:
+                # An RGB finish uses a neutral material tint. Ideal detections need the original colour.
+                names.collision_colours[attrs["name"]] = g["rgba"]
             attrs["rgba"] = "0.6 0.6 0.6 1" if visual else "0.7 0.7 0.7 1"
         if visual or covered:
             attrs["group"] = "3"
         ET.SubElement(body, "geom", **attrs)
         names.collision_geoms.append(attrs["name"])
     for k, g in enumerate(visual):
+        if link.name == "plate" and g["kind"] == "mesh" and len(collision) == 1 and collision[0].get("shape") == "cylinder":
+            g = fitted_plate(g, collision[0]["size"][1])
         attrs = _geom_attrs(g, textures, appearance)
         attrs.update(name=f"{body_name}::v{k}", contype="0", conaffinity="0", group="1", density="0")
+        if collision and g.get("when") == "textured":
+            # Fitted scans can protrude beyond the physical contact and task measurement surface.
+            names.ignored_extent_geoms.add(attrs["name"])
         ET.SubElement(body, "geom", **attrs)
     if _assembly_enabled():
         if finger_visual_enabled() and _is_fixed_jaw_gripper(ent, link_id):

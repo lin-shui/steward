@@ -8,8 +8,8 @@
 |---|---|---|---|---|---|
 | CALVIN（env D） | `calvin_port.py` | `calvin-panda` | `--jobs jobs.json --job <task>__r<k>`（`task_D_D` 验证集初始状态） | `static` 200x200 | 绝对 TCP 位姿 + 夹爪（`robot.apply_action`），官方单步限幅 |
 | LIBERO | `libero_port.py` | `libero-mounted-panda`（`libero_object` 用 `libero-mounted-panda-floor`） | `--suite --task-id --init`（官方初始状态） | `agentview`、`robot0_eye_in_hand` 128x128 | `OSC_POSE` 增量 + 夹爪 |
-| LIBERO-Plus | `libero_plus_port.py` | `libero-mounted-panda`（地面场地用 `libero-mounted-panda-floor`） | `--suite --task-id --init`（官方扰动任务与初始状态） | `agentview`、`robot0_eye_in_hand` 128x128 | `OSC_POSE` 增量 + 夹爪 |
-| LIBERO-PRO | `libero_pro_port.py` | `libero-mounted-panda`（地面场地用 `libero-mounted-panda-floor`） | `--suite --task-id --init`（`*_lan`、`*_object`、`*_swap`、`*_task`、`libero_pro`） | `agentview`、`robot0_eye_in_hand` 128x128 | `OSC_POSE` 增量 + 夹爪 |
+| LIBERO-Plus | `libero_plus_port.py` | `libero-mounted-panda`（地面、客厅和书房使用各自的相机安装位置） | `--suite --task-id --init`（官方扰动任务与初始状态） | `agentview`、`robot0_eye_in_hand` 128x128 | `OSC_POSE` 增量 + 夹爪 |
+| LIBERO-PRO | `libero_pro_port.py` | `libero-mounted-panda`（地面、客厅和书房使用各自的相机安装位置） | `--suite --task-id --init`（`*_lan`、`*_object`、`*_swap`、`*_task`、`libero_pro`） | `agentview`、`robot0_eye_in_hand` 128x128 | `OSC_POSE` 增量 + 夹爪 |
 | VLABench | `vlabench_port.py` | `vlabench-franka` | `--track --task --episode`（评测 track JSON） | `forward`、`left` 480x480 | 经评测器 IK（`get_qpos_from_ee_pos`）将 grip-site 位姿转为关节与手指目标 |
 | ManiSkill2 0.5 | `maniskill2_port.py` | `maniskill2-panda` | `--env LiftCube-v0\|StackCube-v0 --seed` | `base_camera` 128x128 | `pd_ee_delta_pose` + 夹爪 |
 | ManiSkill3 | `maniskill3_port.py` | `maniskill3-panda` | `--env PickCube-v1\|... --seed` | `base_camera` 128x128 | `pd_ee_delta_pose` + 夹爪 |

@@ -7,6 +7,7 @@ import json
 import math
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -283,7 +284,8 @@ def test_universal_ego_vlm_grounding_end_to_end_and_manual_annotate_preserved(mo
         sam.stop()
 
 
-def test_furniture_avoidance_and_pick_place_postconditions(monkeypatch, tmp_path):
+@pytest.mark.parametrize("bowl_on_plate", [True, False])
+def test_furniture_avoidance_and_pick_place_postconditions(monkeypatch, tmp_path, bowl_on_plate):
     monkeypatch.setenv("STEWARD_EGO_ENGINE", "universal")
     monkeypatch.delenv("STEWARD_VLM_BASE_URL", raising=False)
 
@@ -350,14 +352,19 @@ def test_furniture_avoidance_and_pick_place_postconditions(monkeypatch, tmp_path
 
             # Place A3 postcondition
             r_pl = call("POST", f"{api.url}/ego/predict", {"skill": "place", "params": {"on": plate_id}})
+            # The mock gripper reports holding without moving geometry. Supply the scene seen after release.
+            if bowl_on_plate:
+                scene_objs[1]["center"] = (1.28, -0.22, 0.81)
             j_pl = call("POST", f"{api.url}/skill/run", {"receipt": r_pl["id"]})
             res_pl = call("POST", f"{api.url}/skill/wait", {"job": j_pl["id"], "timeoutS": 25.0})
-            assert res_pl["state"] == "succeeded"
+            assert res_pl["state"] == ("succeeded" if bowl_on_plate else "failed")
             post_pl = res_pl["postcondition"]
+            assert post_pl["verified"] is bowl_on_plate
+            assert post_pl.get("requires_reobserve", False) is not bowl_on_plate
+            assert post_pl["actual_on"] == (plate_id if bowl_on_plate else None)
             assert post_pl["holding_after"] is False
             assert isinstance(post_pl["placed_pos"], list)
             assert post_pl["off_target_m"] is not None
-            assert "actual_on" in post_pl
         finally:
             api.stop()
             runtime.stop()
@@ -441,6 +448,7 @@ def test_open_close_press_postconditions_and_close_grasp_fallback(monkeypatch, t
             post_pr = res_pr["postcondition"]
             assert isinstance(post_pr["pressed_pos"], list)
             assert post_pr["contact_confirmed"] is True
+            assert post_pr["verified"] is False and post_pr["requires_reobserve"] is True
             assert post_pr["retracted_m"] >= 0.15
 
             # Close fallback: first poke yields <0.02m -> automatically grasps handle & pushes inward
@@ -450,6 +458,7 @@ def test_open_close_press_postconditions_and_close_grasp_fallback(monkeypatch, t
             assert res_cl["state"] == "succeeded"
             assert phase["close_done"] is True
             assert res_cl["postcondition"]["handle_displacement_m"] >= 0.10
+            assert res_cl["postcondition"]["verified"] is True
             assert res_cl["postcondition"]["partial_warning"] is False
 
             # Open partial_warning=True when displacement is between 0.08 and 0.12
@@ -1349,6 +1358,308 @@ def test_r2_vlm_structural_guards_dual_image_subfragment_and_height_preserve(mon
                 obj.center[0] += 0.06
                 runtime._apply_vlm_grounding({"agentview": (rgb_a, cp_av, 45.0)}, [obj], ["missing bowl"], {}, threshold=0.2, allow_rescan=True)
                 assert len(sam_rescans) > n_first
+
+            # R12: Verify tall lower_cabinet cannot be overwritten to drawer/left_drawer, while drawer_face & img_xy work
+            rgb_blank = rgb_a
+            cam_pose_left = cp_av
+            tall_cab = _TrackedObject(
+                id="e:300", category="lower_cabinet", categories={"lower_cabinet": 0.9}, prompts=["lower cabinet"],
+                prompt_scores={"lower cabinet": 0.9}, center=np.array([2.40, -0.60, 0.45]),
+                size=np.array([0.55, 0.04, 0.68]), yaw=0.0, top_z=0.79, bottom_z=0.11,
+                interior_z=None, rim_z=None, color="blue", affordances=["pullable"],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (40, 120, 120, 230)},
+            )
+            flat_drw = _TrackedObject(
+                id="e:301", category="drawer", categories={"drawer": 0.85}, prompts=["drawer"],
+                prompt_scores={"drawer": 0.85}, center=np.array([2.92, -0.61, 0.77]),
+                size=np.array([0.42, 0.05, 0.14]), yaw=0.0, top_z=0.84, bottom_z=0.70,
+                interior_z=None, rim_z=None, color="blue", affordances=["pullable"],
+                confidence=0.85, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (60, 80, 110, 105)},
+            )
+            seen_prompt_txt: list[str] = []
+
+            def _drawer_guard_transport(url, headers, body_bytes, timeout_s):
+                req_j = json.loads(body_bytes.decode("utf-8"))
+                seen_prompt_txt.append(req_j["messages"][1]["content"][0]["text"])
+                return json.dumps({
+                    "choices": [{"message": {"content": json.dumps({
+                        "1": {"label": "left drawer", "color": "blue", "note": "tall lower door"},
+                        "2": {"label": "cabinet face", "color": "blue", "note": "horizontal drawer front"},
+                    })}}]
+                }).encode("utf-8")
+
+            g_img = VlmGrounder(transport=_drawer_guard_transport)
+            g_res = g_img.ground(
+                rgb_blank,
+                [
+                    SomBox(1, "e:300", (40, 120, 120, 230), "lower_cabinet", "blue", (0.55, 0.04, 0.68), z_m=0.45),
+                    SomBox(2, "e:301", (60, 80, 110, 105), "drawer", "blue", (0.42, 0.05, 0.14), z_m=0.77),
+                ],
+                ["left drawer"],
+                cfg=VlmConfig(base_url="http://127.0.0.1:9999/v1"),
+            )
+            assert seen_prompt_txt and "img_xy=" in seen_prompt_txt[0] and "z_m=0.77" in seen_prompt_txt[0]
+            assert "measuring cup" in seen_prompt_txt[0] and "knife block" in seen_prompt_txt[0]
+            runtime.objects.clear()
+            runtime.objects["e:300"] = tall_cab
+            runtime.objects["e:301"] = flat_drw
+            runtime._vlm_grounder.clear_cache()
+            with monkeypatch.context() as mp_dg:
+                mp_dg.setattr(runtime._vlm_grounder, "ground", lambda img, boxes, pr, **kw: g_res)
+                runtime._apply_vlm_grounding(
+                    {"cam_close": (rgb_blank, cam_pose_left, 60.0)},
+                    [tall_cab, flat_drw],
+                    ["left drawer"],
+                    {"drawer": "drawer", "left drawer": "left_drawer", "lower cabinet": "lower_cabinet"},
+                    threshold=0.20,
+                )
+            assert runtime.objects["e:300"].category == "lower_cabinet"
+            assert runtime.objects["e:301"].category == "drawer"
+
+            # Verify heavy appliance carcass downgraded from 'open fridge door' strips open-door note & prompts
+            carc_fr = _TrackedObject(
+                id="e:302", category="refrigerator", categories={"refrigerator": 0.9}, prompts=["refrigerator"],
+                prompt_scores={"refrigerator": 0.9}, center=np.array([5.33, -1.76, 0.94]),
+                size=np.array([0.89, 0.68, 1.46]), yaw=0.0, top_z=1.67, bottom_z=0.21,
+                interior_z=None, rim_z=None, color="gray", affordances=[],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (40, 20, 180, 230)},
+            )
+            open_fr = _TrackedObject(
+                id="e:303", category="closed_fridge_door", categories={"closed_fridge_door": 0.92},
+                prompts=["fridge door"], prompt_scores={"fridge door": 0.92},
+                center=np.array([5.09, -1.89, 0.70]), size=np.array([0.39, 0.07, 0.88]),
+                yaw=0.0, top_z=1.14, bottom_z=0.26, interior_z=None, rim_z=None,
+                color="gray", affordances=["pullable"], confidence=0.9, uncertainty_m=0.01,
+                last_seen=0.5, camera="cam_close", vlm_verified=True, vlm_label="closed_fridge_door",
+                vlm_camera="cam_close",
+                cam_bboxes={"cam_close": (10, 40, 50, 200), "cam_alt": (100, 30, 170, 210)},
+            )
+            runtime.objects["e:302"] = carc_fr
+            runtime.objects["e:303"] = open_fr
+            runtime._vlm_grounder.clear_cache()
+
+            class _SecFridgeGrounder:
+                def ground(self, rgb, boxes, pr, **kw):
+                    anns = {}
+                    for b in boxes:
+                        if b.entity_id == "e:302":
+                            anns[b.entity_id] = VlmBoxAnnotation("open fridge door", "gray", "tall open fridge door")
+                        elif b.entity_id == "e:303":
+                            anns[b.entity_id] = VlmBoxAnnotation("open fridge door", "gray", "angled open fridge door")
+                    return VlmGroundResult(annotations=anns)
+
+            with monkeypatch.context() as mp_fr:
+                mp_fr.setattr(runtime, "_vlm_grounder", _SecFridgeGrounder())
+                runtime._apply_vlm_grounding(
+                    {
+                        "cam_close": (rgb_blank, cam_pose_left, 60.0),
+                        "cam_alt": (rgb_blank, cam_pose_left, 60.0),
+                    },
+                    [carc_fr, open_fr],
+                    ["open fridge door"],
+                    {"refrigerator": "refrigerator", "open fridge door": "open_fridge_door", "closed fridge door": "closed_fridge_door"},
+                    threshold=0.20,
+                )
+            assert runtime.objects["e:302"].category == "refrigerator"
+            assert "open" not in (runtime.objects["e:302"].notes or "").lower()
+            assert runtime.objects["e:303"].category == "open_fridge_door"
+
+            # Verify range_m included in SomBox prompt text and noisy 'clipped_edge' tag removed
+            r6_prompts: list[str] = []
+
+            def _r6_transport(url, headers, body_bytes, timeout_s):
+                req_j = json.loads(body_bytes.decode("utf-8"))
+                r6_prompts.append(req_j["messages"][1]["content"][0]["text"])
+                return json.dumps({
+                    "choices": [{"message": {"content": json.dumps({
+                        "1": {"label": "cabinet door", "color": "blue", "note": "upper door with handle"},
+                    })}}]
+                }).encode("utf-8")
+
+            g_r6 = VlmGrounder(transport=_r6_transport)
+            g_r6.ground(
+                rgb_blank,
+                [
+                    SomBox(
+                        1, "e:401", (40, 0, 140, 90), "cabinet_door", "blue",
+                        (0.65, 0.22, 0.29), border_clipped=True, z_m=1.56, range_m=1.02,
+                    ),
+                ],
+                ["cabinet door", "left drawer"],
+                cfg=VlmConfig(base_url="http://127.0.0.1:9999/v1"),
+            )
+            assert r6_prompts
+            assert "range_m=1.02" in r6_prompts[0]
+            assert "clipped_edge" not in r6_prompts[0]
+            assert "left ..." in r6_prompts[0] and "open fridge door" in r6_prompts[0]
+
+            # Stale pre-VLM score attenuation, sibling panel button notes, multi-door fridge disambiguation, compact-tabletop retry
+            runtime.objects.clear()
+            runtime._vlm_grounder.clear_cache()
+            runtime.odometry = {"x": 4.76, "y": -2.93, "yaw": 0.0}
+            runtime.objects["e:btn_r"] = _TrackedObject(
+                id="e:btn_r", category="button", categories={"button": 0.76}, prompts=["button"],
+                prompt_scores={"button": 0.76}, center=np.array([5.30, -3.27, 1.53]),
+                size=np.array([0.023, 0.004, 0.018]), yaw=0.0, top_z=1.54, bottom_z=1.52,
+                interior_z=None, rim_z=None, color="black", affordances=["pressable"],
+                confidence=0.76, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (140, 40, 155, 55)},
+            )
+            runtime.objects["e:btn_l"] = _TrackedObject(
+                id="e:btn_l", category="button", categories={"button": 0.75}, prompts=["button"],
+                prompt_scores={"button": 0.75}, center=np.array([5.30, -3.22, 1.53]),
+                size=np.array([0.026, 0.004, 0.018]), yaw=0.0, top_z=1.54, bottom_z=1.52,
+                interior_z=None, rim_z=None, color="black", affordances=["pressable"],
+                confidence=0.75, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (125, 40, 140, 55)},
+            )
+            runtime.objects["e:whl"] = _TrackedObject(
+                id="e:whl", category="cup", categories={"cup": 1.0, "car_wheel": 0.1}, prompts=["cup"],
+                prompt_scores={"cup": 1.0}, center=np.array([1.53, -0.32, 0.95]),
+                size=np.array([0.081, 0.081, 0.062]), yaw=0.0, top_z=0.98, bottom_z=0.92,
+                interior_z=None, rim_z=None, color="gray", affordances=["graspable"],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (40, 90, 65, 115)},
+            )
+            runtime.objects["e:mcup"] = _TrackedObject(
+                id="e:mcup", category="pot", categories={"pot": 0.8}, prompts=["pot"],
+                prompt_scores={"pot": 0.8}, center=np.array([1.53, -0.41, 0.95]),
+                size=np.array([0.175, 0.078, 0.059]), yaw=0.0, top_z=0.98, bottom_z=0.92,
+                interior_z=None, rim_z=None, color="beige", affordances=["graspable"],
+                confidence=0.8, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (20, 90, 45, 110)},
+            )
+            cmp_calls: list[list[str]] = []
+
+            class _CompactRetryGrounder:
+                def ground(self, rgb, boxes, pr, **kw):
+                    cmp_calls.append([b.entity_id for b in boxes])
+                    anns = {}
+                    for b in boxes:
+                        if b.entity_id in ("e:btn_r", "e:btn_l"):
+                            anns[b.entity_id] = VlmBoxAnnotation("button", "black", "tiny dark panel button")
+                        elif b.entity_id == "e:whl":
+                            anns[b.entity_id] = VlmBoxAnnotation("car wheel", "gray", "beige wheel disc")
+                        elif b.entity_id == "e:mcup":
+                            anns[b.entity_id] = VlmBoxAnnotation(
+                                "measuring cup" if len(boxes) <= 2 else "pot",
+                                "beige",
+                                "handled cup",
+                            )
+                    return VlmGroundResult(annotations=anns)
+
+            with monkeypatch.context() as mp_r9:
+                mp_r9.setattr(runtime, "_vlm_grounder", _CompactRetryGrounder())
+                runtime._apply_vlm_grounding(
+                    {"cam_close": (rgb_blank, cam_pose_left, 60.0)},
+                    list(runtime.objects.values()),
+                    ["measuring cup"],
+                    {"measuring cup": "measuring_cup", "pot": "pot", "car wheel": "car_wheel", "button": "button"},
+                    threshold=0.20,
+                )
+            assert runtime.objects["e:whl"].categories["cup"] <= 0.25
+            assert runtime.objects["e:mcup"].category == "measuring_cup"
+            assert len(cmp_calls) == 2 and "e:mcup" in cmp_calls[1]
+            assert "rightmost" in (runtime.objects["e:btn_r"].notes or "").lower()
+            assert "leftmost" in (runtime.objects["e:btn_l"].notes or "").lower()
+
+            runtime.objects.clear()
+            runtime._vlm_grounder.clear_cache()
+            runtime.objects["e:fcarc"] = _TrackedObject(
+                id="e:fcarc", category="refrigerator", categories={"refrigerator": 0.9}, prompts=["refrigerator"],
+                prompt_scores={"refrigerator": 0.9}, center=np.array([5.33, -1.76, 0.94]),
+                size=np.array([0.89, 0.68, 1.46]), yaw=0.0, top_z=1.67, bottom_z=0.21,
+                interior_z=None, rim_z=None, color="gray", affordances=[],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (40, 20, 180, 230)}, vlm_verified=True, vlm_label="refrigerator",
+            )
+            runtime.objects["e:fd1"] = _TrackedObject(
+                id="e:fd1", category="drawer", categories={"drawer": 0.9}, prompts=["drawer"],
+                prompt_scores={"drawer": 0.9}, center=np.array([5.09, -1.89, 0.70]),
+                size=np.array([0.39, 0.07, 0.88]), yaw=0.0, top_z=1.14, bottom_z=0.26,
+                interior_z=None, rim_z=None, color="gray", affordances=["pullable"],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (10, 40, 50, 200)},
+            )
+            runtime.objects["e:fd2"] = _TrackedObject(
+                id="e:fd2", category="fridge_door", categories={"fridge_door": 0.9}, prompts=["fridge door"],
+                prompt_scores={"fridge door": 0.9}, center=np.array([5.31, -1.36, 0.91]),
+                size=np.array([0.35, 0.12, 1.53]), yaw=0.0, top_z=1.67, bottom_z=0.14,
+                interior_z=None, rim_z=None, color="gray", affordances=["pullable"],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (120, 20, 175, 220)},
+            )
+            door_batches: list[tuple[list[str], list[str]]] = []
+
+            class _MultiDoorGrounder:
+                def ground(self, rgb, boxes, pr, **kw):
+                    door_batches.append(([b.entity_id for b in boxes], list(pr)))
+                    anns = {}
+                    for b in boxes:
+                        if b.entity_id in ("e:fd1", "e:fd2"):
+                            if "open fridge door" in pr:
+                                lbl = "open fridge door" if b.entity_id == "e:fd1" else "closed fridge door"
+                            else:
+                                lbl = "cabinet"
+                            anns[b.entity_id] = VlmBoxAnnotation(lbl, "gray", "fridge panel")
+                    return VlmGroundResult(annotations=anns)
+
+            with monkeypatch.context() as mp_md:
+                mp_md.setattr(runtime, "_vlm_grounder", _MultiDoorGrounder())
+                runtime._apply_vlm_grounding(
+                    {"cam_close": (rgb_blank, cam_pose_left, 60.0)},
+                    list(runtime.objects.values()),
+                    ["fridge door"],
+                    {"fridge door": "fridge_door", "open fridge door": "open_fridge_door", "closed fridge door": "closed_fridge_door", "cabinet": "cabinet"},
+                    threshold=0.20,
+                )
+            assert len(door_batches) == 2
+            assert set(door_batches[1][0]) == {"e:fd1", "e:fd2"}
+            assert "e:fcarc" not in door_batches[1][0]
+            assert runtime.objects["e:fd1"].category == "open_fridge_door"
+            assert runtime.objects["e:fd2"].category == "closed_fridge_door"
+
+            # Side-modified category ('left drawer') globally reconciles across front-bank peers
+            runtime.objects.clear()
+            runtime._vlm_grounder.clear_cache()
+            runtime.odometry = {"x": 3.44, "y": -1.16, "yaw": math.pi / 2.0}
+            runtime.objects["e:dl"] = _TrackedObject(
+                id="e:dl", category="drawer", categories={"drawer": 0.9}, prompts=["drawer"],
+                prompt_scores={"drawer": 0.9}, center=np.array([2.92, -0.62, 0.77]),
+                size=np.array([0.39, 0.06, 0.12]), yaw=0.0, top_z=0.83, bottom_z=0.71,
+                interior_z=None, rim_z=None, color="beige", affordances=["pullable"],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (20, 120, 70, 145)},
+            )
+            runtime.objects["e:dr"] = _TrackedObject(
+                id="e:dr", category="drawer", categories={"drawer": 0.9}, prompts=["drawer"],
+                prompt_scores={"drawer": 0.9}, center=np.array([4.96, -0.64, 0.79]),
+                size=np.array([0.40, 0.06, 0.14]), yaw=0.0, top_z=0.86, bottom_z=0.72,
+                interior_z=None, rim_z=None, color="blue", affordances=["pullable"],
+                confidence=0.9, uncertainty_m=0.01, last_seen=0.5, camera="cam_close",
+                cam_bboxes={"cam_close": (160, 120, 210, 145)},
+            )
+            with monkeypatch.context() as mp_sd:
+                mp_sd.setattr(
+                    runtime._vlm_grounder,
+                    "ground",
+                    lambda rgb, boxes, pr, **kw: VlmGroundResult(annotations={
+                        "e:dl": VlmBoxAnnotation("drawer", "beige", "leftmost front drawer"),
+                        "e:dr": VlmBoxAnnotation("left drawer", "blue", "right drawer"),
+                    }),
+                )
+                runtime._apply_vlm_grounding(
+                    {"cam_close": (rgb_blank, cam_pose_left, 60.0)},
+                    list(runtime.objects.values()),
+                    ["left drawer"],
+                    {"left drawer": "left_drawer", "drawer": "drawer"},
+                    threshold=0.20,
+                )
+            assert runtime.objects["e:dl"].category == "left_drawer"
+            assert runtime.objects["e:dr"].category == "drawer"
         finally:
             api.stop()
             runtime.stop()
@@ -1563,3 +1874,325 @@ def test_r3_lowres_retry_drawer_bounds_narrow_can_base_guard_and_top_cap(monkeyp
         vlm.stop()
         port.stop()
         sam.stop()
+
+
+def test_wrist_camera_vlm_fallback_and_observe_budget_deadline(monkeypatch, tmp_path):
+    """Wrist fallback uses available views and live observation passes its remaining budget to VLM."""
+    import steward.ego.universal_runtime as ur_mod
+    from steward.ego.vlm_grounder import SomBox, VlmConfig, VlmGroundResult, VlmGrounder, VlmBoxAnnotation
+
+    monkeypatch.setenv("STEWARD_EGO_ENGINE", "universal")
+    monkeypatch.setenv("STEWARD_VLM_BASE_URL", "http://127.0.0.1:9999/v1")
+    monkeypatch.delenv("STEWARD_LIVE_OBSERVE_BUDGET_S", raising=False)
+    monkeypatch.setenv("STEWARD_VLM_TIMEOUT_S", "12.0")
+    port = _MockRobotPort("maniskill3-fetch", [("fetch_head", 256, 256, 60.0), ("fetch_hand", 256, 256, 60.0)], [])
+    sam = _MockSam3Server(port.current_masks_for_rgb)
+    vlm_calls: list[dict] = []
+
+    def _vlm_server_cb(body, call_idx):
+        vlm_calls.append(body)
+        return 200, {"choices": [{"message": {"content": "{}"}}]}
+
+    vlm = _MockVlmServer(_vlm_server_cb)
+    r_url, s_url, v_url = port.start(), sam.start(), vlm.start()
+    monkeypatch.setenv("STEWARD_VLM_BASE_URL", v_url)
+    try:
+        seg = _make_test_segmenter(s_url, extra_vocab={"apple": "apple", "mug": "mug"})
+        from steward.cli import _start_ego
+        runtime, api = _start_ego(r_url, 0, tmp_path / "ego_wrist_fb", segmenter=seg, body="maniskill3-fetch")
+        try:
+            rgb_h = np.full((256, 256, 3), 120, dtype=np.uint8)
+            rgb_w = np.full((256, 256, 3), 160, dtype=np.uint8)
+            pose_h = runtime._camera_pose("fetch_head")
+            pose_w = runtime._camera_pose("fetch_hand")
+
+            # Case 1: Head camera has 0 foreground objects (only a wall/table blocked or empty),
+            # while wrist camera ('fetch_hand') sees the mug -> wrist camera VLM fallback must run & verify it!
+            wrist_mug = _TrackedObject(
+                id="e:wmug", category="cup", categories={"cup": 0.7}, prompts=["cup"],
+                prompt_scores={"cup": 0.7}, center=np.array([0.55, 0.0, 0.85]),
+                size=np.array([0.08, 0.08, 0.10]), yaw=0.0, top_z=0.90, bottom_z=0.80,
+                interior_z=None, rim_z=None, color="red", affordances=["graspable"],
+                confidence=0.7, uncertainty_m=0.01, last_seen=1.0, camera="fetch_hand",
+                cam_bboxes={"fetch_hand": (70, 70, 140, 150)},
+            )
+            runtime.objects["e:wmug"] = wrist_mug
+            grounded_cams: list[tuple[list[str], float]] = []
+
+            def _fake_ground(rgb, boxes, req_p, *, cfg=None, **kw):
+                grounded_cams.append(([b.entity_id for b in boxes], float(cfg.timeout_s if cfg else -1.0)))
+                return VlmGroundResult(annotations={
+                    "e:wmug": VlmBoxAnnotation("mug", "red", "red mug from wrist"),
+                })
+
+            with monkeypatch.context() as mp_w1:
+                mp_w1.setattr(runtime._vlm_grounder, "ground", _fake_ground)
+                runtime._apply_vlm_grounding(
+                    {"fetch_head": (rgb_h, pose_h, 60.0), "fetch_hand": (rgb_w, pose_w, 60.0)},
+                    [wrist_mug],
+                    ["mug"],
+                    {"mug": "mug", "cup": "cup"},
+                    threshold=0.20,
+                    deadline_t0=time.monotonic(),
+                )
+            assert any("e:wmug" in ids for ids, _ in grounded_cams)
+            assert runtime.objects["e:wmug"].category == "mug"
+            assert runtime.objects["e:wmug"].vlm_verified is True
+
+            # Case 2: Primary head camera sees a counter & misses requested 'apple',
+            # wrist camera fallback runs VLM AND targeted SAM rescan on fetch_hand!
+            head_ctr = _TrackedObject(
+                id="e:hctr", category="counter", categories={"counter": 0.9}, prompts=["counter"],
+                prompt_scores={"counter": 0.9}, center=np.array([0.75, 0.0, 0.42]),
+                size=np.array([0.80, 1.20, 0.84]), yaw=0.0, top_z=0.84, bottom_z=0.0,
+                interior_z=None, rim_z=None, color="gray", affordances=["support-surface"],
+                confidence=0.9, uncertainty_m=0.01, last_seen=1.0, camera="fetch_head",
+                cam_bboxes={"fetch_head": (10, 120, 240, 250)},
+            )
+            runtime.objects.clear()
+            runtime.objects["e:hctr"] = head_ctr
+            runtime._vlm_rescan_sigs.clear()
+            rescan_cam_calls: list[tuple[int, list[str]]] = []
+
+            def _fake_sam_wrist(rgb_in, prompts_in, th, **kw):
+                rescan_cam_calls.append((int(rgb_in[0, 0, 0]), list(prompts_in)))
+                return []
+
+            with monkeypatch.context() as mp_w2:
+                mp_w2.setattr(runtime, "_sam_client", lambda: object())
+                mp_w2.setattr(runtime, "_run_sam3_chunked", _fake_sam_wrist)
+                mp_w2.setitem(runtime._last_rgbd, "fetch_head", {"rgb": rgb_h, "depth": np.ones((256, 256), np.float32), "fovy": 60.0, "header": {}})
+                mp_w2.setitem(runtime._last_rgbd, "fetch_hand", {"rgb": rgb_w, "depth": np.ones((256, 256), np.float32), "fovy": 60.0, "header": {}})
+                mp_w2.setattr(
+                    runtime._vlm_grounder,
+                    "ground",
+                    lambda rgb, boxes, req_p, **kw: VlmGroundResult(annotations={}, missing_prompts=("red apple",)),
+                )
+                runtime._apply_vlm_grounding(
+                    {"fetch_head": (rgb_h, pose_h, 60.0), "fetch_hand": (rgb_w, pose_w, 60.0)},
+                    [head_ctr],
+                    ["apple"],
+                    {"counter": "counter", "apple": "apple"},
+                    threshold=0.20,
+                )
+            assert any(px_val == 160 and "red apple" in plist for px_val, plist in rescan_cam_calls)
+
+            runtime.objects.clear()
+            runtime.objects["e:obs1"] = _TrackedObject(
+                id="e:obs1", category="cup", categories={"cup": 0.8}, prompts=["cup"],
+                prompt_scores={"cup": 0.8}, center=np.array([0.60, 0.0, 0.85]),
+                size=np.array([0.08, 0.08, 0.10]), yaw=0.0, top_z=0.90, bottom_z=0.80,
+                interior_z=None, rim_z=None, color="blue", affordances=["graspable"],
+                confidence=0.8, uncertainty_m=0.01, last_seen=1.0, camera="fetch_head",
+                cam_bboxes={"fetch_head": (80, 80, 140, 140)},
+            )
+            fake_clk = [1000.0]
+
+            def _mono():
+                val = fake_clk[0]
+                return val
+
+            observed_budgets: list[tuple[float | None, int]] = []
+
+            def _budget_ground(rgb, boxes, req_p, *, cfg=None, timeout_s=None, **kw):
+                observed_budgets.append((timeout_s, int(cfg.max_tokens if cfg else 0)))
+                return VlmGroundResult(annotations={})
+
+            def _advance_fuse(records, stamp, held_pos=None):
+                fake_clk[0] += 2.0
+                return [runtime.objects["e:obs1"]]
+
+            with monkeypatch.context() as mp_b:
+                mp_b.setattr(ur_mod.time, "monotonic", _mono)
+                mp_b.setattr(runtime, "_fuse_frame_instances", _advance_fuse)
+                mp_b.setattr(runtime._vlm_grounder, "ground", _budget_ground)
+                runtime.observe({"prompts": ["cup"]})
+            assert len(observed_budgets) >= 1
+            b_timeout, b_max_tok = observed_budgets[0]
+            assert b_timeout == pytest.approx(7.5)
+            assert b_max_tok == 8192
+
+            # Case 4: VlmGrounder.ground respects explicit timeout_s retry deadline without hanging 10 retries
+            t_vlm = [500.0]
+            retry_calls = 0
+
+            def _slow_lowres_transport(url, headers, body_bytes, t_s):
+                nonlocal retry_calls
+                retry_calls += 1
+                t_vlm[0] += 4.2  # Consumes almost all of 5.0s deadline on attempt 1
+                return json.dumps({
+                    "usage": {"prompt_tokens": 180},
+                    "choices": [{"message": {"content": json.dumps({"1": {"label": "cup", "color": "blue", "note": "lowres"}})}}],
+                }).encode("utf-8")
+
+            import steward.ego.vlm_grounder as vg_mod
+            with monkeypatch.context() as mp_vd:
+                mp_vd.setattr(vg_mod.time, "monotonic", lambda: t_vlm[0])
+                g_dl = VlmGrounder(transport=_slow_lowres_transport)
+                res_dl = g_dl.ground(
+                    rgb_h,
+                    [SomBox(1, "e:1", (40, 40, 120, 120), "cup", "blue", (0.08, 0.08, 0.10))],
+                    ["cup"],
+                    cfg=VlmConfig(base_url="http://127.0.0.1:9999/v1"),
+                    timeout_s=5.0,
+                )
+            assert retry_calls == 1 and res_dl.annotations["e:1"].label == "cup"
+        finally:
+            api.stop()
+            runtime.stop()
+    finally:
+        vlm.stop()
+        port.stop()
+        sam.stop()
+
+
+def test_round9_vlm_max_boxes_8_crop_cap_4_and_fast_timeout_fallback(monkeypatch):
+    """Round-9: cap VLM SoM requests to <=8 boxes & <=4 zoom crops, with fast <=5-box 0-crop timeout fallback."""
+    import base64
+    from steward.ego.vlm_grounder import (
+        DEFAULT_MAX_BOXES,
+        DEFAULT_MAX_CROPS,
+        FALLBACK_MAX_BOXES,
+        FALLBACK_TIMEOUT_S,
+    )
+
+    assert DEFAULT_MAX_BOXES == 8
+    assert DEFAULT_MAX_CROPS == 4
+    assert FALLBACK_MAX_BOXES == 5
+    assert FALLBACK_TIMEOUT_S == 8.0
+
+    monkeypatch.delenv("STEWARD_VLM_TIMEOUT_S", raising=False)
+    assert VlmConfig.from_env().timeout_s == 12.0
+
+    rgb = np.full((256, 256, 3), 180, dtype=np.uint8)
+    # 12 small boxes (<48px each): default render_som_image must cap zoom crops to <=4 (2 rows of 3 -> <=2 rows)
+    boxes_12 = [
+        SomBox(
+            index=i + 1,
+            entity_id=f"e:{i + 1}",
+            bbox=(10 + (i % 4) * 50, 10 + (i // 4) * 50, 34 + (i % 4) * 50, 34 + (i // 4) * 50),
+            category="object" if i % 2 == 0 else "drawer",
+            color="gray",
+            size_m=(0.08, 0.08, 0.08),
+            confidence=0.45 if i % 2 == 0 else 0.85,
+        )
+        for i in range(12)
+    ]
+    # 4 crops fit in 2 rows (cols=3 -> ceil(4/3)=2), whereas 12 crops would need 4 rows (>1000px tall)
+    img_default = Image.open(io.BytesIO(render_som_image(rgb, boxes_12)))
+    img_nocrop = Image.open(io.BytesIO(render_som_image(rgb, boxes_12, max_crops=0)))
+    assert img_default.size[1] > img_nocrop.size[1]
+    assert img_default.size[1] < img_nocrop.size[1] + 320  # <=2 rows of 120px tiles + header
+
+    # Grounding 12 boxes caps primary request to <=8 boxes; on TimeoutError, retries once with <=5 boxes, 0 crops, timeout <=20s
+    calls: list[dict] = []
+
+    def _timeout_then_ok(url, headers, body_bytes, t_s):
+        body = json.loads(body_bytes.decode("utf-8"))
+        prompt_text = body["messages"][1]["content"][0]["text"]
+        img_b64 = body["messages"][1]["content"][1]["image_url"]["url"].split(",", 1)[1]
+        dec_img = Image.open(io.BytesIO(base64.b64decode(img_b64)))
+        box_lines = [ln for ln in prompt_text.splitlines() if ln.startswith("[") and "size_m=" in ln]
+        calls.append({
+            "n_boxes": len(box_lines),
+            "img_h": dec_img.size[1],
+            "timeout_s": t_s,
+            "prompt_text": prompt_text,
+        })
+        if len(calls) == 1:
+            raise TimeoutError("timed out")
+        return json.dumps({
+            "usage": {"prompt_tokens": 1850},
+            "choices": [{
+                "message": {
+                    "content": json.dumps({
+                        "boxes": {
+                            "1": {"label": "mug", "color": "blue", "note": "small blue mug"},
+                            "2": {"label": "bowl", "color": "white", "note": "ceramic bowl"},
+                        },
+                        "_missing_prompts": [],
+                    })
+                }
+            }],
+        }).encode("utf-8")
+
+    cfg = VlmConfig(base_url="http://127.0.0.1:9999/v1", timeout_s=30.0)
+    g = VlmGrounder(transport=_timeout_then_ok)
+    res = g.ground(rgb, boxes_12, ["mug", "bowl"], cfg=cfg)
+    assert len(calls) == 2
+    # Primary request capped to 8 boxes with crop strip and 30s timeout
+    assert calls[0]["n_boxes"] == 8
+    assert calls[0]["timeout_s"] == 30.0
+    assert calls[0]["img_h"] > img_nocrop.size[1]
+    # Fast fallback retry: <=5 boxes, 0 crop tiles (exact overview height), timeout <=8s
+    assert calls[1]["n_boxes"] == 5
+    assert calls[1]["timeout_s"] == 8.0
+    assert calls[1]["img_h"] == img_nocrop.size[1]
+    assert "directly from the overview image" in calls[1]["prompt_text"]
+    # Result succeeds cleanly with annotations from fallback
+    assert res.error is None
+    assert res.attempts == 2
+    assert res.annotations["e:1"].label == "mug"
+    assert res.annotations["e:2"].label == "bowl"
+
+
+def test_vlm_sse_streaming_budget_and_503_retry(monkeypatch):
+    monkeypatch.setenv("STEWARD_VLM_BASE_URL", "http://127.0.0.1:9999/v1")
+    monkeypatch.setenv("STEWARD_VLM_TIMEOUT_S", "25")
+    monkeypatch.setenv("STEWARD_VLM_BUDGET_S", "45")
+    monkeypatch.setenv("STEWARD_VLM_STREAM", "1")
+    cfg = VlmConfig.from_env()
+    assert cfg.timeout_s == 25.0
+    assert cfg.budget_s == 45.0
+    assert cfg.stream is True
+
+    requests_seen: list[dict] = []
+
+    class _SseHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            requests_seen.append(body)
+            if len(requests_seen) == 1:
+                self.send_response(503)
+                self.send_header("Retry-After", "0.2")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            chunks = [
+                'data: {"choices":[{"delta":{"content":"{\\"boxes\\":{\\"1\\":{\\"label\\":\\"ceramic mug\\","}}]}\n\n',
+                'data: {"choices":[{"delta":{"content":"\\"color\\":\\"white\\",\\"note\\":\\"handle right\\"}},\\"_missing_prompts\\":[]}"}}],"usage":{"prompt_tokens":900}}\n\n',
+                "data: [DONE]\n\n",
+            ]
+            raw = "".join(chunks).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    httpd = HTTPServer(("127.0.0.1", 0), _SseHandler)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+        live_cfg = VlmConfig(
+            base_url=f"http://127.0.0.1:{httpd.server_address[1]}/v1",
+            timeout_s=12.0,
+            budget_s=20.0,
+            stream=True,
+        )
+        rgb = np.full((128, 128, 3), 180, dtype=np.uint8)
+        boxes = [SomBox(1, "e:1", (20, 20, 60, 60), "mug", "white", (0.08, 0.08, 0.10))]
+        res = VlmGrounder().ground(rgb, boxes, ["mug"], cfg=live_cfg)
+        assert res.error is None
+        assert len(requests_seen) == 2
+        assert requests_seen[0]["stream"] is True
+        assert res.annotations["e:1"].label == "ceramic mug"
+        assert res.annotations["e:1"].color == "white"
+        assert res.prompt_tokens == 900
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

@@ -8,8 +8,8 @@ import mujoco
 import numpy as np
 
 from steward.math3d import pose_compose, pose_inverse
-from steward.scene.fasteners import (STATE_KEY, Dwell, active_welds, component, driving, features,
-                                     mating, occupied, records, seated_pose, stationary)
+from steward.scene.fasteners import (STATE_KEY, Dwell, active_welds, blind_enabled, blind_mating, component,
+                                     driving, features, mating, occupied, records, seated_pose, stationary)
 from steward.scene.schema import exact
 
 
@@ -18,6 +18,7 @@ class Fastening:
         self.sim = sim
         self.inventory = features(sim.template)
         self.dwell = Dwell()
+        self.blind = blind_enabled()
         # Removal of either part invalidates that screw's whole fastener record.
         valid = records(sim.template)
         for ent in sim.template.entities:
@@ -99,6 +100,13 @@ class Fastening:
                                 continue
                             key = (driver["entity"] if driver else None, feature.entity, upper["key"], lower["key"])
                             candidates[key] = (feature, screw, upper, lower)
+                    for hole in holes if self.blind else ():
+                        if not blind_mating(hole, screw, cfg) or len(held & self.component(hole["entity"])) > 1:
+                            continue
+                        if cfg.mode == "seat" and not all(self.is_stationary(eid) for eid in (feature.entity, hole["entity"])):
+                            continue
+                        key = (driver["entity"] if driver else None, feature.entity, hole["key"], None)
+                        candidates[key] = (feature, screw, hole, None)
         else:
             for feature in self.inventory["screw"]:
                 if feature.entity in held or STATE_KEY in sim.template.entity(feature.entity).state_vars:
@@ -120,11 +128,20 @@ class Fastening:
                                 continue
                             key = (driver["entity"] if driver else None, feature.entity, upper["key"], lower["key"])
                             candidates[key] = (feature, screw, upper, lower)
+                    for hole in holes if self.blind else ():
+                        if not blind_mating(hole, screw, cfg) or len(held & self.component(hole["entity"])) > 1:
+                            continue
+                        if cfg.mode == "seat" and not all(self.is_stationary(eid) for eid in (feature.entity, hole["entity"])):
+                            continue
+                        key = (driver["entity"] if driver else None, feature.entity, hole["key"], None)
+                        candidates[key] = (feature, screw, hole, None)
         ready = self.dwell.update(candidates, sim.time, cfg.dwell)
         # With centimetre tolerances adjacent bores can both qualify. Prefer the
         # closest screw-to-upper and upper-to-lower pair, independent of ID order.
         def distance(key):
             _, screw, upper, lower = candidates[key]
+            if lower is None:
+                return np.linalg.norm(screw["tip"] - upper["entry"])
             return (np.linalg.norm(screw["tip"] - upper["entry"])
                     + np.linalg.norm(upper["entry"] - lower["entry"]
                                      - upper["depth"] * upper["axis"]))
@@ -133,7 +150,7 @@ class Fastening:
             if STATE_KEY in sim.template.entity(feature.entity).state_vars:
                 continue
             used = occupied(sim.template)
-            if upper["key"] in used or lower["key"] in used:
+            if upper["key"] in used or (lower is not None and lower["key"] in used):
                 continue
             self.attach(key[0], feature, screw, upper, lower)
 
@@ -148,8 +165,10 @@ class Fastening:
                 sim.model.geom_contype[gid] = sim.model.geom_conaffinity[gid] = 0
         mujoco.mj_forward(sim.model, sim.data)
         welds = []
-        for pair in (tuple(sorted((upper["entity"], lower["entity"]))),
-                     tuple(sorted((upper["entity"], feature.entity)))):
+        pairs = [tuple(sorted((upper["entity"], feature.entity)))]
+        if lower is not None:
+            pairs.insert(0, tuple(sorted((upper["entity"], lower["entity"]))))
+        for pair in pairs:
             a, b = pair
             rel = self.welds.get(pair)
             if rel is None:
@@ -161,7 +180,7 @@ class Fastening:
                 sim.model.eq_data[eq, 3:10] = [*rel["p"], *rel["q"]]
                 sim.data.eq_active[eq] = True
             welds.append({"a": a, "b": b, "rel": rel})
-        holes = [{"entity": h["entity"], "link": h["link"], "hole": h["key"][2]} for h in (upper, lower)]
+        holes = [{"entity": h["entity"], "link": h["link"], "hole": h["key"][2]} for h in (upper, lower) if h is not None]
         sim.template.entity(feature.entity).state_vars[STATE_KEY] = exact({"holes": holes, "welds": welds})
         for rs in sim.robots.values():
             for g in rs.grippers.values():

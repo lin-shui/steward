@@ -1,0 +1,20 @@
+{
+  "status": "incomplete",
+  "controller": "doro-bot",
+  "phase": "phase1",
+  "task": "Find the target cup.",
+  "doroOutcome": {"reason": "gave_up", "summary": "Could not locate the target.", "modelCalls": 2},
+  "goal": {
+    "satisfied": 4,
+    "total": 5,
+    "complete": false,
+    "failed": false
+  },
+  "transcript": [
+    {
+      "role": "tool",
+      "tool": "Observe",
+      "status": "completed"
+    }
+  ]
+}

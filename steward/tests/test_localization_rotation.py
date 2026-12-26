@@ -187,6 +187,7 @@ def test_large_reverse_turns_keep_prediction_when_no_targets(kitchen_root, tmp_p
 
 @pytest.mark.steward_extension
 @pytest.mark.skipif(os.environ.get("STEWARD_LOCALIZATION_EXPERIMENT") != "1", reason="opt in to simulation mask experiment")
+@pytest.mark.usefixtures("simulated_localization")
 def test_large_reverse_turns_with_simulated_masks(kitchen_root, tmp_path):
     result = _run_rotation(kitchen_root, tmp_path, 0, None, real_sam=False, simulated=True)
     assert result["acceptedCorrections"] > 0

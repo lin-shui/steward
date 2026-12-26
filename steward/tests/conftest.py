@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -75,6 +76,39 @@ def pytest_sessionfinish(session, exitstatus):
     if any(terminal.stats.get(outcome) for outcome in ("skipped", "xfailed", "xpassed")):
         terminal.write_line("Every selected Steward core test must pass without skipping or xfail.", red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture
+def run_with_rendering():
+    """Service main-thread camera requests while a mission waits on the robot API."""
+    def run(host, work, *args, **kwargs):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(work, *args, **kwargs)
+            while not task.done():
+                host.pump(0.05)
+            return task.result()
+
+    return run
+
+
+@pytest.fixture
+def simulated_localization(request, monkeypatch):
+    """Supply the simulated masks and config when running outside the motion matrix."""
+    if os.environ.get("STEWARD_LOCALIZATION_EXPERIMENT") != "1":
+        return
+    if request.config.pluginmanager.hasplugin("motion_matrix_plugin"):
+        return
+    root = TESTS_DIR.parent
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    options = request.config.option
+    if "STEWARD_MATRIX_LOCALIZATION_CONFIG" not in os.environ:
+        config = options.localization_config or str(root / "config/localization.toml")
+        monkeypatch.setenv("STEWARD_MATRIX_LOCALIZATION_CONFIG", config)
+    if (options.localization_experiment or options.apply_localization) and options.localization_mask_source == "simulation":
+        return  # localization_options already installed the simulated masks.
+    from motion_matrix_simulation_masks import install
+
+    install(monkeypatch, lambda fn: fn())
 
 
 @pytest.fixture(autouse=True)

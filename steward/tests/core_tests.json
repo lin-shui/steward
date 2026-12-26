@@ -16,6 +16,7 @@
     "test_the_robot_port_names_its_cameras_and_refuses_others"
   ],
   "test_chat.py": [
+    "test_console_routes_sys2_without_keys_and_restores_the_profile_default",
     "test_stopping_a_robot_turn_ends_the_run_and_releases_control",
     "test_switching_robot_changes_control_endpoint_prompt_and_session",
     "test_a_task_given_anew_stops_the_running_turn_and_starts_a_new_conversation",
@@ -61,6 +62,7 @@
   "test_views.py": ["test_the_host_renders_the_world_off_the_main_thread_and_relays_the_robot_rendered_ego_view"],
   "test_world.py": [
     "test_running_clock_restarts_after_reset_and_does_not_jump_on_speed_change",
+    "test_perception_can_renew_while_rendering_owns_the_world_lock",
     "test_with_freeze_idle_the_world_steps_only_while_a_caller_waits_for_time_to_pass"
   ]
 }

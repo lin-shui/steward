@@ -69,12 +69,80 @@ from steward.ego.segmenter import DepthClusters, Segmenter, SegmenterError
 from steward.ego.segmentation_preview import SegmentationPreview
 from steward.ego.skills import MotionConfig, SkillExecutor, SkillFailed
 from steward.math3d import matrix_from_quat, pose_compose, pose_inverse, quat_rotate, wrap_angle, yaw_from_quat
-from steward.net import HttpError, call
+from steward.net import HttpError, call, robot_command_timeout_s
 from steward.scene.schema import SceneState
 from steward.viewloop import ViewLoop
 
 if TYPE_CHECKING:
     from steward.ego.view import EgoViewRenderer
+
+
+
+def _top_face_pitch(points, yaw: float):
+    """Opt-in, STEWARD_BODY_TILT_FIX=1: pitch (rad) of a long body's top
+    face along its heading ``yaw``, from world RGB-D points: the 90th-percentile height in ten bins along
+    the long axis, Theil-Sen slope (a fin or a part on top fills at most two bins). Returns
+    ``(pitch, yaw)`` or None when the points span under 10 cm, too few bins, or the fit is loose.
+    Positive pitch: the top face rises toward +heading."""
+    if points.ndim != 2 or points.shape[0] < 80 or points.shape[1] != 3:
+        return None
+    u = points[:, 0] * math.cos(yaw) + points[:, 1] * math.sin(yaw)
+    lo, hi = float(np.quantile(u, .02)), float(np.quantile(u, .98))
+    if hi - lo < .10:
+        return None
+    edges = np.linspace(lo, hi, 11)
+    bins = []
+    for a, b in zip(edges[:-1], edges[1:]):
+        m = (u >= a) & (u < b)
+        if int(m.sum()) >= 8:
+            bins.append((float((a + b) / 2), float(np.quantile(points[m, 2], .9))))
+    if len(bins) < 6:
+        return None
+    slopes = [(z2 - z1) / (u2 - u1) for (u1, z1), (u2, z2) in itertools.combinations(bins, 2) if u2 - u1 > 1e-6]
+    slope = float(np.median(slopes))
+    zs = np.array([z - slope * c for c, z in bins])
+    resid = np.abs(zs - np.median(zs))
+    if float(np.median(resid)) > .003:
+        return None
+    pitch = math.atan(slope)
+    if abs(pitch) < math.radians(2.0) or abs(pitch) > math.radians(30.0):
+        return (0.0, yaw) if abs(pitch) < math.radians(2.0) else None
+    return (pitch, yaw)
+
+
+def _tilt_from_quat(quat, v):
+    """Opt-in, STEWARD_BODY_TILT_FIX=1: turn ``v`` by the minimal
+    rotation that takes straight up to the detected body's z axis (whichever sign points up); no
+    change past 30 deg (not a resting tilt)."""
+    from steward.math3d import quat_rotate
+    u = np.asarray(quat_rotate(quat, [0.0, 0.0, 1.0]), float)
+    if u[2] < 0:
+        u = -u
+    angle = math.acos(max(-1.0, min(1.0, float(u[2]))))
+    if angle < math.radians(1.0) or angle > math.radians(30.0):
+        return list(v)
+    axis = np.cross([0.0, 0.0, 1.0], u)
+    axis /= np.linalg.norm(axis)
+    v = np.asarray(v, float)
+    c, s_ = math.cos(angle), math.sin(angle)
+    return (v * c + np.cross(axis, v) * s_ + axis * float(axis @ v) * (1 - c)).tolist()
+
+
+def _pitch_vector(v, pitch: float, yaw: float):
+    """Rotate ``v`` as a top-face normal is turned by a ``pitch`` that raises the face toward ``yaw``."""
+    v = np.asarray(v, float)
+    if pitch == 0.0:
+        return v.tolist()
+    axis = np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+    angle = -pitch  # turning +z about the across axis by -pitch tips it toward -heading (face rising toward +heading)
+    c, s_ = math.cos(angle), math.sin(angle)
+    out = v * c + np.cross(axis, v) * s_ + axis * float(axis @ v) * (1 - c)
+    return out.tolist()
+
+# Age and distance limits for accepting an upright screw view at a hole.
+FRESH_SEAT_TIP_S = 60.0
+FRESH_SEAT_TIP_M = 0.005
+SEAT_TIP_RELAX_M = 0.015  # STEWARD_SEAT_TIP_RELAX_FIX: a standing screw this close to a hole is seated on it
 
 
 @dataclass(frozen=True)
@@ -117,6 +185,12 @@ class RuntimeConfig:
     relocate_fallback_score: float = 0.55
     relocate_max_dz_m: float = 0.12  # an instance this far off in height is a different thing
     fresh_look_every_s: float = 10.0  # a retried pick of the same target reuses the last look
+    block_max_actions: int = 32
+    block_navigation_span_m: float = 30.0
+    block_linear_tol_m: float = 0.01
+    block_angular_tol_rad: float = 0.01
+    block_aperture_tol_m: float = 0.002
+    block_settle_s: float = 12.0  # simulated seconds for a body setpoint to reach its encoder target
     redock_max_m: float = 0.12  # a correction this small is folded into the plan; larger re-plans
     # Robot-side segmentation (frames without instance masks): a frame is segmented when the camera
     # moved or turned this much since the last segmented frame and at least ``keyframe_min_s`` of
@@ -188,6 +262,8 @@ PICK_PROMPTS: dict[str, tuple[str, ...]] = {
     "mug": ("mug", "cup"),
     "wine_glass": ("wine glass", "glass"),
     "bowl": ("bowl", "dish"),
+    "pot": ("pot", "saucepan"),
+    "plate": ("plate", "dish"),
 }
 
 
@@ -265,6 +341,16 @@ def _detection_reading(frame: dict, cams: dict, believed: np.ndarray, cfg) -> np
     return best
 
 
+def _sam_keyframe_throttle() -> tuple[float, float] | None:
+    """``STEWARD_SAM_KEYFRAME_THROTTLE=min_s,max_s`` turns on
+    :meth:`EgoRuntime._keyframe_due_throttled`; unset (the default) keeps Steward's keyframes."""
+    raw = os.environ.get("STEWARD_SAM_KEYFRAME_THROTTLE")
+    if not raw:
+        return None
+    min_s, max_s = (float(v) for v in raw.split(","))
+    return min_s, max_s
+
+
 class RobotLink:
     """HTTP client of one robot port: the only path between the Ego System and the world."""
 
@@ -323,11 +409,16 @@ class RobotLink:
             raw imaging instead of detections."""
             return call("GET", f"{self.url}/sensors/rgbd" + ("" if camera is None else f"?camera={camera}"))
 
+    def rgbd_snapshot(self, camera: str) -> bytes:
+        """Request one synchronized frame without starting a streaming camera worker."""
+        return call("GET", f"{self.url}/sensors/rgbd/snapshot?camera={camera}", timeout=60.0)
+
     def command(self, cmd: dict) -> None:
+        cmd_timeout = robot_command_timeout_s()
         if _assembly_enabled():
-            self._motion_call("POST", "/command", cmd)
+            self._motion_call("POST", "/command", cmd, timeout=cmd_timeout)
         else:
-            call("POST", f"{self.url}/command", cmd)
+            call("POST", f"{self.url}/command", cmd, timeout=cmd_timeout)
 
     def telemetry(self, scene: dict) -> None:
         call("POST", f"{self.url}/telemetry", scene)
@@ -369,7 +460,10 @@ class RobotLink:
         this control loop or input run (:meth:`WorldSim.wait_until`); return the world time then.
         Passive waits can remain idle indefinitely; pulling waits time out after 60 seconds."""
         body = {"hold": hold, "rank": rank, "pulls": pulls, **({} if t is None else {"until": t})}
-        deadline = time.monotonic() + 60.0
+        # Opt-in, STEWARD_CLOCK_WAIT_S: lengthens this wait. With
+        # robot-side SAM shared by several cases one keyframe can hold the world for over a minute.
+        limit = float(os.environ.get("STEWARD_CLOCK_WAIT_S") or 60.0)
+        deadline = time.monotonic() + limit
         last = ""
         while True:
             try:
@@ -381,7 +475,7 @@ class RobotLink:
                     raise
                 last = str(exc)
                 if pulls and time.monotonic() >= deadline:
-                    raise SkillFailed("robot clock wait timed out after 60 s" +
+                    raise SkillFailed(f"robot clock wait timed out after {limit:g} s" +
                                       (f" ({last})" if "paused" in last else "")) from exc
 
     def arm(self, hold: str, t: float | None = None, rank: int = 0, pulls: bool = True) -> None:
@@ -463,6 +557,31 @@ def in_view(cam: dict, intrinsics: dict, point: np.ndarray, margin: float) -> bo
     f = (h / 2.0) / math.tan(math.radians(intrinsics["fovy"]) / 2.0)
     u, v = w / 2.0 - y * f / x, h / 2.0 - z * f / x
     return margin * w <= u <= (1.0 - margin) * w and margin * h <= v <= (1.0 - margin) * h
+
+
+# Opt-in, STEWARD_HANDOFF_PIXELS_FIX: fewest pixels a camera in charge
+# must image a region's box with (at its perception resolution) to take the region over: three
+# times a region's ``PerceptionConfig.min_points``.
+HANDOFF_MIN_PIXELS = 3 * PerceptionConfig().min_points
+
+
+def _imaged_pixels(cam: dict, intrinsics: dict, corners: np.ndarray, rows_per_degree: float) -> float:
+    """Pixels of the image rectangle around ``corners`` (eight box corners in the map frame) in the
+    pinhole camera at ``cam``, at the resolution perception segments that camera's frames at
+    (:func:`steward.ego.perception.decimated` to ``rows_per_degree`` rows per degree of ``fovy``)."""
+    h = int(intrinsics["height"])
+    step = -(-h // max(1, math.ceil(rows_per_degree * float(intrinsics["fovy"]))))
+    rows = h // step if step > 1 else h
+    f = (rows / 2.0) / math.tan(math.radians(intrinsics["fovy"]) / 2.0)
+    inv = pose_inverse(cam)
+    us, vs = [], []
+    for c in corners:
+        x, y, z = pose_compose(inv, {"p": [float(v) for v in c], "q": [1.0, 0.0, 0.0, 0.0]})["p"]
+        if x <= 0.05:
+            return 0.0
+        us.append(-y * f / x)
+        vs.append(-z * f / x)
+    return (max(us) - min(us)) * (max(vs) - min(vs))
 
 
 class EgoRuntime:
@@ -572,6 +691,7 @@ class EgoRuntime:
         self._roles: dict[str, str] = {}  # the latest role assignment, kept unless clearly outweighed
         self.activity: collections.deque[dict] = collections.deque(maxlen=ACTIVITY_MAX)
         self._activity_ids = itertools.count(1)
+        self.body_controls = None
         self.boot = uuid.uuid4().hex  # a console drops the activity it shows when this changes
         self._input_lock = threading.Lock()
         self.inputs: list[dict] = []  # Ego API requests as applied, with their world time (:meth:`apply`)
@@ -717,6 +837,8 @@ class EgoRuntime:
                         # the new pipeline; what the gripper holds and the running skill are kept.
                         self.estimator.forget_objects()
                     self.perception_mode = mode
+                    for planner in self._arm_esims.values():
+                        planner.piper_detections = planner.arm.config if mode == "detections" else None
                     self.segmentation_preview.clear()
                     self._keyframe = {}
                     self._pose_sample = None
@@ -737,29 +859,15 @@ class EgoRuntime:
                 unmasked = [pair for pair in pairs if pair[0]["mask"] is None]
                 if unmasked and not self._segment(unmasked):
                     pairs = [pair for pair in pairs if pair[0]["mask"] is not None]
-                frames = [rgbd for rgbd, _whole in pairs]
-                localization_frames = self._localization_frames(frame, frames)
-                with self._lock:
-                    if self._new_episode(frame):
-                        self._restart()
-                    self._advance_localization(frame, localization_frames)
-                    frame = self._feedback_header(frame)
-                    pairs = [(self._feedback_frame(rgbd), self._feedback_frame(full)) for rgbd, full in pairs]
-                    frames = [rgbd for rgbd, _whole in pairs]
-                    self._keep_motion_belief()  # what a motion loop reads while this update runs
-                    if not frames:
-                        self.estimator.update_body(frame)
-                    for rgbd, full in pairs:
-                        self.estimator.update_rgbd(rgbd, defer=self._handoff(rgbd, frames))
-                        self._look_at_faces(full)
-                    self._publish_view_scene()
-                    self._keep_motion_belief()
+                self._fuse_camera_frames(frame, pairs)
                 return
             frame = {**frame, "cameras": [c for c in frame.get("cameras", []) if c["id"] in cameras],
                      "detections": [d for d in frame.get("detections", []) if d.get("camera") in cameras]}
             localization_frames = self._localization_frames(frame, [])
             self._latest_frame = frame  # fresh looks read this frame; renders stay on this thread alone
             with self._lock:
+                if self._stale_frame(frame):
+                    return
                 if self._new_episode(frame):
                     self._restart()
                 self._advance_localization(frame, localization_frames)
@@ -768,6 +876,30 @@ class EgoRuntime:
                 self.estimator.update(frame)
                 self._publish_view_scene()
                 self._keep_motion_belief()
+
+    def _fuse_camera_frames(self, frame, pairs):
+        """Publish synchronized camera estimates and return the fused pairs, or None for a stale batch."""
+        frames = [rgbd for rgbd, _whole in pairs]
+        localization_frames = self._localization_frames(frame, frames)
+        with self._lock:
+            if self._stale_frame(frame):
+                self._redraw_stale_keyframe(frame, pairs)
+                return None
+            if self._new_episode(frame):
+                self._restart()
+            self._advance_localization(frame, localization_frames)
+            frame = self._feedback_header(frame)
+            pairs = [(self._feedback_frame(rgbd), self._feedback_frame(full)) for rgbd, full in pairs]
+            frames = [rgbd for rgbd, _whole in pairs]
+            self._keep_motion_belief()  # what a motion loop reads while this update runs
+            if not frames:
+                self.estimator.update_body(frame)
+            for rgbd, full in pairs:
+                self.estimator.update_rgbd(rgbd, defer=self._handoff(rgbd, frames))
+                self._look_at_faces(full)
+            self._publish_view_scene()
+            self._keep_motion_belief()
+        return pairs
 
     if _assembly_enabled():
         def _observe_decision(self, reason, skill=None):
@@ -877,6 +1009,9 @@ class EgoRuntime:
                 frames = [rgbd for rgbd, _whole in pairs]
                 localization_frames = self._localization_frames(frame, frames)
                 with self._lock:
+                    if self._stale_frame(frame):
+                        self._redraw_stale_keyframe(frame, pairs)
+                        return
                     if self._new_episode(frame):
                         self._restart()
                     self._advance_localization(frame, localization_frames)
@@ -941,6 +1076,8 @@ class EgoRuntime:
             localization_frames = self._localization_frames(frame, [])
             self._latest_frame = frame
             with self._lock:
+                if self._stale_frame(frame):
+                    return
                 if self._new_episode(frame):
                     self._restart()
                 self._advance_localization(frame, localization_frames)
@@ -1185,6 +1322,9 @@ class EgoRuntime:
             return True
         odo, was = frame["odometry"], last["odometry"]
         elapsed = float(frame["stamp"]) - float(last["stamp"])
+        throttle = _sam_keyframe_throttle()
+        if throttle is not None:
+            return self._keyframe_due_throttled(frame, camera, last, elapsed, *throttle)
         if elapsed < 0 or elapsed >= cfg.keyframe_max_s:
             return True
         moved = math.hypot(odo["x"] - was["x"], odo["y"] - was["y"]) >= cfg.keyframe_move_m
@@ -1204,16 +1344,70 @@ class EgoRuntime:
             and changed
         return elapsed >= cfg.keyframe_min_s and (moved or turned or handled or settled)
 
+    def _keyframe_due_throttled(self, frame: dict, camera: str, last: dict, elapsed: float,
+                                min_s: float, max_s: float) -> bool:
+        """Opt-in, ``STEWARD_SAM_KEYFRAME_THROTTLE=min_s,max_s``:
+        :meth:`_keyframe_due` with fewer keyframes outside a look-around. Each keyframe costs the
+        remote SAM service ~5 s of its four workers (15 s when several cases share it) while the
+        world waits, and driving or arm motion made every perception period a keyframe.
+
+        - A look-around keeps Steward's own sampling (every period while it turns, a stop on
+          each dwell): it is how a small cup is found.
+        - Otherwise a move, turn or arm motion makes a keyframe only ``min_s`` of world time
+          after the last one; the base or arm coming to rest still makes one at once (the view a
+          pick or place is planned from).
+        - A robot that has not moved at all since the last keyframe is segmented again only
+          every ``max_s`` instead of ``keyframe_max_s``: nothing in these scenes moves by itself,
+          and the agent thinking for a minute cost several identical keyframes."""
+        cfg = self.config
+        if elapsed < 0:
+            return True
+        odo, was = frame["odometry"], last["odometry"]
+        look = bool(self.executor._look)
+        closed_look = look and not self.executor.config.inspect_closed_drawers
+        yaw_eps = 0.005 if closed_look else 0.02
+        turn_rad = 0.04 if closed_look else cfg.keyframe_turn_rad
+        moved = math.hypot(odo["x"] - was["x"], odo["y"] - was["y"]) >= cfg.keyframe_move_m
+        turned = abs(wrap_angle(odo["yaw"] - was["yaw"])) >= turn_rad
+        handled = camera == self.near_camera and self._arm_moved(last, frame)
+        changed = math.hypot(odo["x"] - was["x"], odo["y"] - was["y"]) >= 0.02 \
+            or abs(wrap_angle(odo["yaw"] - was["yaw"])) >= yaw_eps
+        still = self._still_since is not None and float(frame["stamp"]) - self._still_since >= cfg.keyframe_still_s
+        if look:
+            return elapsed >= cfg.keyframe_max_s or moved or turned or handled or (still and changed)
+        arm_at_rest = camera == self.near_camera and not self._arm_moving(frame) and self._arm_moved(last, frame)
+        if still and (changed or arm_at_rest):
+            return True  # come to rest somewhere new: the view the next plan is made from
+        if moved or turned or handled:
+            return elapsed >= min_s
+        return elapsed >= max_s
+
+    def _arm_moving(self, frame: dict) -> bool:
+        """Whether the arm's joints changed since the
+        previous polled frame (by a tenth of the keyframe step), for :meth:`_keyframe_due_throttled`."""
+        prev, self._arm_sample = getattr(self, "_arm_sample", None), dict(frame.get("joints", {}))
+        if prev is None:
+            return True
+        for jid, kind in self._arm_joints.items():
+            if jid in prev and jid in frame.get("joints", {}):
+                dq = frame["joints"][jid] - prev[jid]
+                step = self.config.keyframe_arm_m if kind == "prismatic" else self.config.keyframe_arm_turn_rad
+                if abs(dq if kind == "prismatic" else wrap_angle(dq)) >= 0.1 * step:
+                    return True
+        return False
+
     def _arm_moved(self, last: dict, frame: dict) -> bool:
         """Whether arm motion or any gripper's state changed enough for a near-camera keyframe."""
-        grips = frame.get("grippers") or {"gripper": frame["gripper"]}
-        previous = last.get("grippers") or {"gripper": last["gripper"]}
-        if grips.keys() != previous.keys():
+        current, previous = dict(frame.get("grippers") or {}), dict(last.get("grippers") or {})
+        if "gripper" in frame or "gripper" in last:
+            current[""] = frame.get("gripper") or {}
+            previous[""] = last.get("gripper") or {}
+        if current.keys() != previous.keys():
             return True
-        for lid, grip in grips.items():
-            was = previous[lid]
+        for link, grip in current.items():
+            was = previous[link]
             if (grip.get("state") != was.get("state")
-                    or any(bool(grip.get(key)) != bool(was.get(key)) for key in ("holding", "holdingHandle"))):
+                    or any(bool(grip.get(k)) != bool(was.get(k)) for k in ("holding", "holdingHandle"))):
                 return True
         for jid, kind in self._arm_joints.items():
             if jid not in frame["joints"] or jid not in last["joints"]:
@@ -1243,7 +1437,14 @@ class EgoRuntime:
             if near_region == near:
                 return False
             return any(all(in_view(pose, intrinsics, c, cfg.handoff_margin) for c in corners)
+                       and (not resolve or _imaged_pixels(pose, intrinsics, corners, rows_per_degree) >= HANDOFF_MIN_PIXELS)
                        for is_near, pose, intrinsics in views if is_near == near_region)
+        # Opt-in, STEWARD_HANDOFF_PIXELS_FIX=1: hands a region over only to
+        # a camera in charge that images it with enough pixels to measure it. The wide near camera
+        # (480x360, 100 deg) shows a 2 cm screw head a metre away as a few pixels, under a region's
+        # ``min_points``: the head camera deferred every screw to it and the screws never got a track.
+        resolve = os.environ.get("STEWARD_HANDOFF_PIXELS_FIX") == "1"
+        rows_per_degree = cfg.perception_rows_per_degree
         return defer
 
     def _perception_rows(self, rgbd: dict) -> int:
@@ -1309,6 +1510,10 @@ class EgoRuntime:
             cam = self.estimator.camera_pose(rgbd["header"]["odometry"], rgbd["camera"])
         up_cam = matrix_from_quat(cam["q"]).T @ np.array([0.0, 0.0, 1.0])
         depth = self._depth_without_body(rgbd)
+        if self.fixed_base:
+            import inspect
+            if "fixed_base" in inspect.signature(self.segmenter.clusters).parameters:
+                return depth, up_cam, self.segmenter.clusters(depth, rgbd["fovy"], up_cam, fixed_base=True)
         return depth, up_cam, self.segmenter.clusters(depth, rgbd["fovy"], up_cam)
 
     def _segment(self, pairs: list[tuple[dict, dict]]) -> bool:
@@ -1470,6 +1675,30 @@ class EgoRuntime:
             scene = self._view_scene
         ego, version, stamp = scene
         return renderer.render(ego, settings), "image/jpeg", {"esVersion": version, "t": round(stamp, 3)}
+
+    def _redraw_stale_keyframe(self, frame: dict, pairs: list) -> None:
+        """Return a discarded keyframe's slot so the next poll can segment the view. Leave a slot already
+        booked by a newer frame alone."""
+        for rgbd, _whole in pairs:
+            camera, header = rgbd["camera"], rgbd["header"]
+            booked = self._keyframe.get(camera)
+            if booked is not None and (booked is header or booked.get("stamp") == header.get("stamp")):
+                del self._keyframe[camera]
+                self.segmentation["redrawn"] = int(self.segmentation.get("redrawn", 0)) + 1
+
+    def _stale_frame(self, frame: dict) -> bool:
+        """Skip out-of-order updates within a numbered episode.
+
+        Without episode numbers, a clock rollback of at least five seconds signals a reset.
+        A change in numbering always goes through the normal episode transition.
+        """
+        if frame.get("episode") != self._episode:
+            return False
+        lag = float(self.estimator.stamp) - float(frame["stamp"])
+        if lag > 1e-6 and (self._episode is not None or lag < 5.0):
+            self.stale_frames_skipped = getattr(self, "stale_frames_skipped", 0) + 1
+            return True
+        return False
 
     def _new_episode(self, frame: dict) -> bool:
         """Whether ``frame`` is from a new episode (the console's reset action or a scenario load): its
@@ -1971,6 +2200,8 @@ class EgoRuntime:
         with self._lock:
             for obj in objects:
                 track = self.estimator.tracks.get(obj["id"])
+                if track is not None and self.body_controls is not None:
+                    obj["observedAt"] = track.last_seen
                 if track is not None and track.held and track.grasp_association is not None:
                     obj["graspAssociation"] = dict(track.grasp_association)
                 if track is not None and track.placement is not None:
@@ -2095,6 +2326,22 @@ class EgoRuntime:
                 tip_source = track.tip_roll_source if track is not None else "unknown"
             q = ent.pose.value["q"]
             origin = ent.pose.value["p"]
+            tilt = None
+            det_tilt = None
+            if (os.environ.get("STEWARD_BODY_TILT_FIX") == "1"
+                    and ent.category.value in ("airplane_fuselage", "toy_airplane")):
+                with self._lock:
+                    view = getattr(track, "manipulation_view", None) if track is not None else None
+                    held = bool(getattr(track, "held", False)) if track is not None else False
+                    stamp = float(self.estimator.stamp)
+                if view is not None and not held and stamp - float(view["stamp"]) <= 5.0:
+                    from steward.math3d import yaw_from_quat
+                    tilt = _top_face_pitch(np.asarray(view["points"], float), yaw_from_quat(q))
+                with self._lock:
+                    raw = dict(getattr(track, "raw_det", None) or {}) if track is not None else {}
+                if (tilt is None and not held and raw.get("quat") is not None
+                        and stamp - float(raw.get("stamp", -1e9)) <= 5.0):
+                    det_tilt = raw["quat"]
             holes = []
             for aff in ent.rigid.links[0].affordances:
                 value = aff.value
@@ -2106,6 +2353,11 @@ class EgoRuntime:
                 through = bool(hole.get("through"))
                 world_p = [origin[i] + quat_rotate(q, body_p)[i] for i in range(3)]
                 world_n = quat_rotate(q, body_n)
+                if tilt is not None:
+                    world_n = _pitch_vector(world_n, *tilt)
+                elif det_tilt is not None:
+                    # Detection orientation: only its tilt off vertical (the record frame keeps the sense).
+                    world_n = _tilt_from_quat(det_tilt, world_n)
                 up_dot = float(world_n[2])
                 # Through-holes are insertable from either face when the axis is vertical.
                 if through:
@@ -2149,6 +2401,9 @@ class EgoRuntime:
                 "holesFaceUp": any_up,
                 "holes": holes,
                 "hint": hint,
+                **({"observedPitchDeg": round(math.degrees(tilt[0]), 2)} if tilt is not None else {}),
+                **({"tiltSource": "points" if tilt is not None else "detection"}
+                   if tilt is not None or det_tilt is not None else {}),
             }
 
         def _drive_screw_tip_gate(self, target: object) -> str | None:
@@ -2165,6 +2420,25 @@ class EgoRuntime:
                     return f"unknown screw target {target!r}"
                 tip_source = track.tip_roll_source
                 tip = float(track.tip_roll)
+                raw = dict(track.raw_det) if getattr(track, "raw_det", None) else None
+                stamp = float(self.estimator.stamp)
+                category = track.category
+            if (tip_source != "observed" and os.environ.get("STEWARD_FRESH_SEAT_TIP_FIX") == "1"
+                    and category == "toy_screw" and self._fresh_seat_tip(target, raw, stamp)):
+                # A fresh upright view at a hole can establish the tip even if the fused track has not
+                # confirmed it.
+                self.fresh_seat_tips = getattr(self, "fresh_seat_tips", 0) + 1
+                return None
+            if (tip_source != "observed" and os.environ.get("STEWARD_SEAT_TIP_RELAX_FIX") == "1"
+                    and category == "toy_screw"):
+                seat = self._standing_seat_tip(target)
+                if seat is None:
+                    self.relaxed_seat_tips = getattr(self, "relaxed_seat_tips", 0) + 1
+                    return None
+                return (
+                    f"{target} tip not yet confirmed by camera (tipSource={tip_source}; {seat}); "
+                    "ego_observe / ego_screw_holes until tipSource=observed and the screw stands "
+                    "tip-down in the hole with head up, then drive_screw again")
             if tip_source != "observed":
                 return (
                     f"{target} tip not yet confirmed by camera (tipSource={tip_source}); "
@@ -2175,6 +2449,54 @@ class EgoRuntime:
                     f"{target} is not upright tip-down (tipRollDeg={math.degrees(tip):.0f}); "
                     "insert_screw_into_hole (or place tip-down) into the hole with head up, then observe again")
             return None
+
+        def _standing_seat_tip(self, target: str) -> str | None:
+            """Allow an unheld, standing screw on a hole without a confirmed tip. Keep the tilt limit for
+            previously observed tips."""
+            with self._lock:
+                track = self.estimator.tracks.get(target)
+                if track is None:
+                    return "unknown track"
+                if track.held or track.carried:
+                    return "held"
+                size = np.asarray(track.size, float)
+                pos = np.asarray(track.pos, float)
+            if float(size[2]) < float(max(size[0], size[1])):
+                return f"box {size.round(3).tolist()} not taller than wide"
+            es = self.ego_state()
+            screw = es.find(target)
+            mate = self.esim._holed_part_under_screw(es, screw) if screw is not None else None
+            if mate is None or mate.category.value == "toy_screw":
+                return "no holed part under it"
+            from steward.math3d import matrix_from_quat
+            mp = np.asarray(mate.pose.value["p"], float)
+            mr = matrix_from_quat(mate.pose.value["q"])
+            gaps = [float(np.hypot(*((mp + mr @ np.asarray(h["p"][:3], float))[:2] - pos[:2])))
+                    for h in self.esim._screw_holes(mate)]
+            if not gaps or min(gaps) > SEAT_TIP_RELAX_M:
+                return f"{min(gaps) if gaps else float('nan'):.3f} m from the nearest hole of {mate.id}"
+            return None
+
+        def _fresh_seat_tip(self, target: str, raw: dict | None, stamp: float) -> bool:
+            """Whether the latest raw RGB-D view is fresh, upright and close to a hole on the mate."""
+            if raw is None or raw.get("tip") is None or abs(float(raw["tip"])) > 0.1:
+                return False
+            if stamp - float(raw.get("stamp", -1e9)) > FRESH_SEAT_TIP_S:
+                return False
+            es = self.ego_state()
+            screw = es.find(target)
+            mate = self.esim._holed_part_under_screw(es, screw) if screw is not None else None
+            if mate is None or mate.category.value == "toy_screw":
+                return False
+            from steward.math3d import matrix_from_quat
+            mp = np.asarray(mate.pose.value["p"], float)
+            mr = matrix_from_quat(mate.pose.value["q"])
+            pos = np.asarray(raw["pos"], float)
+            for hole in self.esim._screw_holes(mate):
+                hp = mp + mr @ np.asarray(hole["p"][:3], float)
+                if float(np.hypot(*(hp[:2] - pos[:2]))) <= FRESH_SEAT_TIP_M:
+                    return True
+            return False
 
         def _insert_screw_tip_gate(self, screw_id: object | None = None, gripper: str | None = None) -> str | None:
             """Refuse insert until the held screw's tip end is camera-confirmed.
@@ -2217,6 +2539,14 @@ class EgoRuntime:
                 self._poll_once()
             except Exception:  # noqa: BLE001 - verify from last belief when sensors fail
                 pass
+            if os.environ.get("STEWARD_HONEST_RECEIPTS") == "1":
+                # Only a view taken after the release counts.
+                with self._lock:
+                    after = float(self.estimator.stamp)
+                state, msg, _raw = self.honest_seat(screw_id, after - 1e-6)
+                if state is not True:
+                    return False, msg
+                return True, msg
             es = self.ego_state()
             target = es.find(screw_id)
             if target is None:
@@ -2270,6 +2600,118 @@ class EgoRuntime:
             if not receipt.get("feasible"):
                 return None
             return receipt.get("plan") or None
+
+    def _fresh_raw_detection(self, track_id: str, after: float, wait_s: float = 2.5) -> dict | None:
+        """Poll the cameras until ``track_id`` has a raw
+        detection newer than ``after`` (estimator stamp), for at most ``wait_s`` wall seconds."""
+        end = time.monotonic() + wait_s
+        while True:
+            try:
+                self._poll_once()
+            except Exception:  # noqa: BLE001 - judge by what was seen
+                pass
+            with self._lock:
+                track = self.estimator.tracks.get(track_id)
+                raw = getattr(track, "raw_det", None) if track is not None else None
+                if raw is not None and raw["stamp"] > after:
+                    return dict(raw)
+            if time.monotonic() > end:
+                return None
+            time.sleep(0.15)
+
+    def honest_seat(self, screw_id: str, after: float) -> tuple[bool | None, str, dict | None]:
+        """Opt-in, STEWARD_HONEST_RECEIPTS=1: judge of a screw in a
+        hole from a detection newer than ``after``: (True, msg, raw) seen upright over a hole;
+        (False, msg, raw) seen fallen / off the hole; (None, msg, None) not seen."""
+        raw = self._fresh_raw_detection(screw_id, after)
+        if raw is None:
+            return None, f"{screw_id} not seen after the motion; seat unverified", None
+        if raw.get("tip") is not None and abs(float(raw["tip"])) > math.radians(20):
+            return False, (f"{screw_id} seen lying or upside down after the motion "
+                           f"(fresh tipRollDeg={math.degrees(float(raw['tip'])):.0f})"), raw
+        es = self.ego_state()
+        target = es.find(screw_id)
+        mate = self.esim._holed_part_under_screw(es, target) if target is not None else None
+        if mate is None:
+            return False, f"{screw_id} seen, but not on a part with screw holes", raw
+        from steward.math3d import matrix_from_quat
+        mp = np.asarray(mate.pose.value["p"], float)
+        mr = matrix_from_quat(mate.pose.value["q"])
+        holes = [(h["id"], mp + mr @ np.asarray(h["p"][:3], float)) for h in self.esim._screw_holes(mate)]
+        if not holes:
+            return False, f"{screw_id} seen, but {mate.id} has no screw holes", raw
+        pos = np.asarray(raw["pos"], float)
+        facing_fix = os.environ.get("STEWARD_HOLE_FACING_FIX") == "1"
+        hole_up: dict[tuple[str, str], float] = {}
+        if facing_fix:
+            # Rank holes that open upward first; height breaks
+            # planar ties (a car on its side has an up and a down hole at one xy).
+            for _e in es.entities:
+                if _e.role == "self":
+                    continue
+                for _h in self.esim._screw_holes(_e):
+                    hole_up[(_e.id, str(_h["id"]))] = self.esim._hole_access_up_dot(_e, _h)
+
+        def _hole_key(kv) -> float:
+            d = float(np.hypot(*(kv[1][:2] - pos[:2])))
+            if facing_fix:
+                owner = kv[2] if len(kv) == 3 else mate
+                if hole_up.get((owner.id, str(kv[0])), 1.0) < 0.5:
+                    d += 1.0
+                d += 0.25 * abs(float(kv[1][2]) - float(pos[2]))
+            return d
+
+        if os.environ.get("STEWARD_FASTENED_PARTS_FIX") == "1":
+            # The support relation can name a stale duplicate
+            # part track; judge against the nearest hole of any holed part at the screw's height.
+            from steward.ego.planner import entity_box as _ebox
+            for ent in es.entities:
+                if ent.id in (mate.id, screw_id) or ent.role == "self" or not self.esim._screw_holes(ent):
+                    continue
+                try:
+                    _b, _bot, etop = _ebox(ent)
+                except Exception:  # noqa: BLE001
+                    continue
+                if not (etop - 0.04 <= pos[2] <= etop + 0.08):
+                    continue
+                ep = np.asarray(ent.pose.value["p"], float)
+                er = matrix_from_quat(ent.pose.value["q"])
+                for h in self.esim._screw_holes(ent):
+                    holes.append((h["id"], ep + er @ np.asarray(h["p"][:3], float), ent))
+            holes = [h if len(h) == 3 else (h[0], h[1], mate) for h in holes]
+            hid, hw, mate = min(holes, key=_hole_key)
+            raw = {**raw, "mateId": mate.id, "holeId": hid}
+        else:
+            hid, hw = min(holes, key=_hole_key)
+        dist = float(np.hypot(*(hw[:2] - pos[:2])))
+        tol = 0.05 if target.category.value != "toy_screw" or max(
+            target.rigid.links[0].geometry["collision"][0]["size"]) > 0.04 else 0.020
+        if dist > tol:
+            return False, (f"{screw_id} seen {dist * 100:.1f} cm from {mate.id}/{hid} after the motion "
+                           f"(max {tol * 100:.1f} cm)"), raw
+        if pos[2] < hw[2] - 0.025:
+            return False, (f"{screw_id} seen {1000 * (hw[2] - pos[2]):.0f} mm below the {hid} entry: "
+                           "fallen beside the hole"), raw
+        return True, f"{screw_id} seen upright over {mate.id}/{hid} ({dist * 1000:.0f} mm)", raw
+
+    def _fastens_part(self, es, part_id: str, screw_id: str) -> bool | None:
+        """Opt-in, STEWARD_FASTENED_PARTS_FIX=1: whether the screw
+        ``screw_id`` stands in one of the part's own holes: within 12 mm of it in plan and from 25 mm
+        below to 35 mm above it. Only such a screw fastens the part (or the mating pair it joins);
+        None when the part or the screw is not in the Ego state. In toy-assembly the welded wing
+        screw e:11 named the landing gear e:24 in its drive record, every pick of the gear was refused,
+        and the gear was never mounted. A wing screw is 2 cm from the fuselage's gear holes in plan."""
+        part, screw = es.find(part_id), es.find(screw_id)
+        if part is None or screw is None:
+            return None
+        sp = np.asarray(screw.pose.value["p"], float)
+        pp = np.asarray(part.pose.value["p"], float)
+        pr = matrix_from_quat(part.pose.value["q"])
+        for h in self.esim._screw_holes(part):
+            hw = pp + pr @ np.asarray(h["p"][:3], float)
+            if float(np.hypot(*(hw[:2] - sp[:2]))) <= 0.012 and -0.025 <= float(sp[2] - hw[2]) <= 0.035:
+                return True
+        return False
 
     def _unsupported(self, track_id: str) -> bool:
         """Whether the object floats where it is believed to be (:meth:`EgoEstimator.unsupported`)."""
@@ -2635,6 +3077,41 @@ class EgoRuntime:
                     result['errors'][camera] = type(exc).__name__
             return result
 
+    def _visible_segments(self, rgbd, camera, pose=None):
+        """Describe size-classified objects visible in a single RGB-D observation."""
+        visible = []
+        if pose is None:
+            with self._lock:
+                pose = self.estimator.camera_pose(rgbd["header"]["odometry"], camera)
+        for seg in segments(rgbd, pose):
+            centre, size, _ = box_of(seg.points)
+            probs = self.estimator.category_probs(size, centre[2] - size[2] / 2, seg.color, seg.invalid_frac,
+                                                  True, seg.semantics)
+            best = max(probs, key=probs.get)
+            visible.append({"category": best, "confidence": round(probs[best], 2), "categories": probs,
+                            "visibleExtentM": [round(float(v), 3) for v in size], "rangeM": round(seg.range, 2),
+                            "camera": camera})
+        return visible
+
+    def _camera_observation(self, frame, full, pose=None):
+        picture = Image.fromarray(full["rgb"])
+        picture.thumbnail((640, 480))
+        with io.BytesIO() as encoded:
+            picture.save(encoded, format="JPEG")
+            return {"t": full["header"]["stamp"], "camera": full["camera"],
+                    "visible": self._visible_segments(frame, full["camera"], pose),
+                    "jpeg": base64.b64encode(encoded.getvalue()).decode("ascii")}
+
+    def observe_camera(self, camera):
+        """Read one named RGB camera with detections from the same exposure."""
+        if camera not in self._cameras(self.link.sensors()):
+            raise ValueError(f"Unknown active camera {camera!r}")
+        full = decode_rgbd(self.link.rgbd(camera))
+        frame = decimated(full, self._perception_rows(full), self.config.depth_join)
+        if frame["mask"] is None and not self._segment([(frame, full)]):
+            raise RuntimeError(f"Segmentation unavailable for {camera}")
+        return self._camera_observation(self._feedback_frame(frame), full)
+
     def observe(self) -> dict:
         if _assembly_enabled():
             with self._observation_io:
@@ -2656,15 +3133,7 @@ class EgoRuntime:
                     if rgbd["mask"] is None and not self._segment([(rgbd, whole)]):
                         raise RuntimeError(f"the {camera} image could not be segmented: {self.segmentation['lastError']}")
                     rgbd = self._feedback_frame(rgbd)
-                    with self._lock:
-                        cam = self.estimator.camera_pose(rgbd["header"]["odometry"], camera)
-                    for seg in segments(rgbd, cam):
-                        centre, size, _ = box_of(seg.points)
-                        probs = self.estimator.category_probs(size, centre[2] - size[2] / 2, seg.color, seg.invalid_frac,
-                                                              True, seg.semantics)
-                        best = max(probs, key=probs.get)
-                        visible.append({"category": best, "confidence": round(probs[best], 2), "rangeM": round(seg.range, 2),
-                                        "camera": camera})
+                    visible.extend(self._visible_segments(rgbd, camera))
             else:
                 visible = []
                 for d in frame["detections"]:
@@ -2874,6 +3343,32 @@ class EgoRuntime:
                         self.receipts[receipt["id"]] = receipt
                         self._receipt_generation[receipt["id"]] = self._generation
                     return receipt
+            if skill == "pick" and os.environ.get("STEWARD_FASTENED_PARTS_FIX") == "1":
+                # Never lift one piece of a fastened assembly.
+                tid = str(params.get("target", ""))
+                with self._lock:
+                    driven = dict(getattr(self.estimator, "driven_screws", None) or {})
+                why = None
+                tent = es.find(tid)
+                body_like = tent is not None and tent.category.value in ("car_body", "airplane_fuselage", "toy_airplane")
+                for sid, d in driven.items():
+                    if d.get("lying") or not d.get("weldProxy") or body_like:
+                        continue
+                    if tid == sid:
+                        why = f"{tid} was driven and its head sank ({d.get('status')})"
+                    elif (tid in (d.get("mate"), d.get("seenOver"), *(d.get("stack") or []))
+                          and self._fastens_part(es, tid, sid) is not False):
+                        why = f"{tid} is held by {sid}, driven with its head sunk"
+                if why is not None:
+                    receipt = planner._receipt(
+                        es, "pick", params, 1.0, [f"[FASTENED_PARTS_FIX] {why}: picking it would lift the "
+                                                  "whole fastened assembly; leave it on the body"], {}, feasible=False)
+                    receipt["withinRiskLimit"] = False
+                    receipt["maxRisk"] = self.config.max_risk
+                    with self._lock:
+                        self.receipts[receipt["id"]] = receipt
+                        self._receipt_generation[receipt["id"]] = self._generation
+                    return receipt
             if skill == "insert_screw_into_hole":
                 gate = self._insert_screw_tip_gate(params.get("object") or params.get("target"), planner.arm.geometry.gripper)
                 if gate is not None:
@@ -3053,10 +3548,14 @@ class EgoRuntime:
         target, before = plan.get("target"), plan.get("targetP")
         if not target or before is None:
             return
-        if not self._fresh_look_once(target):
+        # An anonymous detection near the centre of a box can be one of its contents.
+        # A precise Piper rim grasp uses the fused track and still checks for displacement.
+        if not plan.get("piperRim") and not self._fresh_look_once(target):
             return  # no new observation, so the plan is still as good as the belief
         track = self.estimator.tracks.get(target)
         if track is None:
+            if plan.get("piperRim"):
+                raise SkillFailed(f"lost rim target {target} before docking; re-plan")
             return
         moved = float(np.linalg.norm(track.pos[:2] - np.asarray(before[:2])))
         if moved <= 0.02:
@@ -3087,6 +3586,11 @@ class EgoRuntime:
             memory = getattr(self, "_memory_checkpoint", None)
             if memory is not None:
                 memory.skill_finished(job)
+        if (os.environ.get("STEWARD_UNGRASPABLE_GHOST_FIX") == "1" and job.skill == "pick"
+                and job.state == "failed" and job.message.startswith("grasp missed ")):
+            # Every probe of the grasp closed on nothing.
+            with self._lock:
+                self.estimator.note_grasp_miss(job.message.split()[2])
 
     def activity_since(self, since: int = 0) -> list[dict]:
         """Activity entries with an id above ``since``, oldest first.
@@ -3341,7 +3845,7 @@ class EgoRuntime:
             controller._observation_job = job
             return refresh(controller, job, plan, params)
 
-    def _fresh_look_latest(self, target_id: str, track) -> bool:
+    def _fresh_look_latest(self, target_id: str, track, camera_pose=None) -> bool:
         """Re-place the target from the perception loop's latest frame, read by itself.
 
         Without a segmenter URL there is no service to ask: phase1 worlds send anonymous instance
@@ -3358,7 +3862,7 @@ class EgoRuntime:
             believed = np.asarray(track.pos, float)
             if frame.get("mask") is not None:
                 what = "the frame's own masks"
-                centre = _anonymous_reading(frame, self.estimator.camera_pose(), believed, self.config)
+                centre = _anonymous_reading(frame, camera_pose or self.estimator.camera_pose(), believed, self.config)
             else:
                 what = "the frame's own detections"
                 cameras = [c["id"] for c in frame.get("cameras", []) if c["id"] in self.estimator.cameras] \
@@ -3383,6 +3887,8 @@ class EgoRuntime:
     def _validate_placement(self, plan):
         if _assembly_enabled():
             self._check_skill_preconditions(plan)
+        if os.environ.get("STEWARD_PRE_RELEASE_SEAT_FIX") == "1" and plan.get("insert"):
+            self._pre_release_seat(plan)
         ref = (plan.get('placementTarget') or {}).get('mateReference', {})
         if _assembly_enabled():
             with self._lock:
@@ -3411,6 +3917,37 @@ class EgoRuntime:
         def _predict_assembly_session(self, es, params):
             from steward.ego.assembly_session import predict
             return predict(self, es, params)
+
+    PRE_RELEASE_SEAT_M = 0.01
+
+    def _pre_release_seat(self, plan):
+        """Keep the screw if its believed centre is more than 1 cm from the hole immediately before
+        release."""
+        insert = plan.get("insertParams") or {}
+        screw_id = str(insert.get("object") or plan.get("object") or "")
+        try:
+            self._poll_once()
+        except Exception:  # noqa: BLE001 - judge by the last belief
+            pass
+        es = self.ego_state()
+        screw = es.find(screw_id)
+        mate = es.find(str(plan.get("alignTo") or insert.get("on") or ""))
+        if screw is None or mate is None:
+            return
+        from steward.math3d import matrix_from_quat
+        mp = np.asarray(mate.pose.value["p"], float)
+        mr = matrix_from_quat(mate.pose.value["q"])
+        holes = [(h["id"], mp + mr @ np.asarray(h["p"][:3], float)) for h in self.esim._screw_holes(mate)]
+        if not holes:
+            return
+        want = str(insert.get("hole") or "")
+        named = [h for h in holes if h[0] == want] or [h for h in holes if want and want in h[0]]
+        sp = np.asarray(screw.pose.value["p"], float)
+        hid, hp = min(named or holes, key=lambda h: float(np.hypot(*(h[1][:2] - sp[:2]))))
+        gap = float(np.hypot(*(hp[:2] - sp[:2])))
+        if gap > self.PRE_RELEASE_SEAT_M:
+            raise SkillFailed(f"[PRE_RELEASE_SEAT] {screw_id} would be released {gap * 100:.1f} cm from {mate.id} {hid} "
+                              f"(limit {self.PRE_RELEASE_SEAT_M * 100:.0f} cm); kept in the gripper, re-plan the insert")
 
     def _fasten(self, job, plan):
         if _assembly_enabled():
@@ -3492,8 +4029,11 @@ class EgoRuntime:
             returns the accumulated Ego observations. The bounded scan does not append drawer
             inspection or arm homing; STEWARD_LOOK_TIMEOUT=0 retains the legacy behaviour."""
             self._check_control(owner)
+            plan: dict = {"timeoutS": timeout_s}
+            if os.environ.get("STEWARD_LOOK_CLEAR_FIX") == "1" or os.environ.get("STEWARD_LOST_GRASP_FIX") == "1":
+                plan = {**self._look_clear_plan(), **plan}
             with self._arm_selection_lock:
-                return self.executor.start("look_around", {"id": "look-around", "plan": {"timeoutS": timeout_s}}).to_dict()
+                return self.executor.start("look_around", {"id": "look-around", "plan": plan}).to_dict()
     else:
         def explore(self, owner: str | None = None) -> dict:
             """Look around in place. Rotation without translation needs no receipt.
@@ -3502,8 +4042,37 @@ class EgoRuntime:
             into, and closed afterwards. Those visits are planned from the ego state at the time and
             skipped when they are not feasible."""
             self._check_control(owner)
+            plan: dict = {}
+            if os.environ.get("STEWARD_LOOK_CLEAR_FIX") == "1" or os.environ.get("STEWARD_LOST_GRASP_FIX") == "1":
+                plan = self._look_clear_plan()
             with self._arm_selection_lock:
-                return self.executor.start("look_around", {"id": "look-around", "plan": {}}).to_dict()
+                return self.executor.start("look_around", {"id": "look-around", "plan": plan}).to_dict()
+
+    def _look_clear_plan(self) -> dict:
+        """Plan a straight move clear of furniture before turning, or flag a physical hold not booked in
+        the belief. A failed check does not prevent the look."""
+        plan: dict = {}
+        if os.environ.get("STEWARD_LOOK_CLEAR_FIX") == "1":
+            try:
+                plan = dict(self.esim.look_clear_spot(self.ego_state()))
+            except Exception as exc:  # noqa: BLE001 - a look must not fail on its own safety check
+                print(f"[LOOK_CLEAR] no turn check: {exc!r}", file=sys.stderr, flush=True)
+                plan = {}
+            if plan:
+                print(f"[LOOK_CLEAR] look-around: {plan}", file=sys.stderr, flush=True)
+        if os.environ.get("STEWARD_LOST_GRASP_FIX") == "1":
+            try:
+                body = self.link.sensors()
+                grip = (body.get("grippers") or {}).get(self.arm.geometry.gripper) or body.get("gripper") or {}
+                with self._lock:
+                    booked = self.estimator.held_id
+                if grip.get("holding") and not booked:
+                    plan["unbookedHold"] = True
+                    print("[LOST_GRASP] look-around: the gripper reports a hold, the belief books none",
+                          file=sys.stderr, flush=True)
+            except Exception as exc:  # noqa: BLE001 - as above
+                print(f"[LOST_GRASP] no hold check: {exc!r}", file=sys.stderr, flush=True)
+        return plan
 
     def _closed_drawer_ids(self) -> list[str]:
         """Closed pullable drawers already seen enough times to open, nearest first."""

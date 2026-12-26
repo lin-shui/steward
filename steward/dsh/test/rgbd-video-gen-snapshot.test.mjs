@@ -84,6 +84,17 @@ for (const temporal of [false, true]) test(temporal ? 'robot uses temporal evide
       'rgbd_video_gen_status', 'rgbd_video_gen_result', 'rgbd_video_gen_download'])
     assert.match(values[0].skill, /rgbd-video-gen/)
     const rows = rawSession.trim().split('\n').map(line => JSON.parse(line))
+    // The CLI caps each string at 8 KiB before replacing the checkout path with a placeholder.
+    const skill = rows.find(e => e.type === 'tool/result' && e.data.message.toolCallId === results[0].callId)
+    const content = skill.data.message.content
+    assert.equal(content.length, 1)
+    assert.equal(content[0].type, 'text')
+    const fullText = content[0].text
+    if (results[0].truncated) {
+      assert.ok(Buffer.byteLength(fullText) > 8192)
+      assert.equal(values[0].skill, Buffer.from(fullText).subarray(0, 8192).toString().replace(/\uFFFD$/, ''))
+    } else assert.equal(values[0].skill, fullText)
+    values[0].skill = fullText
     const header = rows.find(e => e.type === 'request/header').data.header
     const toolNames = header.tools.map(tool => tool.name)
     assert.ok(toolNames.includes('ego_predict') && toolNames.includes('skill_run'))

@@ -137,10 +137,13 @@ def test_the_ego_view_draws_tracks_in_box_slots_and_recompiles_only_to_grow(kitc
     est = EgoEstimator(robot_model=steward_bot().to_dict())
     est.update(sim.sensors("w:robot-1"))
     ego = est.to_scene().to_dict()
+    robot = next(e for e in ego["entities"] if e["id"] == ego["self"])
+    robot.setdefault("stateVars", {})["gripper"] = {"src": "observed", "t": 0}
     settings = ViewSettings(CAMERA, 10, 160, 120)
     view = EgoViewRenderer()
     try:
         assert view.render(ego, settings).startswith(b"\xff\xd8")
+        assert robot["stateVars"]["gripper"] == {"src": "observed", "t": 0}
         compiled = view._compiled
         fewer = copy.deepcopy(ego)
         fewer["entities"] = [e for e in fewer["entities"] if e["role"] == "robot"]

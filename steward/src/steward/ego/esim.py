@@ -14,12 +14,14 @@ from steward.assembly_profile import enabled as _assembly_enabled
 
 import itertools
 import math
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from steward.ego.arm import Arm, slide_arm
+from steward.ego.arm import Arm, pour_lift, slide_arm
 from steward.math3d import quat_from_yaw, wrap_angle, matrix_from_quat
 from steward.ego.planner import (
     FLOOR_LYING_M,
@@ -39,9 +41,15 @@ from steward.ego.planner import (
 from steward.math3d import yaw_from_quat
 from steward.scene.schema import Entity, SceneState
 
+if TYPE_CHECKING:
+    from steward.ego.piper_arm import PiperArmConfig
+
 
 FIXED_HEADING_TURN = ("this robot's base is fixed in place and cannot turn: each arm works only along the line it "
                       "stands with; choose the arm whose line passes through the target")
+
+# Maximum planar distance to a hole for a screw sunk below the board box top.
+SCREW_MATE_SUNK_M = 0.03
 
 
 @dataclass
@@ -193,8 +201,57 @@ class PredictionError(ValueError):
     pass
 
 
+def lying_extents(size, centre_z: float, support_top: float, slack: float = 0.01) -> list:
+    """A stationary-assembly reference keeps the body's
+    catalogue extents [length, width, height] in a yaw-only frame, also when the body lies on its
+    side (car body after roll=pi/2: World box 0.16 x 0.065 across, 0.101 tall; reference
+    [0.160, 0.101, 0.065]). With STEWARD_ASSEMBLY_PINCH_FIX=1 the assembly pinch takes the extent
+    that matches the body's height above its support as the vertical one, so the jaw check sees
+    the 6.5 cm the jaws actually close across."""
+    size = [float(v) for v in size]
+    standing = 2.0 * (float(centre_z) - float(support_top))
+    if not standing > 0.0:
+        return size
+    i = min((0, 1), key=lambda k: abs(size[k] - standing))
+    if abs(size[i] - standing) + slack < abs(size[2] - standing):
+        size[i], size[2] = size[2], size[i]
+    return size
+
+
+HUB_RELEASE_PARTS = ("car_wheel",)
+"""Held parts that STEWARD_HUB_RELEASE_FIX=1 drops from 3 mm over a hole of an inferred support."""
+
+
 def _wrap(a: float) -> float:
     return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+
+def embedded_body(es, screw, margin: float = 0.005):
+    """Opt-in, STEWARD_EMBEDDED_SCREW_FIX=1: the holed body (not held)
+    whose box holds ``screw``'s centre (footprint inflated by ``margin``, height from 1 cm under it to
+    4 mm under its top), or None. A screw resting on a body or standing undriven in a hole has its
+    centre near or above the top; a driven (sunk) screw or one welded under a flipped body is inside."""
+    from steward.ego.planner import entity_box
+    p = np.asarray(screw.pose.value["p"], float)
+    held = {r.a["entity"] for r in es.relations if r.type == "attached" and r.b.get("entity") == es.self_id}
+    for ent in es.entities:
+        if ent.id == screw.id or ent.id in held or ent.category.value == "toy_screw":
+            continue
+        holes = [a for a in ent.rigid.links[0].affordances if isinstance(a.value, dict) and "screw-hole" in a.value]
+        if not holes:
+            continue
+        try:
+            box, bottom, top = entity_box(ent)
+        except Exception:  # noqa: BLE001
+            continue
+        if not (bottom - 0.01 <= p[2] <= top - 0.004):
+            continue
+        c, s_ = math.cos(-box.yaw), math.sin(-box.yaw)
+        dx, dy = p[0] - box.cx, p[1] - box.cy
+        if abs(c * dx - s_ * dy) <= box.hx + margin and abs(s_ * dx + c * dy) <= box.hy + margin:
+            return ent
+    return None
 
 
 class Esim:
@@ -203,6 +260,7 @@ class Esim:
         mobile kitchen robot's. Reach and lift use ``config``; wrist caps also respect the model's
         declared joint stops."""
         self.config = config or EsimConfig()
+        self.piper_detections: PiperArmConfig | None = None
         tree = robot_model["body"]
         base = next(link for link in tree["links"] if link["id"] == "base")
         base_geom = base["geometry"]["collision"][0]
@@ -366,6 +424,10 @@ class Esim:
             side = self._side_mounted_holes(self._screw_holes(held))
             if not side:
                 return place_roll, []
+            if os.environ.get("STEWARD_CAR_ROLL_AXIS_FIX") == "1" and params.get("keepUpright"):
+                # The finished car (all wheels screwed on) stands
+                # on its wheels; a place that keeps it so must not be auto-tipped back onto a side.
+                return place_roll, [f"[CAR_ROLL_AXIS_FIX] keepUpright: {held.id} is not auto-tipped"]
             tip = float(place_roll) if place_roll is not None else self._entity_tip_roll(held)
             if params.get("flip"):
                 tip = tip + math.pi  # upside-down place also flips which face is up
@@ -381,6 +443,32 @@ class Esim:
             choice = max((math.pi / 2, -math.pi / 2),
                          key=lambda r: max(self._hole_access_up_dot_at_tip(held, h, r) for h in side))
             return choice, [f"auto roll={choice:.3f} so {held.id} side screw holes face up"]
+
+        def _car_roll_axis(self, es: SceneState, held: Entity, place_roll: float) -> list[str]:
+            """Opt-in, STEWARD_CAR_ROLL_AXIS_FIX=1: the wrist roll of a
+            place turns the held part about the gripper reach (relative to how it is held now). Refuse
+            it unless the reach runs along the body's length (+x, the axis the hole-facing rule and the
+            Ego tip estimate assume); otherwise say where the body's +z (roof) ends up."""
+            from steward.math3d import quat_from_axis_angle
+            g = matrix_from_quat(self._gripper_quat(es))
+            b = matrix_from_quat(held.pose.value["q"])
+            along = abs(float(g[:, 0] @ b[:, 0]))
+            if along < math.cos(math.radians(30.0)):
+                reach_yaw = math.atan2(float(g[1, 0]), float(g[0, 0]))
+                raise PredictionError(
+                    f"[CAR_ROLL_AXIS_FIX] {held.id} is held with the reach "
+                    f"{math.degrees(math.acos(min(1.0, along))):.0f} deg off its length: a roll would turn "
+                    "it about its height and stand it on its nose. Set it down without roll and with "
+                    f"yaw={reach_yaw:.3f} (its length along this reach, same face up), then pick it again "
+                    "from the same side, or pick it from a table side that faces one of its ends")
+            turn = float(place_roll) - float(self._arm_joints(es).get("wrist_roll", 0.0))
+            r = matrix_from_quat(quat_from_axis_angle([1.0, 0.0, 0.0], turn))
+            new = g @ r @ g.T @ b
+            up = float(new[2, 2])
+            state = ("upright on its underside" if up > 0.9 else "upside down" if up < -0.9
+                     else "on a side" if abs(up) < 0.3 else "tilted")
+            return [f"[CAR_ROLL_AXIS_FIX] roll {turn:+.2f} turns {held.id} about its length: its +z ends "
+                    f"{up:+.2f} up ({state})"]
 
         def _mate_with_holes_face_up(self, es: SceneState, category: str) -> Entity | None:
             """A part of ``category`` that already has at least one screw hole facing up, or None."""
@@ -489,18 +577,54 @@ class Esim:
                 return float(rel.confidence if rel.confidence is not None else 1.0)
         return 1.0
 
+    def _resting_on(self, es: SceneState, target: Entity) -> list[str]:
+        """Opt-in, STEWARD_PICK_STACK_TOP_FIX=1: free objects resting on
+        ``target``: their base lies above its bottom and at most 3 cm above its top, and their footprint
+        overlaps it. Held objects, the robot, furniture and parts at one of its screw holes (mounted on it)
+        are not resting on it."""
+        from steward.math3d import matrix_from_quat
+        tbox, t_bottom, top = entity_box(target)
+        held = {r.a["entity"] for r in es.relations if r.type == "attached" and r.b.get("entity") == es.self_id}
+        tp = np.asarray(target.pose.value["p"], float)
+        tr = matrix_from_quat(target.pose.value["q"])
+        holes = [tp + tr @ np.asarray(h["p"][:3], float) for h in self._screw_holes(target)]
+        out = []
+        for ent in es.entities:
+            if ent.id in (target.id, es.self_id) or ent.id in held or ent.role != "object":
+                continue
+            ep = np.asarray(ent.pose.value["p"], float)
+            if any(float(np.linalg.norm(ep - h)) < 0.04 for h in holes):
+                continue
+            if ent.category.value == "toy_screw":
+                continue  # a screw on a part is in or beside a hole, or a re-made view of one
+            if (os.environ.get("STEWARD_STACK_TOP_FASTENED_FIX") == "1"
+                    and ent.id in (getattr(self, "fastened_parts", None) or ())):
+                continue  # Fastened to it, not resting on it
+            box, bottom, _ = entity_box(ent)
+            if t_bottom + 0.01 <= bottom <= top + 0.03 and rects_overlap(box, tbox) \
+                    and box.hx * box.hy < 1.5 * tbox.hx * tbox.hy:
+                out.append(ent.id)
+        return out
+
+    def _pour_half_sizes(self, ent: Entity) -> tuple[float, float]:
+        """Use measured dimensions for Piper detections. Collision margins describe position error."""
+        box = entity_box(ent)[0]
+        margin = self._sigma_xy(ent) if self.piper_detections is not None else 0.0
+        return max(0.0, box.hx - margin), max(0.0, box.hy - margin)
+
     def _covering(self, es: SceneState, target: Entity) -> list[str]:
         """Objects closing ``target`` from above (a lid on a box), judged by geometry: their base is
         level with its top and their footprint, overlapping it, is at least half as large (smaller
         objects seen near the rim lie in it)."""
         tbox, _, top = entity_box(target)
+        target_area = math.prod(self._pour_half_sizes(target))
         out = []
         for ent in es.entities:
             if ent.id in (target.id, es.self_id) or ent.role == "environment":
                 continue
             box, bottom, _ = entity_box(ent)
             if top - 0.015 <= bottom <= top + 0.03 and rects_overlap(box, tbox) \
-                    and box.hx * box.hy >= 0.5 * tbox.hx * tbox.hy:
+                    and math.prod(self._pour_half_sizes(ent)) >= 0.5 * target_area:
                 out.append(ent.id)
         return out
 
@@ -540,10 +664,13 @@ class Esim:
     def _opening(self, es: SceneState, drawer: Entity) -> float:
         """How far ``drawer`` sticks out of its host, for place/open planning.
 
-        Geometric protrusion alone reads 0 cm when the host box is missing or mis-seated. A drawer
+        Prefer the measured panel opening. With only geometric protrusion, a drawer
         the robot pulled open carries ``state_vars.pulledOpen`` from the estimator; floor the
         opening to :attr:`EsimConfig.drawer_pull` until a push clears that flag.
         """
+        measured = (getattr(drawer, "state_vars", None) or {}).get("drawerOpening")
+        if measured is not None and isinstance(measured.value, dict):
+            return float(measured.value["openingM"])
         furniture = [entity_box(e)[0] for e in es.entities
                      if e.id not in (drawer.id, es.self_id) and self._affords(e, "support-surface")]
         geometric = protrusion(self._front(es, drawer), furniture)
@@ -600,7 +727,8 @@ class Esim:
                   approach_path: Callable[[float, float, float, float], bool] | None = None,
                   require_tilt: bool = False,
                   dock_clear: set[str] | None = None,
-                  mouth_only: bool = False, oblique: bool = False) -> dict:
+                  mouth_only: bool = False, oblique: bool = False,
+                  min_reach: float | None = None) -> dict:
         """Choose the support side to dock at; return path, dock pose and reach, or raise.
 
         ``target_xy`` is where the gripper goes, or a function of the docked base heading giving it
@@ -671,9 +799,19 @@ class Esim:
         best, reasons = None, []
         if not (self.lift_min <= height <= self.lift_max):
             raise PredictionError(f"height {height:.2f} m is outside the lift range [{self.lift_min}, {self.lift_max}]")
-        for edge, normal, depth, _ in candidates:
+        # A drawer only has one entry side. Try farther docks when the first posture or path fails.
+        offsets = (0.0,)
+        piper_drawer = self.piper_detections is not None and (mouth_only or require_tilt)
+        if piper_drawer:
+            offsets = (0.0, cfg.dock_backoff_step, 2 * cfg.dock_backoff_step)
+        for extra, (edge, normal, depth, _) in itertools.product(offsets, candidates):
+            if extra and best is not None:
+                break
             # A target nearer the edge than the arm's shortest reach is worked from farther back.
             standoff = max(self.front + cfg.dock_gap, self.reach_min + self.tool_offset - depth)
+            if min_reach is not None:
+                standoff = max(standoff, min_reach + self.tool_offset - depth)
+            standoff += extra
             reach = standoff + depth - self.tool_offset
             if not (self.reach_min <= reach <= self.reach_max):
                 reasons.append(f"side {normal}: reach {reach:.2f} m out of range")
@@ -748,13 +886,19 @@ class Esim:
                                f"roll {wrist_roll:.2f}, pitch {pitch:.2f}; try another placement or heading")
                 continue
             ryaw = self._robot_xy_yaw(es)[2]
+            travel = math.hypot(dock[0] - rx, dock[1] - ry)
+            # After opening a drawer the base already faces it. A straight translation can
+            # fit between the drawer and the table even where there is no space for a turn.
+            straight_limit = cfg.carry_retreat_max if piper_drawer and require_tilt else cfg.predock_backoff
             reuse_dock = (abs(wrap_angle(ryaw-yaw)) < .02
-                and math.hypot(dock[0]-rx, dock[1]-ry) <= cfg.predock_backoff
+                and travel <= straight_limit
                 and all(self._footprint_blocked(obstacles_dock,
                     (rx+(dock[0]-rx)*t, ry+(dock[1]-ry)*t), yaw, carry) is None
-                    for t in np.linspace(0., 1., max(2, math.ceil(math.hypot(dock[0]-rx,dock[1]-ry)/.01)+1))))
+                    for t in np.linspace(0., 1., max(2, math.ceil(travel/.01)+1))))
+            if reuse_dock and travel > cfg.predock_backoff:
+                predock = (rx, ry)
             blocked = None if reuse_dock else self._turn_blocked(obstacles_dock, predock, self._sweep(carry))
-            if blocked:
+            if blocked and not piper_drawer:
                 reasons.append(f"side {normal}: no room to turn at the pre-dock pose ({blocked})")
                 continue
             retreat = None
@@ -774,7 +918,22 @@ class Esim:
                     reasons.append(f"side {normal}: carrying {load.id} from here the robot could not back out to "
                                    "a spot with room to turn")
                     continue
-            path = [[rx,ry]] if reuse_dock else self._navigation_path(es, obstacles_nav, predock, carry, grid)
+            path = [[rx, ry]] if reuse_dock else None
+            if not reuse_dock and not blocked:
+                path = self._navigation_path(es, obstacles_nav, predock, carry, grid)
+            if path is None and piper_drawer:
+                # A table can block the usual turn. Check the straight segment from the dock
+                # outwards, since the first clear turn can still lie inside the grid margin.
+                for distance in np.arange(cfg.dock_backoff_step, cfg.predock_backoff, cfg.dock_backoff_step):
+                    nearer = (dock[0] + nx * float(distance), dock[1] + ny * float(distance))
+                    if self._footprint_blocked(obstacles_dock, nearer, yaw, carry):
+                        break
+                    if self._turn_blocked(obstacles_dock, nearer, self._sweep(carry)):
+                        continue
+                    path = self._navigation_path(es, obstacles_nav, nearer, carry, grid)
+                    if path is not None:
+                        predock = nearer
+                        break
             if path is None:
                 reasons.append(f"side {normal}: no collision-free path to the pre-dock pose")
                 continue
@@ -954,7 +1113,8 @@ class Esim:
         ``edge_grasp_inset`` inside its extent, the side nearest the robot first; with
         ``edge_grasp_first`` the sides come before the centre. A pourable container (an open box,
         carried with what lies in it) is taken by its rim only, whatever its size: closing over its
-        middle the fingers meet its contents."""
+        middle the fingers meet its contents. With Piper detections, aim at the measured
+        outer edge so the fingers straddle the wall even when pieces lie against it."""
         cfg = self.config
         points = [((tp[0], tp[1]), (0.0, 0.0))]
         box, _, _ = entity_box(target)
@@ -963,9 +1123,10 @@ class Esim:
             return points
         rx, ry, _ = self._robot_xy_yaw(es)
         c, s = math.cos(box.yaw), math.sin(box.yaw)
+        inset = self._sigma_xy(target) if pourable and self.piper_detections is not None else cfg.edge_grasp_inset
         edges = []
         for lx, ly in ((box.hx, 0.0), (-box.hx, 0.0), (0.0, box.hy), (0.0, -box.hy)):
-            scale = max(math.hypot(lx, ly) - cfg.edge_grasp_inset, 0.0) / math.hypot(lx, ly)
+            scale = max(math.hypot(lx, ly) - inset, 0.0) / math.hypot(lx, ly)
             dx, dy = (c * lx - s * ly) * scale, (s * lx + c * ly) * scale
             edges.append(((tp[0] + dx, tp[1] + dy), (dx, dy)))
         edges.sort(key=lambda e: math.hypot(e[0][0] - rx, e[0][1] - ry))
@@ -1060,6 +1221,101 @@ class Esim:
         dx, dy = box.cx - rx, box.cy - ry
         c, s = math.cos(-ryaw), math.sin(-ryaw)
         return (c * dx - s * dy, s * dx + c * dy, box.yaw - ryaw, box.hx, box.hy)
+
+    def _insert_entry_z(self, support: Entity, spot, hole) -> float | None:
+        """World height of the support's screw hole (``hole``
+        id or prefix when given) nearest ``spot`` in XY, from the Ego hole markers; None for through holes."""
+        # A through hole's marker sits mid-depth (wheel hub): its entry is the part's top anyway.
+        holes = [h for h in self._screw_holes(support) if not h.get("through")]
+        if hole is not None:
+            picked = [h for h in holes if h["id"] == hole or h["id"].startswith(f"{hole}_") or str(hole) in h["id"]]
+            holes = picked or holes
+        if not holes or spot is None:
+            return None
+        p = np.asarray(support.pose.value["p"], float)
+        r = matrix_from_quat(support.pose.value["q"])
+        world = [p + r @ np.asarray(h["p"][:3], float) for h in holes]
+        best = min(world, key=lambda w: float(np.hypot(w[0] - spot[0], w[1] - spot[1])))
+        return float(best[2])
+
+    # Opt-in, STEWARD_INSERT_HEIGHT_FIX=1: lift command over the hole
+    # entry for a tip-down toy screw: the World toy screw (22 mm) is held with its centre ~5 mm above
+    # the lift TCP (tip 6 mm below), the lift sags ~6.5 mm when the jaws open, and the tip should end
+    # ~3 mm above the entry. The Ego held-screw box (z 38-50 mm, fingers in it) and the hold offset
+    # taken from its centre (-6..0 mm) put every insert 6-15 mm high or low.
+    INSERT_LIFT_ABOVE_ENTRY_M = .003 + .006 + .0065
+    # Minimum gripper height above the hole entry at release, in metres.
+    BOARD_INSERT_FLOOR_M = .030
+
+    def _board_insert_floor(self, params: dict, held, support, top: float, height: float, issues: list) -> float:
+        """Keep the fingers above the board during a tip-down insert. The visible part of a seated screw
+        can underestimate its full length."""
+        if not (params.get('_insertRelease') and os.environ.get('STEWARD_BOARD_INSERT_FLOOR_FIX') == '1'
+                and held.category.value == 'toy_screw' and support.category.value == 'screw_board'):
+            return height
+        floor = float(top) + self.BOARD_INSERT_FLOOR_M
+        if height >= floor:
+            return height
+        issues.append(f"[BOARD_INSERT_FLOOR_FIX] release lift {height:.4f} -> {floor:.4f} m "
+                      f"(hole entry {float(top):.4f}): not pushing the screw past the hole bottom")
+        return floor
+    # Hole markers sit 2.4 mm under the upper entry on the landing gear / wing (r8 releases, 26
+    # plans: marker -2.6 +/- 2.9 mm, stacked -5.4 +/- 4.1 mm against the World entry).
+    MARKER_TO_ENTRY_M = .0024
+    STACKED_TO_ENTRY_M = .0054
+
+    def _screw_insert_entry(self, es: SceneState, support: Entity, spot, hole, issues) -> float | None:
+        """Opt-in, STEWARD_INSERT_HEIGHT_FIX=1: entry height a tip-down
+        screw insert aims at: the support's own hole marker (a pose only inferred from a release, kept
+        current by fresh views of the part), checked against the holed body under it; the stacked
+        estimate when they disagree by more than 15 mm. None (keep the box-top plan) without markers
+        or, for an inferred support, without a body under it."""
+        marker = self._insert_entry_z(support, spot, hole)
+        if marker is None:
+            return None
+        if getattr(support.pose, 'src', None) == 'inferred':
+            stacked = self._stacked_entry_z(es, support, spot, hole)
+            if stacked is None:
+                return None
+            if abs(marker - stacked) > .015:
+                issues.append(f"[INSERT_HEIGHT_FIX] {support.id} marker entry {marker:.4f} is "
+                              f"{1000 * (marker - stacked):.0f} mm off the body under it; using {stacked:.4f}")
+                return stacked + self.STACKED_TO_ENTRY_M
+        return marker + self.MARKER_TO_ENTRY_M
+
+    def _stacked_entry_z(self, es: SceneState, support: Entity, spot, hole) -> float | None:
+        """Used by STEWARD_INSERT_HEIGHT_FIX=1: entry height of a
+        screw hole on an only-inferred part from the holed body it rests on: the up-facing hole of
+        another holed entity nearest ``spot`` in XY (within 3 cm, at or below the part's box top)
+        plus the part's template hole height above its underside."""
+        from steward.ego.priors import SCREW_HOLES
+        from steward.ego.planner import entity_box
+        if spot is None:
+            return None
+        tmpl = [h for h in SCREW_HOLES.get(support.category.value, []) if not h.get('through')]
+        if hole is not None:
+            tmpl = [h for h in tmpl if h['id'] == hole or h['id'].startswith(f"{hole}_") or str(hole) in h['id']] or tmpl
+        if not tmpl:
+            return None
+        part_dz = float(min(tmpl, key=lambda h: abs(float(h['p'][2])))['p'][2])
+        _sb, sbot, stop = entity_box(support)
+        best = None
+        for body in es.entities:
+            if body.id == support.id or body.role == "self" or body.category.value == "toy_screw":
+                continue
+            holes = [h for h in self._screw_holes(body) if not h.get('through')]
+            if not holes:
+                continue
+            bp = np.asarray(body.pose.value['p'], float)
+            br = matrix_from_quat(body.pose.value['q'])
+            for h in holes:
+                if self._hole_up_dot(body, h) <= 0.7:
+                    continue
+                w = bp + br @ np.asarray(h['p'][:3], float)
+                d = float(np.hypot(w[0] - spot[0], w[1] - spot[1]))
+                if d <= 0.03 and sbot - 0.03 <= w[2] <= stop and (best is None or d < best[0]):
+                    best = (d, float(w[2]))
+        return None if best is None else best[1] + part_dz
 
     def _hold_dz(self, es: SceneState, held: Entity) -> float:
         """How far above the held object's centre the gripper holds it (a box taken by its rim): the
@@ -1215,6 +1471,8 @@ class Esim:
     # ----------------------------------------------------------------- skills
     def predict(self, es: SceneState, skill: str, params: dict) -> dict:
         self._blockers = set()
+        if os.environ.get("STEWARD_TABLE_MEMORY_FIX") == "1":
+            self._note_tables(es)
         if _assembly_enabled():
             try:
                 from steward.ego import placement_support_margin
@@ -1389,6 +1647,10 @@ class Esim:
                                  {"path": [[rx, ry]], "yaw": yaw, "pathLength": 0.0})
         held = self._held(es)
         obstacles = self._floor_obstacles(es, {held.id} if held is not None else set())
+        remembered = []
+        if os.environ.get("STEWARD_TABLE_MEMORY_FIX") == "1":
+            remembered = self._table_memory(obstacles)
+            obstacles = obstacles + remembered
         carry = self._carry(es)
         grid = build_grid(obstacles, self._sweep(carry) + self.config.nav_margin, [(rx, ry), goal])
         blocked = self._footprint_blocked(obstacles, goal, yaw, carry)
@@ -1404,6 +1666,9 @@ class Esim:
             issues.append(f"path passes within {clearance:.2f} m of an obstacle")
             risk = 0.2
         plan = {"path": [list(p) for p in path], "yaw": yaw, "pathLength": path_length(path)}
+        for box in remembered:
+            issues.append(f"[TABLE_MEMORY] kept clear of {box.id} at ({box.cx:.2f}, {box.cy:.2f}), "
+                          f"{2 * box.hx:.2f} x {2 * box.hy:.2f} m: the table's current box lies elsewhere")
         if held is not None and self._affords(held, "pourable"):
             plan["gentle"] = True  # a container with its contents: driven fast, they slide out
         if _assembly_enabled():
@@ -1418,6 +1683,128 @@ class Esim:
         else:
             return self._receipt(es, "navigate", params, risk, issues, plan)
 
+    @staticmethod
+    def _board_boxes(es: SceneState, target) -> list[dict]:
+        """Footprint, heading and top of each screw board other than the pick target."""
+        out = []
+        for ent in es.entities:
+            if ent.id == target.id or ent.id == es.self_id or getattr(ent.category, "value", None) != "screw_board":
+                continue
+            try:
+                box, _bottom, top = entity_box(ent)
+            except Exception:  # noqa: BLE001 - an entity without a box is no board to close on
+                continue
+            out.append({"id": ent.id, "cx": float(box.cx), "cy": float(box.cy), "yaw": float(box.yaw),
+                        "hx": float(box.hx), "hy": float(box.hy), "top": float(top)})
+        return out
+
+    TABLE_MEMORY_MIN = 10  # STEWARD_TABLE_MEMORY_FIX: readings before a remembered table counts
+    TABLE_MEMORY_KEEP = 200  # ... readings kept per table (the newest)
+    TABLE_MEMORY_SAME_M = 0.5  # ... readings whose centres lie this near belong to one table
+    TABLE_MEMORY_OFF_M = 0.08  # ... a current box this far inside the remembered one gets it added
+
+    @staticmethod
+    def _table_like(ent) -> bool:
+        try:
+            box, bottom, top = entity_box(ent)
+        except Exception:  # noqa: BLE001
+            return False
+        if getattr(ent.category, "value", None) == "table":
+            return bottom <= 0.35
+        return min(box.hx, box.hy) >= 0.25 and 0.5 <= top - bottom <= 1.0 and bottom <= 0.1
+
+    def _note_tables(self, es: SceneState) -> None:
+        """Record distinct table boxes by location, so renaming a track does not discard its history."""
+        memory = self.__dict__.setdefault("_tables_seen", [])
+        for ent in es.entities:
+            if ent.id == es.self_id or ent.existence < 0.3 or not self._table_like(ent):
+                continue
+            box, _bottom, _top = entity_box(ent)
+            reading = (round(float(box.cx), 3), round(float(box.cy), 3), round(float(box.yaw), 3),
+                       round(float(box.hx), 3), round(float(box.hy), 3))
+            group = None
+            for g in memory:
+                mx, my = float(np.median([r[0] for r in g])), float(np.median([r[1] for r in g]))
+                if math.hypot(reading[0] - mx, reading[1] - my) <= self.TABLE_MEMORY_SAME_M:
+                    group = g
+                    break
+            if group is None:
+                group = []
+                memory.append(group)
+            if not group or group[-1] != reading:
+                group.append(reading)
+                del group[:-self.TABLE_MEMORY_KEEP]
+
+    def _table_memory(self, obstacles: list[Box2D]) -> list[Box2D]:
+        """Add a median table box to navigation obstacles when its corners extend beyond the current
+        observations. Docking uses the current boxes alone."""
+        out = []
+        for k, group in enumerate(self.__dict__.get("_tables_seen") or []):
+            if len(group) < self.TABLE_MEMORY_MIN:
+                continue
+            cx, cy, hx, hy = (float(np.median([r[i] for r in group])) for i in (0, 1, 3, 4))
+            box = Box2D(f"remembered-table-{k}", cx, cy, float(group[-1][2]), hx, hy)
+            uncovered = max(min((float(o.distance(float(c[0]), float(c[1]))) for o in obstacles), default=math.inf)
+                            for c in box.corners())
+            if uncovered >= self.TABLE_MEMORY_OFF_M:
+                out.append(box)
+        return out
+
+    @staticmethod
+    def _high_close_mode(target, support) -> str | None:
+        """Correct a high close over a loose screw; only log it for a screw on a board."""
+        if getattr(getattr(target, "category", None), "value", None) != "toy_screw":
+            return None
+        on_board = getattr(getattr(support, "category", None), "value", None) == "screw_board"
+        return "log" if on_board else "act"
+
+    def look_clear_spot(self, es: SceneState) -> dict:
+        """Find the nearest straight move that clears the base's turning circle without changing its
+        heading."""
+        held = self._held(es)
+        obstacles = self._floor_obstacles(es, {held.id} if held is not None else set())
+        rx, ry, yaw = self._robot_xy_yaw(es)
+        carry = self._carry(es)
+        need = self._sweep(carry) + self.config.nav_margin
+        if not obstacles:
+            return {}
+
+        def nearest(xy):
+            return min(((float(box.distance(xy[0], xy[1])), box.id) for box in obstacles), key=lambda v: v[0])
+
+        def footprint(xy):
+            me = Box2D("robot", xy[0], xy[1], yaw, self.half_x + 0.01, self.half_y + 0.01)
+            load = self._carried_box(carry, xy, yaw) if carry is not None else None
+            return {box.id for box in obstacles
+                    if rects_overlap(me, box) or (load is not None and rects_overlap(load, box))}
+
+        gap, hit = nearest((rx, ry))
+        if gap >= need:
+            return {}
+        touching = footprint((rx, ry))
+        c, s = math.cos(yaw), math.sin(yaw)
+        best = None
+        for ux, uy in ((-c, -s), (s, -c), (-s, c), (c, s)):
+            d, before = 0.05, {box.id: float(box.distance(rx, ry)) for box in obstacles if box.id in touching}
+            while d <= self.config.carry_retreat_max + 1e-9:
+                xy = (rx + ux * d, ry + uy * d)
+                if footprint(xy) - touching:
+                    break
+                now = {box.id: float(box.distance(xy[0], xy[1])) for box in obstacles if box.id in touching}
+                if any(now[k] < before[k] - 1e-9 for k in now):
+                    break  # deeper into something it already touches
+                before = now
+                if nearest(xy)[0] >= need:
+                    if best is None or d < best[0] - 1e-9:
+                        best = (d, xy)
+                    break
+                d += 0.05
+        out = {"turnBlocked": hit, "gapM": round(gap, 3), "needM": round(need, 3)}
+        if best is not None:
+            out["clearTo"] = [round(best[1][0], 4), round(best[1][1], 4)]
+            out["moveM"] = round(best[0], 2)
+        return out
+
     def _floor_obstacles(self, es: SceneState, exclude: set[str]) -> list[Box2D]:
         return floor_obstacles(es, exclude, floor_obstacle_height=self.config.floor_obstacle_height,
                                ground_clearance=self.ground_clearance)
@@ -1428,9 +1815,17 @@ class Esim:
             raise PredictionError(f"unknown target {params.get('target')!r}")
         if self._held(es) is not None:
             raise PredictionError("the gripper is already holding an object")
+        if os.environ.get("STEWARD_EMBEDDED_SCREW_FIX") == "1" and target.category.value == "toy_screw":
+            body = embedded_body(es, target)
+            if body is not None:
+                raise PredictionError(
+                    f"[EMBEDDED_SCREW_FIX] {target.id} sits inside {body.id}'s box ({body.category.value}): "
+                    "it is driven into or held under that body; picking it would lift the whole body")
         # Parts that seat onto side-mounted holes must wait until a mate lies with holes facing up.
         if not _assembly_enabled():
             mate_of = {"car_wheel": "car_body"}.get(target.category.value)
+            if mate_of is not None and params.get('clearOff') and os.environ.get('STEWARD_FLIP_CLEAR_FIX') == '1':
+                mate_of = None  # Taking it off a body, not mounting it
             if mate_of is not None and self._mate_with_holes_face_up(es, mate_of) is None:
                 raise PredictionError(
                     f"do not pick {target.id} yet: no {mate_of} has screw holes facing up; "
@@ -1448,7 +1843,12 @@ class Esim:
                 target.pose.value = dict(p=list(ref['position']), q=quat_from_yaw(ref['yaw']))
                 if 'graspHeightM' in ref:
                     target.pose.value['p'][2] = ref['graspHeightM']
-                target.rigid.links[0].geometry['collision'][0]['size'] = list(ref['size'])
+                size = list(ref['size'])
+                if os.environ.get('STEWARD_ASSEMBLY_PINCH_FIX') == '1':
+                    holder = es.find(ref.get('support', '')) if ref.get('support') else None
+                    if holder is not None:
+                        size = lying_extents(size, float(ref['position'][2]), entity_box(holder)[2])
+                target.rigid.links[0].geometry['collision'][0]['size'] = size
         tbox, target_bottom, _ = entity_box(target)
         tableware_sized = max(tbox.hx, tbox.hy) * 2 < self.config.graspable_max_m and target_bottom > 0.3
         miscategorised = not self._affords(target, "graspable")
@@ -1484,6 +1884,16 @@ class Esim:
             if axial_grip:
                 tp = axial_grip['point']
         contents = self._contents(es, target)
+        if (os.environ.get("STEWARD_PICK_STACK_TOP_FIX") == "1" and not assembly_grip
+                and not params.get("flip") and not self._affords(target, "pourable")):
+            # The gripper takes only the top of a stack (the sim
+            # attaches nothing that supports another free object), so a pick of a body something rests on
+            # misses at every probe ("grasp missed e:2 (7 probes)") once two parts are put down on the
+            # upright car. Name what is on it instead.
+            resting = self._resting_on(es, target)
+            if resting:
+                raise PredictionError(f"[PICK_STACK_TOP_FIX] {', '.join(resting)} rests on {target.id}; "
+                                      "the gripper takes only the top of a stack: take it off first")
         if self._affords(target, "pourable"):
             covering = self._covering(es, target)
             if covering:
@@ -1604,6 +2014,21 @@ class Esim:
                 quarter = max(target_box.hx, target_box.hy)*.5
                 assembly_points.sort(key=lambda v:(round(abs(math.hypot(*v[1])-quarter), 6),
                                                    math.hypot(v[0][0]-rx,v[0][1]-ry)))
+        car_axis_issue = None
+        if (not _assembly_enabled() and os.environ.get("STEWARD_CAR_ROLL_AXIS_FIX") == "1"
+                and self._side_mounted_holes(self._screw_holes(target))):
+            # A place roll turns the held part about the
+            # gripper reach. A car body taken with the reach across its length (docked
+            # at the table side beside it after the flip) is turned about its height axis and set
+            # on its nose instead of onto a side or its wheels. Prefer docks whose reach runs along
+            # the body (+-30 deg); fall back to any dock.
+            body_yaw = yaw_from_quat(target.pose.value["q"])
+
+            def car_axis_issue(heading, _yaw=body_yaw):
+                turn = grasp_wrist(heading)[0] if grasp_wrist is not None else 0.0
+                if abs(math.cos(heading + turn - _yaw)) >= math.cos(math.radians(30.0)):
+                    return None
+                return f"[CAR_ROLL_AXIS_FIX] reach at heading {heading:.2f} crosses the body length"
         approach, grasp_offset, grasp_z = None, None, tp[2]
         first: PredictionError | None = None
         rim_z = max(tp[2], target_top - self.config.edge_grasp_depth) if self._affords(target, "container") else tp[2]
@@ -1764,10 +2189,41 @@ class Esim:
                         if screw:
                             prefer_side = self._screwdriver_broadside_issue(target, heading_issue)
                             try:
+                                approach = None
+                                if _bit_left_enabled(self):
+                                    # Prefer a broadside dock with the bit on the left; keep the other docks
+                                    # as fallbacks.
+                                    try:
+                                        approach = self._approach(
+                                            es, anchor, xy, dock_h, {target.id},
+                                            load=target if carried_low else None,
+                                            heading_issue=_bit_left_issue(target, prefer_side), heading_cost=heading_cost,
+                                            pitches=candidate_pitches, wrist=grasp_wrist, lifts=path_lifts,
+                                            require_tilt=in_drawer and most > 0)
+                                    except PredictionError:
+                                        approach = None
+                                if approach is None:
+                                    approach = self._approach(
+                                        es, anchor, xy, dock_h, {target.id},
+                                        load=target if carried_low else None,
+                                        heading_issue=prefer_side, heading_cost=heading_cost,
+                                        pitches=candidate_pitches, wrist=grasp_wrist, lifts=path_lifts,
+                                        require_tilt=in_drawer and most > 0)
+                            except PredictionError:
                                 approach = self._approach(
                                     es, anchor, xy, dock_h, {target.id},
                                     load=target if carried_low else None,
-                                    heading_issue=prefer_side, heading_cost=heading_cost,
+                                    heading_issue=heading_issue, heading_cost=heading_cost,
+                                    pitches=candidate_pitches, wrist=grasp_wrist, lifts=path_lifts,
+                                    require_tilt=in_drawer and most > 0)
+                        elif car_axis_issue is not None:
+                            def along_issue(h, _other=heading_issue):
+                                return car_axis_issue(h) or (_other(h) if _other is not None else None)
+                            try:
+                                approach = self._approach(
+                                    es, anchor, xy, dock_h, {target.id},
+                                    load=target if carried_low else None,
+                                    heading_issue=along_issue, heading_cost=heading_cost,
                                     pitches=candidate_pitches, wrist=grasp_wrist, lifts=path_lifts,
                                     require_tilt=in_drawer and most > 0)
                             except PredictionError:
@@ -1778,11 +2234,19 @@ class Esim:
                                     pitches=candidate_pitches, wrist=grasp_wrist, lifts=path_lifts,
                                     require_tilt=in_drawer and most > 0)
                         else:
+                            # A Piper held too close to its frame can pick the rim only tool-down.
+                            piper = self.piper_detections
+                            min_reach = None
+                            if piper is not None and self._affords(target, "pourable"):
+                                min_reach = piper.rim_grasp_min_reach
+                            elif piper is not None and self._affords(target, "flat"):
+                                min_reach = self.reach_min + self.config.dock_reach_margin
                             approach = self._approach(
                                 es, anchor, xy, dock_h, {target.id},
                                 load=target if carried_low else None,
                                 heading_issue=heading_issue, heading_cost=heading_cost,
                                 pitches=candidate_pitches, wrist=grasp_wrist, lifts=path_lifts,
+                                min_reach=min_reach,
                                 require_tilt=in_drawer and most > 0)
                     except PredictionError as exc:
                         first = first or exc
@@ -1941,6 +2405,9 @@ class Esim:
         holes = self._screw_holes(target)
         if holes and all(h.get("frame") == "entity" for h in holes):
             plan["protectGraspFrame"] = True
+        if (self.piper_detections is not None and not in_drawer and plan["gentle"] and plan.get("wristPitch")
+                and self._sigma_xy(target) <= self.config.edge_grasp_inset):
+            plan.update(piperRim=True, protectGraspFrame=True)
         if approach_over is not None:
             plan["approachLift"] = approach_over
         # Furniture-top picks: skill clamps live lift to this so a high ES centre does not close
@@ -1955,8 +2422,17 @@ class Esim:
             plan["topGraspProbes"] = True
         if grasp_z > tp[2]:
             plan["graspDz"] = grasp_z - tp[2]  # an edge grasp closes on the rim, above the centre
+        if (os.environ.get("STEWARD_BOARD_GRIP_FIX") == "1"
+                and target.category.value in ("toy_screw", "electric_screwdriver")):
+            boards = self._board_boxes(es, target)
+            if boards:
+                plan["boardBoxes"] = boards
+        if os.environ.get("STEWARD_HIGH_CLOSE_FIX") == "1" and self._high_close_mode(target, support) is not None:
+            plan["highCloseGuard"] = self._high_close_mode(target, support)
         if grasp_offset is not None and any(grasp_offset):
             plan["graspOffset"] = list(grasp_offset)
+            if self.piper_detections is not None and not in_drawer and self._affords(target, "flat"):
+                plan["piperFlatEdge"] = True
             issues.append(f"{target.id} is taken by its edge, {math.hypot(*grasp_offset):.2f} m from its centre")
         if (params.get("flip") and self.config.flip_in_air) or params.get("prepareDriver"):
             plan["wristPitch"] = self.arm.geometry.wrist_pitch_max
@@ -2077,11 +2553,11 @@ class Esim:
         else:
             if params.get('assemblyBody') == held.id:
                 from copy import deepcopy
-                from steward.ego.assembly_motion import local_bounds
+                from steward.ego.assembly_motion import baked_record, local_bounds
                 info = held.state_vars.get('orientation')
                 ledger = (info.value or {}).get('stationaryAssembly', {}) if info else {}
                 if ledger.get('reference'):
-                    low, high = local_bounds(ledger)
+                    low, high = local_bounds(baked_record(ledger))
                     assembly_placement = (low, high)
                     assembly_ignore.update(ledger.get('aliases', []))
                     assembly_ignore.update(p['entity'] for p in ledger.get('parts', []))
@@ -2090,6 +2566,22 @@ class Esim:
                     size[:2] = max(size[:2])  # covers base/wrist yaw changes while docking
                     held.rigid.links[0].geometry['collision'][0]['size'] = size.tolist()
         held_box, hb, ht = entity_box(held)
+        bloat_note = None
+        if os.environ.get("STEWARD_BLOATED_HELD_FIX") == "1":
+            # A held box far past its class prototype is a
+            # far-off ledger part or a merged track, not the object in the hand.
+            from steward.ego.classify import prototype as _proto
+            pdims = _proto(held.category.value)
+            if pdims:
+                cap = 2.0 * max(pdims) + 0.10
+                if 2 * max(held_box.hx, held_box.hy) > cap or ht - hb > cap:
+                    bloat_note = (f"[BLOATED_HELD_FIX] {held.id} box {2 * held_box.hx:.2f} x {2 * held_box.hy:.2f} x "
+                                  f"{ht - hb:.2f} m is over {cap:.2f} m for {held.category.value}; planning with it clamped")
+                    held_box = Box2D(held_box.id, held_box.cx, held_box.cy, held_box.yaw,
+                                     min(held_box.hx, cap / 2), min(held_box.hy, cap / 2))
+                    if ht - hb > cap:
+                        mid = (ht + hb) / 2
+                        hb, ht = mid - cap / 2, mid + cap / 2
         held_h = ht - hb
         held_half = max(held_box.hx, held_box.hy)
         place_roll = self._place_roll(params)
@@ -2102,12 +2594,16 @@ class Esim:
             except ValueError as exc:
                 raise PredictionError(str(exc)) from exc
         if not _assembly_enabled():
-            tip_issues: list[str] = []
+            tip_issues: list[str] = [bloat_note] if bloat_note else []
             # Side-mounted hole parts (car body) must end with a mount facing up on a table/floor.
             if support is None or self._affords(support, "support-surface"):
-                place_roll, tip_issues = self._ensure_side_holes_face_up_on_place(held, params, place_roll)
+                place_roll, side_issues = self._ensure_side_holes_face_up_on_place(held, params, place_roll)
+                tip_issues = tip_issues + side_issues
                 if place_roll is not None and params.get("roll") is None:
                     params = {**params, "roll": place_roll}
+            if (os.environ.get("STEWARD_CAR_ROLL_AXIS_FIX") == "1" and place_roll is not None
+                    and not params.get("flip") and self._side_mounted_holes(self._screw_holes(held))):
+                tip_issues = tip_issues + self._car_roll_axis(es, held, place_roll)
         if place_roll is not None and abs(abs(place_roll) - math.pi / 2) <= 0.2:
             # A quarter turn about the arm stands the former horizontal extent up.
             held_h, held_half = 2.0 * held_half, held_h / 2.0
@@ -2385,6 +2881,13 @@ class Esim:
                 final_yaw = float(place_params["yaw"]) if place_params.get("yaw") is not None else held_box.yaw
                 # Mating onto a part that is not furniture: keep the load on its footprint, not inset.
                 edge_keep = 0.0 if mating_on else None
+                # params.edgeKeep lets a place keep only that
+                # distance between the loads centre and the supports edges, so a part may overhang
+                # (a belly-up fuselage with its tail fin past the table edge, to lie level).
+                if not mating_on and params.get("edgeKeep") is not None:
+                    edge_keep = float(params["edgeKeep"])
+                    if edge_keep < 0.03:
+                        raise PredictionError(f"edgeKeep must be at least 0.03 m (got {edge_keep:.3f})")
                 # Flip-in-air releases from higher with a drop: keep ``place_clearance`` from neighbours
                 # so the piece does not land on another piece already on the table.
                 flip_place = bool(params.get("flip")) and self.config.flip_in_air
@@ -2410,9 +2913,84 @@ class Esim:
                         c,s=math.cos(final_yaw),math.sin(final_yaw)
                         local_slope=np.array([[c,s],[-s,c]]) @ slope
                         top = patch['point'][2]+float(abs(local_slope) @ [held_box.hx,held_box.hy])
+                if (os.environ.get('STEWARD_MATE_TOP_FIX') == '1' and mate is not None and mate is not support
+                        and spot is not None):
+                    # A part placed on the table with alignTo a
+                    # flipped stationary assembly (landing gear onto a belly-up fuselage) was planned
+                    # and released as if it lay on the table: lift 0.785 m, believed 55 mm below where
+                    # it came to rest, its holes as low, so every screw insert into it went 4-5 cm deep.
+                    m_orient = getattr(mate, 'state_vars', {}).get('orientation')
+                    m_val = (m_orient.value or {}) if m_orient is not None else {}
+                    m_top = next((r.get('landingTopM') for r in (
+                        (m_val.get('assembly') or {}).get('reference') or {},
+                        (m_val.get('stationaryAssembly') or {}).get('reference') or {})
+                        if r.get('landingTopM') is not None), None)
+                    if m_top is not None and float(m_top) > top:
+                        mbox, _, _ = entity_box(mate)
+                        c, sn = math.cos(-mbox.yaw), math.sin(-mbox.yaw)
+                        dx, dy = spot[0] - mbox.cx, spot[1] - mbox.cy
+                        if abs(c * dx - sn * dy) <= mbox.hx + .01 and abs(sn * dx + c * dy) <= mbox.hy + .01:
+                            top = float(m_top)
+                screw_aim = None
+                if params.get('_insertRelease'):
+                    # Opt-in, STEWARD_INSERT_RELEASE_FIX=1: aims the tip at
+                    # the hole the screw goes into, not at the top of the part's box (the landing gear's
+                    # posts stand 25 mm, its mount entry 8.5 mm: the screw was dropped from ~2 cm).
+                    # A support only believed where it was released (pose 'inferred', e.g. a landing gear
+                    # set on a belly-up fuselage and never re-observed) has its markers 2-6 cm low; aiming
+                    # at them pushed the held screw into the part. Keep the box top for those.
+                    entry_z = (None if getattr(support.pose, 'src', None) == 'inferred'
+                               else self._insert_entry_z(support, spot, params.get('hole')))
+                    if entry_z is not None and entry_z + .003 < top:
+                        top = entry_z + .003
+                    if (os.environ.get('STEWARD_INSERT_HEIGHT_FIX') == '1'
+                            and held.category.value == 'toy_screw'):
+                        screw_aim = self._screw_insert_entry(es, support, spot, params.get('hole'), issues)
                 surface = top
                 release_gap = .002 if params.get('closeRelease') else .02
+                if params.get('_insertRelease'):
+                    # Opt-in, STEWARD_INSERT_RELEASE_FIX=1: drops a
+                    # tip-down screw from 2 mm, not 2 cm, above its support top (an 8 g, 22 mm screw
+                    # landing from 2 cm onto a 6 mm boss bounces off it and tips).
+                    release_gap = .002
+                    feature = getattr(held, 'state_vars', {}).get('toolFeature')
+                    if (feature is not None
+                            and any(w.get('reason') == 'measured_length_at_grasp'
+                                    for w in (feature.value or {}).get('warnings') or [])):
+                        # A held screw sized from its depth-camera box
+                        # before the grasp is known to +/-7 mm; release its tip 1 cm over the entry. A 66 mm
+                        # board screw dropped 1 cm into its 21 mm hole seats; pushed 7 mm into the board it
+                        # springs off (lift 0.796 missed twice, 0.803-0.815 all seated).
+                        release_gap = .010
                 height = top + held_h / 2 + release_gap + self._hold_dz(es, held)
+                if (os.environ.get("STEWARD_HUB_RELEASE_FIX") == "1" and spot is not None
+                        and not params.get("_insertRelease") and not params.get("closeRelease")
+                        and held.category.value in HUB_RELEASE_PARTS
+                        and getattr(support.pose, "src", None) == "inferred" and self._screw_holes(support)):
+                    # An inferred (record) box top is the boss top,
+                    # not the face a perceived box shows; drop the hub from 3 mm over the hole, not 2 cm.
+                    from steward.math3d import quat_rotate as _qr
+                    sp_, sq_ = support.pose.value["p"], support.pose.value["q"]
+                    hole_z, best_d = None, 0.02
+                    for h in self._screw_holes(support):
+                        if self._hole_access_up_dot(support, h) < 0.5:
+                            continue
+                        w = _qr(sq_, h["p"])
+                        d = math.hypot(sp_[0] + w[0] - spot[0], sp_[1] + w[1] - spot[1])
+                        if d <= best_d:
+                            best_d, hole_z = d, float(sp_[2]) + float(w[2])
+                    ref = max(top, hole_z) if hole_z is not None else top
+                    hub_h = ref + held_h / 2 + 0.003 + self._hold_dz(es, held)
+                    if hub_h < height:
+                        issues.append(f"[HUB_RELEASE_FIX] {held.id} onto inferred {support.id}: release lift "
+                                      f"{height:.4f} -> {hub_h:.4f} m (top {top:.4f}, hole "
+                                      f"{'none' if hole_z is None else f'{hole_z:.4f}'})")
+                        height = hub_h
+                if screw_aim is not None and screw_aim + self.INSERT_LIFT_ABOVE_ENTRY_M < height:
+                    issues.append(f"[INSERT_HEIGHT_FIX] release lift {height:.4f} -> "
+                                  f"{screw_aim + self.INSERT_LIFT_ABOVE_ENTRY_M:.4f} m (entry {screw_aim:.4f})")
+                    height = screw_aim + self.INSERT_LIFT_ABOVE_ENTRY_M
+                height = self._board_insert_floor(params, held, support, top, height, issues)
                 if assembly_placement is not None:
                     low, high = assembly_placement
                     bottom = high[2] if params.get('flip') else -low[2]
@@ -2422,7 +3000,13 @@ class Esim:
                 edge = self._edge_margin(sbox, spot, ex, ey)
                 sigma = self._sigma_xy(support)
                 risk = 0.02
-                if edge < 2 * sigma + 0.03 and self._affords(support, "support-surface"):
+                edge_limit = 2 * sigma + 0.03
+                if params.get("edgeKeep") is not None and not mating_on:
+                    # With edgeKeep the load may overhang; judge
+                    # the distance of the load centre to the edge against the requested keep instead.
+                    edge = self._edge_distance(sbox, spot)
+                    edge_limit = 2 * sigma + min(0.01, float(params["edgeKeep"]))
+                if edge < edge_limit and self._affords(support, "support-surface"):
                     issues.append(f"placement is {edge * 100:.0f} cm from the edge with {sigma * 100:.1f} cm support uncertainty")
                     risk = 0.4
             else:
@@ -2586,6 +3170,15 @@ class Esim:
                 plan['seatTarget'] = seat_entry
         if assembly_turn is not None:
             plan["assemblyTurnLift"] = assembly_turn
+        if (os.environ.get("STEWARD_PLACE_LOWER_FIX") == "1"
+                and (params.get("closeRelease") or params.get("hole") is not None)
+                and not params.get("_insertRelease") and (mate is None or mate is support)):
+            # Release at the planned lift. Not for an insert
+            # (STEWARD_INSERT_RELEASE_FIX owns that), and not for a place on one support aligned to
+            # another part: the wing set on the table with alignTo the fuselage is planned from the
+            # table top (lift 0.752 m), and stepping down to it pushed the wing 40 mm into the
+            # fuselage, so every screw insert then aimed at the sunk wing and toppled.
+            plan["lowerRelease"] = True
         if mate is not None:
             plan["alignTo"] = mate.id
             # These are actuator/estimated-geometry bounds, not a declaration that
@@ -2595,6 +3188,10 @@ class Esim:
                 plan["releaseHalfXY"] = list(self._turned_half(held_box, float(aligned_yaw), area.yaw))
         if mating_on:
             plan["mate"] = True
+        elif params.get("edgeKeep") is not None:
+            # The release check keeps only the load centre
+            # edgeKeep inside the support (the load may overhang, the gripper may be past the edge).
+            plan["edgeKeep"] = float(params["edgeKeep"])
         if over is not None:
             plan["approachLift"] = over
         if yaw_goal is not None:
@@ -3400,7 +3997,7 @@ class Esim:
             raise PredictionError(f"unknown support surface {params.get('on')!r}")
         sbox, _, top = entity_box(support)
         held_box, hb, ht = entity_box(held)
-        sides = [2 * max(b.hx, b.hy) for b in (entity_box(c)[0] for c in self._contents(es, held))]
+        sides = [2 * max(self._pour_half_sizes(c)) for c in self._contents(es, held)]
         spill = max(held_box.hx, held_box.hy) + self.config.pour_spill_sizes * max(sides, default=0.0)
         if min(sbox.hx, sbox.hy) < spill:
             raise PredictionError(f"{support.id} is too small to pour {held.id} on: the contents could slide over "
@@ -3429,6 +4026,15 @@ class Esim:
         pitch = float(approach.get("wristPitch") or self._held_pitch(es)[0] or 0.0)
         current = self._arm_joints(es)
         yaw = current.get("wrist_yaw", 0.0)
+        forward_drop = 0.0
+        if self.piper_detections is not None and pitch > 0.0:
+            # The roll axis slopes down toward the far wall. Project the distance from
+            # the actual grasp to that wall onto both components of the axis.
+            heading = approach["yaw"] + yaw
+            c, s = math.cos(heading), math.sin(heading)
+            depth = abs(math.cos(rel - yaw)) * held_box.hx + abs(math.sin(rel - yaw)) * held_box.hy
+            far = depth + (spot[0] - grip[0]) * c + (spot[1] - grip[1]) * s
+            forward_drop = max(0.0, far) * math.sin(pitch) * math.cos(pitch)
         _, _, base_yaw = self._robot_xy_yaw(es)
         current_tool = matrix_from_quat(quat_from_yaw(base_yaw)) @ self.arm.tool_rotation(
             yaw, current.get("wrist_roll", 0.0), current.get("wrist_pitch", 0.0))
@@ -3443,7 +4049,7 @@ class Esim:
             rises = max(1, math.ceil(rise / self.config.lift_check_step))
 
             def at(k: int, up: float) -> dict:
-                return {"lift": height + pivot * abs(math.sin(r * k / steps)) + up, "reach": approach["reach"],
+                return {"lift": height + pour_lift(pivot, r * k / steps, forward_drop) + up, "reach": approach["reach"],
                         "wrist_yaw": yaw, "wrist_roll": r * k / steps, "wrist_pitch": pitch}
 
             return self.arm.reachable_path([at(k, 0.0) for k in range(steps + 1)]
@@ -3475,6 +4081,8 @@ class Esim:
                 "lift": height, "roll": roll, "containerTilt": container_tilt(roll),
                 "pivot": pivot, "pourS": self.config.pour_hold_s, "rise": rise,
                 "gentle": True}
+        if forward_drop:
+            plan["forwardDrop"] = forward_drop
         # Deep pour docks must keep the planned tilt through tip and exit (tool-down tops out ~0.50 m).
         if abs(pitch) >= 1e-3:
             plan["wristPitch"] = float(pitch)
@@ -3586,6 +4194,14 @@ class Esim:
         def _holed_part_under_screw(self, es: SceneState, target: Entity) -> Entity | None:
             """A part with screw holes whose top the screw rests on (board under a screw on a table)."""
             support = self._support_of(es, target)
+            # Opt-in, STEWARD_BOARD_STEADY_FIX=1: a toy screw's only "hole" is its
+            # own tip: a drive aimed at a loose screw beside the board ("not in a screw hole on e:3").
+            board_steady = os.environ.get("STEWARD_BOARD_STEADY_FIX") == "1"
+            # A sunk screw can lie below the top of a swollen board box while remaining aligned with its hole.
+            mate_fix = os.environ.get("STEWARD_SCREW_MATE_FIX") == "1"
+            skip_screws = board_steady or mate_fix
+            if support is not None and skip_screws and support.category.value == "toy_screw":
+                support = None
             if support is not None and self._screw_holes(support):
                 return support
             _, screw_bottom, _ = entity_box(target)
@@ -3593,11 +4209,17 @@ class Esim:
             for ent in es.entities:
                 if ent.id == target.id or ent.role == "self" or not self._screw_holes(ent):
                     continue
-                _, _, top = entity_box(ent)
-                # Tall easy-mode screws (~6 cm) may sit a little proud or sunk in a large hole.
-                if screw_bottom < top - 0.02 or screw_bottom > top + 0.08:
+                if skip_screws and ent.category.value == "toy_screw":
                     continue
+                _, ent_bottom, top = entity_box(ent)
+                if board_steady and ent.category.value == "screw_board":
+                    top = min(top, ent_bottom + 0.03)  # a board box swollen by the driver beside it is 2.4 cm thick
+                # Tall easy-mode screws (~6 cm) may sit a little proud or sunk in a large hole.
                 dist, _ = self._screw_hole_planar_distance(target, ent)
+                sunk = (mate_fix and ent.category.value == "screw_board" and dist <= SCREW_MATE_SUNK_M
+                        and ent_bottom - 0.02 <= screw_bottom < top - 0.02)
+                if (screw_bottom < top - 0.02 and not sunk) or screw_bottom > top + 0.08:
+                    continue
                 if best is None or dist < best[0]:
                     best = (dist, ent)
             return best[1] if best is not None else support
@@ -3614,11 +4236,22 @@ class Esim:
             lx = math.cos(-myaw) * dx - math.sin(-myaw) * dy
             ly = math.sin(-myaw) * dx + math.cos(-myaw) * dy
             best_id, best_dist = None, math.inf
+            facing_fix = os.environ.get("STEWARD_HOLE_FACING_FIX") == "1"
+            rank_best = math.inf
             for hole in holes:
                 hx, hy = self._hole_planar(mate, hole)
                 dist = math.hypot(lx - hx, ly - hy)
-                if dist < best_dist:
-                    best_dist, best_id = dist, hole["id"]
+                rank = dist
+                if facing_fix:
+                    # A hole that does not open upward ranks 1 m
+                    # worse; height breaks planar ties between an up and a down hole at one xy.
+                    if self._hole_access_up_dot(mate, hole) < 0.5:
+                        rank += 1.0
+                    from steward.math3d import quat_rotate as _qr
+                    hz = float(mate.pose.value["p"][2]) + float(_qr(mate.pose.value["q"], hole["p"])[2])
+                    rank += 0.25 * abs(hz - float(screw.pose.value["p"][2]))
+                if rank < rank_best:
+                    rank_best, best_dist, best_id = rank, dist, hole["id"]
             return best_dist, best_id
 
         def _ensure_screw_seated_for_drive(self, es: SceneState, target: Entity) -> tuple[Entity, list[str]]:
@@ -3677,6 +4310,10 @@ class Esim:
                 raise PredictionError(
                     f"drive_screw target must be a toy_screw, got {target.id} ({target.category.value})")
             support, seat_issues = self._ensure_screw_seated_for_drive(es, target)
+            from steward.ego import pitched_drive
+            if pitched_drive.enabled(self):
+                # Tilt-and-roll drive pose for the Piper.
+                return pitched_drive.predict(self, es, params, held, target, support, seat_issues)
             _, _, screw_top = entity_box(target)
             spot = [float(target.pose.value["p"][0]), float(target.pose.value["p"][1])]
             anchor = self._anchor(es, support) if self._affords(support, "support-surface") else support
@@ -3689,6 +4326,75 @@ class Esim:
 
             def turn(_dock_yaw: float) -> str | None:
                 return None
+
+            if params.get("aimTip"):
+                # Aim the rolled bit TIP at the head (opt-in per receipt: params.aimTip).
+                from steward.math3d import quat_from_axis_angle, quat_rotate
+                held_box, hb, ht = entity_box(held)
+                long_half = max(held_box.hx, held_box.hy)
+                hold_dz = self._hold_dz(es, held)
+                bit_dot = self._screwdriver_bit_down_dot(held)
+                already_down = bit_dot < -0.7
+                stand0, wrist_turn, stand_issue = self._drive_stand_from_grasp(es, held, params)
+                bx, by, _bz = self._screwdriver_bit_in_gripper(es, held)
+                tilt = math.degrees(math.acos(min(1.0, abs(by))))
+                if not already_down and tilt > 15.0:
+                    raise PredictionError(
+                        f"{held.id} would stand {tilt:.0f} deg off vertical (bitGrip=[{bx:.2f}, {by:.2f}]; max 15): "
+                        "put it down with the shaft along a table edge and pick it again from that edge")
+                bit_w = np.asarray(quat_rotate(held.pose.value["q"], [1.0, 0.0, 0.0]))
+                tip_w = np.asarray(held.pose.value["p"], float) + long_half * bit_w
+                rx, ry, ryaw = self._robot_xy_yaw(es)
+                jj = self._arm_joints(es)
+                fwd = float(self.tool_offset + jj.get("reach", 0.0))
+                pinch = np.array([rx + math.cos(ryaw) * fwd - math.sin(ryaw) * self.lateral,
+                                  ry + math.sin(ryaw) * fwd + math.cos(ryaw) * self.lateral, float(jj.get("lift", 0.0))])
+                tip_g = matrix_from_quat(self._gripper_quat(es)).T @ (tip_w - pinch)
+                press_roll = stand0 if stand0 is not None else float(jj.get("wrist_roll", 0.0))
+                tip_r = matrix_from_quat(quat_from_axis_angle([1.0, 0.0, 0.0], press_roll)) @ tip_g
+                bit_hang = float(-tip_r[2])
+                depth = float(params.get("aimTipDepth", 0.005))
+                if not (0.0 <= depth <= 0.03):
+                    raise PredictionError(f"aimTipDepth must be within 0..0.03 m (got {depth:.3f})")
+                press_h = screw_top - depth + bit_hang
+                approach_h = press_h + self.config.drive_approach_clearance
+                if not already_down:
+                    approach_h = max(approach_h, press_h + max(0.05, abs(hold_dz)))
+                if approach_h > self.lift_max:
+                    raise PredictionError(
+                        f"driving {target.id} needs lift {approach_h:.2f} m, above {self.lift_max} m")
+                approach, grip = self._grip_approach(
+                    es, anchor, held, spot, approach_h, wrist_turn, False, turn, tool_roll=stand0)
+                heading = float(approach["yaw"]) + float(self._arm_joints(es).get("wrist_yaw", 0.0))
+                c, s_ = math.cos(heading), math.sin(heading)
+                new_grip = (spot[0] - (c * tip_r[0] - s_ * tip_r[1]), spot[1] - (s_ * tip_r[0] + c * tip_r[1]))
+                if "reach" in approach:
+                    approach["reach"] = float(approach["reach"]) + (
+                        c * (new_grip[0] - grip[0]) + s_ * (new_grip[1] - grip[1]))
+                grip = new_grip
+                issues = seat_issues + [
+                    f"{stand_issue}; hold {self.config.drive_hold_s:.1f}s on {target.id}; "
+                    "screwdriver stays in the gripper",
+                    f"bit aimed at screw (grip [{grip[0]:.3f}, {grip[1]:.3f}] → spot "
+                    f"[{spot[0]:.3f}, {spot[1]:.3f}], hang {bit_hang:.3f} m)",
+                ]
+                plan = {
+                    **approach,
+                    "object": held.id,
+                    "target": target.id,
+                    "support": support.id,
+                    "spot": list(spot),
+                    "gripSpot": list(grip),
+                    "lift": approach_h,
+                    "pressLift": press_h,
+                    "driveS": self.config.drive_hold_s,
+                    "gentle": True,
+                    "bitDown": True,
+                    "bitHang": bit_hang,
+                }
+                if stand0 is not None and abs(stand0) > 0.05:
+                    plan["wristRoll"] = stand0
+                return self._receipt(es, "drive_screw", params, 0.08, issues, plan)
 
             # Stand from the grasp: wrist roll tips gripper ±y; yaw cannot move the bit off the roll axis.
             stand, _, _ = self._drive_stand_from_grasp(es, held, params)
@@ -3789,8 +4495,24 @@ class Esim:
                 raise PredictionError(f"maxAttempts must be in 1..8 (got {attempts})")
             place_params = {**params, "alignHoles": True}
             place_params.pop("maxAttempts", None)
+            if os.environ.get("STEWARD_INSERT_RELEASE_FIX") == "1":
+                place_params["_insertRelease"] = True
             # Reuse place: tip-down auto-roll + hole alignment onto ``on``.
             receipt = self._predict_place(es, place_params)
+            if os.environ.get("STEWARD_OCCUPIED_HOLE_FIX") == "1" and receipt.get("plan", {}).get("spot"):
+                # Never insert onto a screw already standing there.
+                from steward.ego.planner import entity_box
+                spot = np.asarray(receipt["plan"]["spot"][:2], float)
+                _sb, _sbot, stop = entity_box(support)
+                for ent in es.entities:
+                    if ent.id == held.id or ent.category.value != "toy_screw" or ent.existence < 0.3:
+                        continue
+                    ep = np.asarray(ent.pose.value["p"], float)
+                    d = float(np.linalg.norm(ep[:2] - spot))
+                    if d <= 0.015 and stop - 0.03 <= ep[2] <= stop + 0.06:
+                        raise PredictionError(
+                            f"hole occupied: {ent.id} already stands {d * 1000:.0f} mm from the insert spot on "
+                            f"{support.id}; drive it (drive_screw) or pick it out before inserting {held.id} there")
             plan = dict(receipt["plan"])
             plan["insert"] = True
             plan["insertRelease"] = True
@@ -4017,6 +4739,12 @@ class Esim:
         box = self._front(es, drawer)
         opening = self._opening(es, drawer)
         front_inner = box.hx - 0.05
+        measured = (getattr(drawer, "state_vars", None) or {}).get("drawerOpening")
+        if (measured is not None and isinstance(measured.value, dict) and measured.value.get("panelAlongM") is not None
+                and math.cos(box.yaw - float(measured.value.get("axisYaw", box.yaw))) > 0.9):
+            # The open part ends at the observed front panel, not
+            # at the front of a box that views along the drawer swell or a seat puts back in the carcass.
+            front_inner = float(measured.value["panelAlongM"]) - (box.cx * math.cos(box.yaw) + box.cy * math.sin(box.yaw)) - 0.05
         lo = max(-box.hx + 0.02, front_inner - opening + 0.02) + held_half
         hi = front_inner - held_half
         if hi < lo:
@@ -4025,9 +4753,17 @@ class Esim:
         if y_lim < 0:
             raise PredictionError(f"{held.id} does not fit in {drawer.id}")
         c, s = math.cos(box.yaw), math.sin(box.yaw)
-        others = [entity_box(e)[0] for e in self._contents(es, drawer, exclude=held.id)]
-        lx = (lo + hi) / 2
-        for ly in sorted(np.arange(-y_lim, y_lim + 1e-9, 0.02), key=abs):
+        contents = self._contents(es, drawer, exclude=held.id)
+        if os.environ.get("STEWARD_UNGRASPABLE_GHOST_FIX") == "1":
+            # Two or more picks of it closed on nothing.
+            contents = [e for e in contents if "graspMisses" not in (getattr(e, "state_vars", None) or {})]
+        others = [entity_box(e)[0] for e in contents]
+        lxs = [(lo + hi) / 2]
+        if os.environ.get("STEWARD_DRAWER_SPOT_GRID_FIX") == "1":
+            # Opt-in: search the whole open part, not only its middle line: with depth perception
+            # an item already in the drawer often sits on that line and nothing else is tried.
+            lxs = sorted(np.arange(lo, hi + 1e-9, 0.02), key=lambda v: abs(v - (lo + hi) / 2)) or lxs
+        for lx, ly in ((lx, ly) for ly in sorted(np.arange(-y_lim, y_lim + 1e-9, 0.02), key=abs) for lx in lxs):
             spot = (box.cx + c * lx - s * ly, box.cy + s * lx + c * ly)
             if all(math.hypot(spot[0] - o.cx, spot[1] - o.cy) >= held_half + max(o.hx, o.hy) + 0.015 for o in others):
                 cx_area = (lo + hi) / 2
@@ -4050,16 +4786,21 @@ class Esim:
         _, bottom, top = entity_box(drawer)
         box = self._front(es, drawer)
         n = tuple(params["axis"]) if params.get("axis") else (math.cos(box.yaw), math.sin(box.yaw))
-        # A look along the open drawer can shift the estimated box. The handle just pulled, moved
-        # by that pull, is the one to push back.
+        opening = self._opening(es, drawer)
         if params.get("handle"):
             handle = [float(v) for v in params["handle"]]
         else:
             handle = [box.cx + n[0] * (box.hx - 0.015), box.cy + n[1] * (box.hx - 0.015), (bottom + top) / 2]
-            # Open only: a swollen drawer box can put the planned handle past the real face on empty
-            # air. Close must push the handle that still sticks out — clamping it to the carcass
-            # face then driving ``distance ≈ opening`` parks the end pose inside the host.
-            if skill == "open":
+            measured = drawer.state_vars.get("drawerOpening")
+            panel = measured.value.get("panelAlongM") if measured is not None else None
+            if panel is not None and opening >= 0.08:
+                axis = float(measured.value["axisYaw"])
+                if n[0] * math.cos(axis) + n[1] * math.sin(axis) > 0.9:
+                    offset = float(panel) + 0.01 - (handle[0] * n[0] + handle[1] * n[1])
+                    handle[0] += offset * n[0]
+                    handle[1] += offset * n[1]
+            elif skill == "open":
+                # A swollen box can put an unobserved handle beyond the furniture face.
                 host = self._drawer_furniture(es, drawer)
                 if host is not None:
                     hbox = self._front(es, host)
@@ -4073,7 +4814,6 @@ class Esim:
                             along = face
                         handle[0] = n[0] * along + lateral[0] * side
                         handle[1] = n[1] * along + lateral[1] * side
-        opening = self._opening(es, drawer)
         if skill == "open":
             if opening > 0.2:
                 raise PredictionError(f"{drawer.id} is already open ({opening * 100:.0f} cm)")
@@ -4388,3 +5128,27 @@ def _spots(half: float, margin: float, step: float = 0.05) -> np.ndarray:
         return np.zeros(0)
     ticks = np.arange(-half + margin, half - margin + 1e-9, step)
     return ticks if len(ticks) > 1 else np.zeros(1)
+
+
+def _bit_left_enabled(planner) -> bool:
+    """Whether the pitched-drive planner should prefer docks with the bit on the left."""
+    if os.environ.get("STEWARD_DRIVER_BIT_LEFT_FIX") != "1":
+        return False
+    from steward.ego import pitched_drive
+    return pitched_drive.enabled(planner)
+
+
+def _bit_left_issue(target: Entity, prior: Callable[[float], str | None]) -> Callable[[float], str | None]:
+    """Keep the prior docking constraints and reject headings that leave the bit on the gripper's right.
+    The pitched drive can stand a bit held on the left."""
+    oyaw = yaw_from_quat(target.pose.value["q"])
+
+    def issue(heading: float) -> str | None:
+        early = prior(heading)
+        if early:
+            return early
+        if math.sin(oyaw - heading) <= 0.0:
+            return f"[DRIVER_BIT_LEFT_FIX] {target.id} bit would lie on the gripper's right from this side"
+        return None
+
+    return issue

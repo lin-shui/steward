@@ -1,0 +1,34 @@
+diff --git a/hy3dshape/hy3dshape/__init__.py b/hy3dshape/hy3dshape/__init__.py
+index 1b1f9cc..9afb066 100644
+--- a/hy3dshape/hy3dshape/__init__.py
++++ b/hy3dshape/hy3dshape/__init__.py
+@@ -13,5 +13,8 @@
+ # by Tencent in accordance with TENCENT HUNYUAN COMMUNITY LICENSE AGREEMENT.
+ 
+ from .pipelines import Hunyuan3DDiTPipeline, Hunyuan3DDiTFlowMatchingPipeline
+-from .postprocessors import FaceReducer, FloaterRemover, DegenerateFaceRemover, MeshSimplifier
++try:
++    from .postprocessors import FaceReducer, FloaterRemover, DegenerateFaceRemover, MeshSimplifier
++except ImportError:
++    FaceReducer = FloaterRemover = DegenerateFaceRemover = MeshSimplifier = None
+ from .preprocessors import ImageProcessorV2, IMAGE_PROCESSORS, DEFAULT_IMAGEPROCESSOR
+diff --git a/hy3dshape/hy3dshape/pipelines.py b/hy3dshape/hy3dshape/pipelines.py
+index 71de472..f4976e7 100644
+--- a/hy3dshape/hy3dshape/pipelines.py
++++ b/hy3dshape/hy3dshape/pipelines.py
+@@ -173,7 +173,14 @@ class Hunyuan3DDiTPipeline:
+         vae.load_state_dict(ckpt['vae'], strict=False)
+         conditioner = instantiate_from_config(config['conditioner'])
+         if 'conditioner' in ckpt:
+-            conditioner.load_state_dict(ckpt['conditioner'])
++            cond_sd = ckpt["conditioner"]
++        if any("attention.attention.query" in k for k in cond_sd) and any("attention.q_proj" in k for k in conditioner.state_dict()):
++            remapped = {}
++            for k, v in cond_sd.items():
++                nk = k.replace("attention.attention.query", "attention.q_proj").replace("attention.attention.key", "attention.k_proj").replace("attention.attention.value", "attention.v_proj").replace("attention.output.dense", "attention.o_proj")
++                remapped[nk] = v
++            cond_sd = remapped
++        conditioner.load_state_dict(cond_sd)
+         image_processor = instantiate_from_config(config['image_processor'])
+         scheduler = instantiate_from_config(config['scheduler'])
+ 

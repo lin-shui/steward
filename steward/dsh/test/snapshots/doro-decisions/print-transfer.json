@@ -1,0 +1,148 @@
+{
+  "side": 3,
+  "widthM": 0.172,
+  "firstView": {
+    "observedRims": [],
+    "visibleTiles": 0,
+    "side": 3,
+    "pitchM": 0.057333333333333326,
+    "tiles": [],
+    "referenceSampleAt": [
+      0.1426,
+      -0.5255,
+      0.8098
+    ],
+    "referenceWidthM": 0.2164,
+    "referenceVisibleAt": [
+      [
+        0.1426,
+        -0.5255,
+        0.8098
+      ],
+      [
+        0.1379,
+        -0.5311,
+        0.8102
+      ]
+    ],
+    "tabletop": {
+      "lo": [
+        -0.0103,
+        -0.8497
+      ],
+      "hi": [
+        0.989,
+        -0.3502
+      ],
+      "z": 0.7511
+    },
+    "status": "need_tiles",
+    "hint": "Reference retained. Uncover the tiles and observe their printed faces.",
+    "stamp": 0
+  },
+  "openView": {
+    "visibleTiles": 4,
+    "side": 3,
+    "pitchM": 0.057333333333333326,
+    "tiles": [
+      {
+        "row": 0,
+        "col": 0,
+        "source": [
+          0.7725,
+          -0.455,
+          0.7558
+        ],
+        "turnDeg": -97.9,
+        "score": 0.904,
+        "margin": 0.208
+      },
+      {
+        "row": 0,
+        "col": 2,
+        "source": [
+          0.8377,
+          -0.5277,
+          0.7638
+        ],
+        "turnDeg": -89.33,
+        "score": 0.861,
+        "margin": 0.303
+      },
+      {
+        "row": 1,
+        "col": 0,
+        "source": [
+          1.6557,
+          -0.525,
+          0.005
+        ],
+        "turnDeg": 91.05,
+        "score": 0.594,
+        "margin": 0.121
+      },
+      {
+        "row": 2,
+        "col": 0,
+        "source": [
+          0.7655,
+          -0.5915,
+          0.7638
+        ],
+        "turnDeg": -180,
+        "score": 0.806,
+        "margin": 0.385
+      }
+    ],
+    "referenceSampleAt": [
+      0.1529,
+      -0.529,
+      0.8098
+    ],
+    "referenceWidthM": 0.2168,
+    "referenceVisibleAt": [
+      [
+        0.8678,
+        -0.6021,
+        0.7579
+      ],
+      [
+        0.8678,
+        -0.6015,
+        0.7579
+      ]
+    ],
+    "tabletop": {
+      "lo": [
+        0.0052,
+        -0.8507
+      ],
+      "hi": [
+        1.0005,
+        -0.3518
+      ],
+      "z": 0.7512
+    },
+    "status": "matched",
+    "stamp": 130.52199999989512
+  },
+  "self": {
+    "x": -1.602,
+    "y": -1.295
+  },
+  "trace": [
+    "Explore",
+    "Plan",
+    "Execute",
+    "Reflect"
+  ],
+  "expected": {
+    "initial": "need_tiles",
+    "after": "matched",
+    "handChecks": [
+      "holding",
+      "empty"
+    ],
+    "executeCount": 1
+  }
+}

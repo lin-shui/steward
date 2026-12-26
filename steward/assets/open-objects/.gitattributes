@@ -1,3 +1,10 @@
-# Upstream LIBERO and RoboCasa mesh files are kept byte-for-byte: no EOL normalization or whitespace checks.
+# Upstream LIBERO / RoboCasa / DISCOVERSE mesh and splat files are kept byte-for-byte:
+# no EOL normalization or whitespace checks.
 *.obj binary
 *.mtl binary
+*.stl binary
+*.STL binary
+*.ply binary
+*.png binary
+*.jpg binary
+*.jpeg binary

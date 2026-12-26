@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
+from steward.ego.identity import EgoTarget
 from steward.ego.segmentation_preview import SegmentationPreview
 from steward.ego.segmenter import Segmentation
 from steward.ego.server import ego_api
@@ -38,9 +39,9 @@ def test_console_relay_is_unrecorded_and_reports_failure_and_phase_changes():
                               segmentation={"lastError": None})
     # An accidental recorded request would call runtime.apply, which this runtime deliberately lacks.
     api = ego_api(runtime).start()
-    host = StewardHost.__new__(StewardHost)
-    host.ego_apis = {"robot": api.url}
     try:
+        host = StewardHost.__new__(StewardHost)
+        host._ego_targets = {"robot": EgoTarget(api.url, None)}
         query = {"robot": "robot", "camera": "head_camera"}
         assert host._relay_segmentation(query) == {"active": True, "error": None, "frame": None}
         preview.publish("head_camera", 3.0, np.zeros((8, 8, 3), np.uint8),

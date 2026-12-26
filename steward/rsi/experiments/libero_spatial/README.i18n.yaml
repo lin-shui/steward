@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write steward/rsi/experiments/libero_spatial/README.md
+/three-role-rsi-on-libero-spatial:
+  en: 8e9dde74243a8ad6
+  zh: 86e1471e96a118c6
+/three-role-rsi-on-libero-spatial/recover-the-approved-code:
+  en: 47652efb7467c51a
+  zh: 585d16346238befa
+/three-role-rsi-on-libero-spatial/promotion-protocol:
+  en: bd8a033f6f7aa4ac
+  zh: 435aa782ed8073f9
+/three-role-rsi-on-libero-spatial/worker-requirements:
+  en: c5024e7fa482c94b
+  zh: 6afa18af1cf51b33
+/three-role-rsi-on-libero-spatial/read-the-results:
+  en: 244f230c89480798
+  zh: 9addc24257c95b78

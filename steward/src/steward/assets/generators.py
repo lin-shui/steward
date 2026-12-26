@@ -15,8 +15,7 @@ if _assembly_enabled():
     from steward.ego import capabilities
 
 import math
-if _assembly_enabled():
-    import os
+import os
 from collections.abc import Callable
 from steward.assets.lab_rack import lab_rack_part
 
@@ -615,9 +614,13 @@ if not _assembly_enabled():
         top_z = thickness - 0.002
         geoms = [primitive("box", [width, depth, thickness], pose([0, 0, thickness / 2]), BIRCH)]
         affordances = [exact("graspable"), exact("flat")]
+        marker = 0.012
         for i, (x, y) in enumerate(holes_xy):
-            geoms.append(_hole([x, y, top_z], radius=0.021, depth=0.012))
-            affordances.append(_hole_affordance(f"hole_{i}", [x, y, thickness / 2], [0.0, 0.0, 1.0]))
+            geoms.append(_hole([x, y, top_z], radius=0.021, depth=marker))
+            # A tip-down screw rests on the marker top. Use that surface as the entry to the 16 mm blind hole.
+            blind = ({"depth": 0.016, "entry": [x, y, top_z + marker / 2]}
+                     if os.environ.get("STEWARD_SCREW_HOLE_BLIND_FIX") == "1" else {})
+            affordances.append(_hole_affordance(f"hole_{i}", [x, y, thickness / 2], [0.0, 0.0, 1.0], **blind))
         link = Link(id="body", name="screw board", geometry={"collision": geoms}, inertial=exact({"mass": mass}),
                     material=exact({"friction": 0.9, "fragility": 0.05}), affordances=affordances)
         return _entity("screw_board", "object", "free", [link])

@@ -129,7 +129,7 @@ def test_policy_recovery_budget_controls_base_retries(monkeypatch):
 
 @pytest.mark.parametrize('direction', [-1., 1.])
 def test_drawer_travel_starts_from_the_actual_handle_grasp(monkeypatch, direction):
-    state = {'stamp': 0., 'odometry': {'x': 1.5, 'y': .2, 'yaw': 0.},
+    state = {'stamp': 0., 'toolOffset': .1, 'odometry': {'x': 1.5, 'y': .2, 'yaw': 0.},
              'gripper': {'holdingHandle': True}, 'joints': {'lift': .65, 'reach': .4}}
     destinations = []
     executor = SkillExecutor(lambda command: None, lambda: state, lambda eid: eid)
@@ -142,11 +142,11 @@ def test_drawer_travel_starts_from_the_actual_handle_grasp(monkeypatch, directio
         state['odometry'] = {'x': x, 'y': y, 'yaw': yaw}
 
     monkeypatch.setattr(executor, '_translate_to', translate)
-    moved = executor._drawer(Job('handle', 'open' if direction > 0 else 'close', 'r'),
-                             {'handle': [2., .2, .65], 'drawer': 'd', 'distance': .3, 'direction': direction,
-                              'axis': [-1., 0.], 'yaw': 0., 'dock': [1.8, .2], 'end': [1.5, .2],
-                              'viewing': [1., .2]})
+    plan = {'handle': [2., .2, .65], 'drawer': 'd', 'distance': .3, 'direction': direction,
+            'axis': [-1., 0.], 'yaw': 0., 'dock': [1.8, .2], 'end': [1.5, .2], 'viewing': [1., .2]}
+    moved = executor._drawer(Job('handle', 'open' if direction > 0 else 'close', 'r'), plan)
     assert destinations[0] == pytest.approx([1.5 - direction * .3, .2])
+    assert plan['releasedAt'] == pytest.approx([2. - direction * .3, .2])
     assert moved == pytest.approx(direction * .3)
 
 
@@ -200,7 +200,7 @@ def test_identity_is_served_on_the_robot_port_and_legacy_runtime_rejects_it(tmp_
                        speed=0, run_dir=tmp_path / 'run').start()
     try:
         link = RobotLink(host.robot_servers['w:cobot-1'].url)
-        assert link.identity() == {'embodiment': 'agilex-usd'}
+        assert link.identity() == {'robotId': 'w:cobot-1', 'embodiment': 'agilex-usd'}
         link.require_body('agilex-usd')
         with pytest.raises(ValueError, match='cannot drive'):
             CobotEgoRuntime(link)

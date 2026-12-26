@@ -11,6 +11,7 @@ from steward.assets.generators import steward_bot
 from steward.ego.esim import Esim
 from steward.ego.estimator import EgoEstimator, Track
 from steward.ego.planner import entity_box
+from steward.scene.schema import Est
 
 
 def _track(est: EgoEstimator, eid: str, category: str, pos: list[float], size: list[float],
@@ -78,6 +79,16 @@ def test_close_keeps_handle_on_open_drawer_front():
     end_along = end[0] * n[0] + end[1] * n[1]
     # End stays outside the host slab (half-extent along the outward axis).
     assert end_along > hbox.cx * n[0] + hbox.cy * n[1] + hbox.hx
+
+
+def test_close_uses_the_observed_panel_when_the_drawer_box_is_displaced():
+    model, scene = _drawer_place_scene(held=False)
+    drawer = scene.find("e:21")
+    drawer.state_vars["drawerOpening"] = Est(
+        value={"openingM": 0.25, "panelAlongM": 0.45, "axisYaw": 0.0}, src="observed")
+    receipt = Esim(model).predict(scene, "close", {"target": drawer.id})
+    assert receipt["feasible"], receipt["issues"]
+    assert receipt["plan"]["handle"][0] == pytest.approx(0.46)
 
 
 def test_open_still_clamps_handle_to_host_face_when_drawer_is_swollen():
@@ -158,6 +169,93 @@ def test_place_into_open_drawer_docks_past_the_mouth():
     assert dock_along > mouth
     # Base faces into the drawer (opposite the outward normal).
     assert abs(math.cos(receipt["plan"]["yaw"] - front.yaw) + 1.0) < 0.2
+
+
+def test_piper_tries_a_farther_drawer_dock_only_when_the_nearest_pose_is_unreachable(monkeypatch):
+    from steward.ego.piper_arm import PiperArmConfig
+
+    model, scene = _drawer_place_scene()
+    planner = Esim(model)
+    params = {"on": "e:21"}
+    first = planner.predict(scene, "place", params)["plan"]
+    pitch = planner._grasp_pitch
+
+    def past_limit(reach, *args):
+        return pitch(reach, *args) if reach > first["reach"] + 0.01 else None
+
+    monkeypatch.setattr(planner, "_grasp_pitch", past_limit)
+    assert not planner.predict(scene, "place", params)["feasible"]
+    planner.piper_detections = PiperArmConfig()
+    second = planner.predict(scene, "place", params)
+    assert second["feasible"], second["issues"]
+    assert second["plan"]["reach"] == pytest.approx(first["reach"] + planner.config.dock_backoff_step)
+    assert second["plan"]["spot"] == pytest.approx(first["spot"])
+    monkeypatch.setattr(planner, "_grasp_pitch", lambda *args: None)
+    assert not planner.predict(scene, "place", params)["feasible"]
+
+
+def test_piper_can_turn_nearer_the_drawer_when_the_table_blocks_the_normal_turn(monkeypatch):
+    from steward.ego.piper_arm import PiperArmConfig
+
+    model, scene = _drawer_place_scene()
+    planner = Esim(model)
+    planner.piper_detections = PiperArmConfig()
+    params = {"on": "e:21"}
+    original = planner.predict(scene, "place", params)["plan"]
+    blocked = planner._turn_blocked
+
+    def table(obstacles, xy, radius):
+        if math.dist(xy, original["predock"]) < 0.15:
+            return "table"
+        return blocked(obstacles, xy, radius)
+
+    monkeypatch.setattr(planner, "_turn_blocked", table)
+    navigate = planner._navigation_path
+
+    def route(es, obstacles, goal, carry, grid):
+        if math.dist(goal, original["dock"]) < 0.09:
+            return None
+        return navigate(es, obstacles, goal, carry, grid)
+
+    monkeypatch.setattr(planner, "_navigation_path", route)
+    receipt = planner.predict(scene, "place", params)
+    assert receipt["feasible"], receipt["issues"]
+    plan = receipt["plan"]
+    assert plan["dock"] == pytest.approx(original["dock"])
+    assert 0.09 <= math.dist(plan["predock"], plan["dock"]) < planner.config.predock_backoff
+    assert plan["path"][-1] == pytest.approx(plan["predock"])
+    monkeypatch.setattr(planner, "_turn_blocked", lambda *args: "table")
+    assert not planner.predict(scene, "place", params)["feasible"]
+
+
+def test_piper_can_approach_an_open_drawer_straight_only_with_a_clear_footprint(monkeypatch):
+    from steward.ego.esim import PredictionError
+    from steward.ego.piper_arm import PiperArmConfig
+
+    model, scene = _drawer_place_scene(held=False)
+    planner = Esim(model)
+    drawer = scene.find("e:21")
+    start = (1.85, 0.0)
+    monkeypatch.setattr(planner, "_robot_xy_yaw", lambda es: (*start, math.pi))
+    monkeypatch.setattr(planner, "_navigation_path", lambda *args: None)
+
+    def approach():
+        return planner._approach(scene, drawer, (0.35, 0.0), 0.70, set(),
+                                 dock_clear=planner._drawer_mouth_clear(scene, drawer),
+                                 mouth_only=True, require_tilt=True)
+
+    with pytest.raises(PredictionError):
+        approach()
+    planner.piper_detections = PiperArmConfig()
+    plan = approach()
+    assert plan["predock"] == list(start)
+    assert plan["path"] == [list(start)]
+    assert math.dist(plan["dock"], start) > planner.config.predock_backoff
+    blocked = planner._footprint_blocked
+    monkeypatch.setattr(planner, "_footprint_blocked", lambda obstacles, xy, yaw, carry:
+                        "table" if 1.55 < xy[0] < 1.65 else blocked(obstacles, xy, yaw, carry))
+    with pytest.raises(PredictionError):
+        approach()
 
 
 def test_mouth_only_dock_uses_room_front_when_drawer_yaw_is_wrong():

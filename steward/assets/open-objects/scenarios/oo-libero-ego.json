@@ -1,0 +1,142 @@
+{
+  "name": "oo-libero-ego",
+  "entities": [
+    {
+      "id": "w:room",
+      "asset": "kitchen-room",
+      "at": {
+        "x": 0.0,
+        "y": 0.0
+      }
+    },
+    {
+      "id": "w:libero-cabinets",
+      "asset": "libero-kitchen-cabinets",
+      "at": {
+        "x": 0.0,
+        "y": 2.2,
+        "yaw": 1.5708
+      }
+    },
+    {
+      "id": "w:libero-fridge",
+      "asset": "libero-fridge",
+      "at": {
+        "x": -2.4,
+        "y": 1.5,
+        "yaw": 1.5708
+      }
+    },
+    {
+      "id": "w:libero-stove",
+      "asset": "libero-stove",
+      "at": {
+        "x": -1.2,
+        "y": 2.15,
+        "yaw": 1.5708
+      }
+    },
+    {
+      "id": "w:counter-1",
+      "asset": "counter",
+      "at": {
+        "x": 0.5,
+        "y": 1.05
+      }
+    },
+    {
+      "id": "w:table-1",
+      "asset": "dining-table",
+      "at": {
+        "x": 0.55,
+        "y": -1.05
+      }
+    },
+    {
+      "id": "w:plate-1",
+      "asset": "ds-plate",
+      "on": "w:table-1",
+      "offset": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "w:bowl-1",
+      "asset": "ds-bowl",
+      "on": "w:counter-1",
+      "offset": [
+        -0.4,
+        0.0
+      ]
+    },
+    {
+      "id": "w:cup-1",
+      "asset": "ds-coffeecup",
+      "on": "w:counter-1",
+      "offset": [
+        0.1,
+        0.0
+      ]
+    },
+    {
+      "id": "w:pot-1",
+      "asset": "eg-pot",
+      "on": "w:counter-1",
+      "offset": [
+        0.5,
+        0.0
+      ]
+    },
+    {
+      "id": "w:robot-1",
+      "asset": "steward-bot",
+      "at": {
+        "x": -1.15,
+        "y": 0.0,
+        "yaw": 0.8
+      }
+    }
+  ],
+  "regions": [
+    {
+      "id": "kitchen",
+      "label": "kitchen",
+      "polygon": [
+        [
+          -3,
+          -2.5
+        ],
+        [
+          3,
+          -2.5
+        ],
+        [
+          3,
+          2.5
+        ],
+        [
+          -3,
+          2.5
+        ]
+      ]
+    }
+  ],
+  "scenario": {
+    "robots": [
+      "w:robot-1"
+    ],
+    "task": "柜台上有杯子、碗和锅，餐桌上只有盘子。先把杯子搬到餐桌；再把碗搬到餐桌；最后把锅搬到餐桌。",
+    "phase": "phase0",
+    "view": {
+      "lookat": [
+        0.2,
+        0.4,
+        0.85
+      ],
+      "distance": 5.5,
+      "azimuth": 140,
+      "elevation": -28
+    }
+  }
+}

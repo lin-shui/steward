@@ -5,9 +5,10 @@ RGB frames and sends one compact OpenAI-compatible ``/chat/completions`` vision 
 to disambiguate generic or mismatched SAM 3 labels before ``dsh`` reads ``/ego/summary``,
 ``/ego/observe``, or ``/ego/query``.
 
-Configured strictly via environment variables (``STEWARD_VLM_BASE_URL``, optional
-``STEWARD_VLM_API_KEY`` and ``STEWARD_VLM_MODEL``). Disabled (graceful no-op) when
-``STEWARD_VLM_BASE_URL`` is unset.
+Configured via environment variables. The grounder is disabled when
+``STEWARD_VLM_BASE_URL`` is unset. ``STEWARD_VLM_REASONING_EFFORT`` accepts
+``none`` or ``low`` (default). ``STEWARD_VLM_IMAGE_DETAIL`` accepts ``low``
+or ``high`` (default). Fallback requests always use low image detail.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import base64
 import collections
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -67,6 +69,10 @@ _BOX_PALETTE: tuple[tuple[int, int, int], ...] = (
 
 _MAX_CACHE_ENTRIES = 256
 _SMALL_PX_THRESHOLD = 48
+DEFAULT_MAX_BOXES = 8
+DEFAULT_MAX_CROPS = 4
+FALLBACK_MAX_BOXES = 5
+FALLBACK_TIMEOUT_S = 8.0
 _DRAWER_HINT_CATS = frozenset({"drawer", "drawer_front", "left_drawer", "right_drawer"})
 _TRUSTED_STRUCTURAL_HINTS = frozenset({
     "drawer", "drawer_front", "left_drawer", "right_drawer",
@@ -84,9 +90,13 @@ class VlmConfig:
     base_url: str = ""
     api_key: str = "EMPTY"
     model: str = "deepseek-flash"
-    timeout_s: float = 54.0
+    timeout_s: float = 12.0
+    budget_s: float = 0.0
     max_tokens: int = 8192
     reasoning_effort: str = "low"
+    image_detail: str = "high"
+    rescan_reasoning_effort: str = "low"
+    stream: bool = False
 
     @classmethod
     def from_env(cls) -> "VlmConfig":
@@ -96,20 +106,35 @@ class VlmConfig:
         model = os.environ.get("STEWARD_VLM_MODEL", "").strip() or "deepseek-flash"
         raw_timeout = os.environ.get("STEWARD_VLM_TIMEOUT_S", "").strip()
         try:
-            timeout_s = max(2.0, float(raw_timeout)) if raw_timeout else 54.0
+            timeout_s = max(2.0, float(raw_timeout)) if raw_timeout else 12.0
         except ValueError:
-            timeout_s = 54.0
+            timeout_s = 12.0
+        raw_budget = os.environ.get("STEWARD_VLM_BUDGET_S", "").strip()
+        try:
+            budget_s = max(2.0, float(raw_budget)) if raw_budget else 0.0
+        except ValueError:
+            budget_s = 0.0
         raw_max_tok = os.environ.get("STEWARD_VLM_MAX_TOKENS", "").strip()
         try:
             max_tokens = max(256, int(raw_max_tok)) if raw_max_tok else 8192
         except ValueError:
             max_tokens = 8192
+        reasoning_effort = os.environ.get("STEWARD_VLM_REASONING_EFFORT", "low").strip().lower()
+        rescan_effort = os.environ.get("STEWARD_VLM_RESCAN_REASONING_EFFORT", "low").strip().lower()
+        image_detail = os.environ.get("STEWARD_VLM_IMAGE_DETAIL", "high").strip().lower()
+        raw_stream = os.environ.get("STEWARD_VLM_STREAM", "").strip().lower()
+        stream = raw_stream in ("1", "true", "yes", "on")
         return cls(
             base_url=base_url,
             api_key=api_key,
             model=model,
             timeout_s=timeout_s,
+            budget_s=budget_s,
             max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort if reasoning_effort in ("none", "low") else "low",
+            image_detail=image_detail if image_detail in ("low", "high") else "high",
+            rescan_reasoning_effort=rescan_effort if rescan_effort in ("none", "low", "medium") else "low",
+            stream=stream,
         )
 
     @property
@@ -217,6 +242,8 @@ class SomBox:
     prompts: tuple[str, ...] = ()
     border_clipped: bool = False
     near_robot_base: bool = False
+    z_m: float | None = None
+    range_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +265,7 @@ class VlmGroundResult:
     error: str | None = None
     prompt_tokens: int = 0
     attempts: int = 1
+    deferred: bool = False
 
 
 def _load_font(size: int) -> ImageFont.ImageFont:
@@ -347,12 +375,21 @@ def should_trigger_vlm(
 
     if len(objects) >= 2:
         return True
-    cats = [str(o.get("category") or "").strip().lower() for o in objects]
-    counts = collections.Counter(cats)
-    if any(c in GENERIC_AMBIGUOUS_CATEGORIES and n >= 2 for c, n in counts.items()):
+    has_req_prompts = any(str(p).strip() for p in (requested_prompts or ()))
+    if not has_req_prompts:
+        # Sparse unprompted scene with a lone unverified detection: run VLM for grounding & discovery.
         return True
-    if any(n >= 2 for n in counts.values() if n > 1):
+    lone = objects[0]
+    lone_cat = str(lone.get("category") or "").strip().lower()
+    if lone_cat in ("", "object", "unknown", "item", "thing"):
         return True
+    raw_sz = lone.get("sizeM") if lone.get("sizeM") is not None else lone.get("size")
+    if isinstance(raw_sz, (list, tuple, np.ndarray)) and len(raw_sz) >= 3:
+        try:
+            if max(float(raw_sz[0]), float(raw_sz[1]), float(raw_sz[2])) < 0.025:
+                return True
+        except (TypeError, ValueError):
+            pass
     return False
 
 
@@ -402,12 +439,13 @@ def _draw_som_panel(
     boxes: list[SomBox],
     *,
     small_px_thresh: int = _SMALL_PX_THRESHOLD,
-    max_crops: int = 12,
+    max_crops: int = DEFAULT_MAX_CROPS,
     rot_deg: int = 0,
     crop_rot_by_id: dict[str, int] | None = None,
     exclude_box_ids: set[str] | None = None,
     title: str | None = None,
     min_canvas_dim: int = 512,
+    max_canvas_dim: int = 512,
 ) -> Image.Image:
     """Render one annotated camera panel with tight unoccluded zoomed crops."""
     rgb_u8 = np.ascontiguousarray(rgb, dtype=np.uint8)
@@ -437,14 +475,19 @@ def _draw_som_panel(
             prompts=box.prompts,
             border_clipped=box.border_clipped,
             near_robot_base=box.near_robot_base,
+            z_m=box.z_m,
+            range_m=box.range_m,
         ))
 
     scale = 1.0
-    if max(orig_w, orig_h) < min_canvas_dim:
-        scale = min(4.0, float(min_canvas_dim) / max(1, max(orig_w, orig_h)))
+    max_orig = max(1, max(orig_w, orig_h))
+    if max_orig < min_canvas_dim:
+        scale = min(4.0, float(min_canvas_dim) / max_orig)
+    elif max_canvas_dim > 0 and max_orig > max_canvas_dim:
+        scale = float(max_canvas_dim) / max_orig
     canvas_w = max(1, int(round(orig_w * scale)))
     canvas_h = max(1, int(round(orig_h * scale)))
-    if scale > 1.05:
+    if abs(scale - 1.0) > 0.05:
         canvas = overview_img.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
     else:
         canvas = overview_img.copy()
@@ -506,6 +549,13 @@ def _draw_som_panel(
         draw.text((lx + pad_x, ly + pad_y - 1), tag, fill=col, font=font)
 
     if small_boxes and max_crops > 0:
+        small_boxes.sort(
+            key=lambda b: (
+                0 if (str(b.category or "").strip().lower() in GENERIC_AMBIGUOUS_CATEGORIES or float(b.confidence) < 0.55) else 1,
+                max(1, (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1])),
+                b.index,
+            )
+        )
         crops = small_boxes[:max_crops]
         tile_sz = 120
         gap = 8
@@ -559,7 +609,7 @@ def render_som_image(
     boxes: list[SomBox],
     *,
     small_px_thresh: int = _SMALL_PX_THRESHOLD,
-    max_crops: int = 12,
+    max_crops: int = DEFAULT_MAX_CROPS,
     secondary_views: list[tuple[Any, ...]] | None = None,
     occluded_in_primary: set[str] | None = None,
     primary_rot_deg: int = 0,
@@ -593,11 +643,12 @@ def render_som_image(
                 v_rgb,
                 v_boxes,
                 small_px_thresh=small_px_thresh,
-                max_crops=max(6, min(max_crops, len(v_boxes))),
+                max_crops=min(max_crops, len(v_boxes)),
                 rot_deg=int(v_rot or 0),
                 crop_rot_by_id=v_crop_rots,
                 title=f"CLOSEUP VIEW ({v_name}):",
-                min_canvas_dim=420,
+                min_canvas_dim=384,
+                max_canvas_dim=384,
             ))
 
     if len(panels) == 1:
@@ -613,7 +664,7 @@ def render_som_image(
             y_off += im.height + sep
 
     out_buf = io.BytesIO()
-    canvas.save(out_buf, format="JPEG", quality=92, optimize=True)
+    canvas.save(out_buf, format="JPEG", quality=75, optimize=True)
     return out_buf.getvalue()
 
 
@@ -738,8 +789,6 @@ def parse_vlm_response(
                 raw_v = json.loads(raw_v)
             except ValueError:
                 continue
-        if not isinstance(raw_v, dict):
-            continue
         m = re.search(r"(\d+)", str(raw_k))
         if not m:
             continue
@@ -747,11 +796,30 @@ def parse_vlm_response(
         eid = idx_to_eid.get(idx)
         if eid is None:
             continue
-        label = str(raw_v.get("label") or "").strip()
-        color = str(raw_v.get("color") or "").strip().lower()
-        note = str(raw_v.get("note") or "").strip()
-        if not label:
+        if isinstance(raw_v, str):
+            s_val = raw_v.strip()
+            if not s_val:
+                continue
+            m_lbl = re.match(r"^([^()]+?)\s*\(([^()]+)\)\s*$", s_val)
+            if m_lbl:
+                label = m_lbl.group(1).strip()
+                color = m_lbl.group(2).strip().lower()
+            else:
+                label = s_val
+                color = "gray"
+            note = ""
+        elif isinstance(raw_v, dict):
+            label = str(raw_v.get("label") or "").strip()
+            color = str(raw_v.get("color") or "").strip().lower()
+            note = str(raw_v.get("note") or "").strip()
+        else:
             continue
+        if not label or (label.startswith("<") and label.endswith(">")):
+            continue
+        if color.startswith("<") and color.endswith(">"):
+            color = "gray"
+        if note.startswith("<") and note.endswith(">"):
+            note = ""
         annotations[eid] = VlmBoxAnnotation(
             label=label[:64],
             color=color[:32] or "gray",
@@ -770,41 +838,239 @@ def parse_vlm_response(
     return annotations, tuple(missing)
 
 
+def _is_timeout_exc(exc: Exception) -> bool:
+    """Return True if ``exc`` represents a request/socket timeout."""
+    if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        if isinstance(getattr(exc, "reason", None), TimeoutError):
+            return True
+        if "timed out" in str(exc).lower():
+            return True
+    return "timed out" in str(exc).lower() or "timeout" in type(exc).__name__.lower()
+
+
+class _DeadlineFp:
+    """Wrap an HTTPResponse.fp buffered stream so every underlying read1() enforces an absolute deadline."""
+
+    def __init__(self, orig_fp: Any, deadline: float, tighten_fn: Any) -> None:
+        self._fp = orig_fp
+        self._deadline = float(deadline)
+        self._tighten = tighten_fn
+        self._buf = bytearray()
+
+    def _fill(self, n: int = 4096) -> bytes:
+        rem = self._deadline - time.monotonic()
+        if rem <= 0.0:
+            raise TimeoutError("VLM response read exceeded request deadline")
+        self._tighten(rem)
+        chunk = self._fp.read1(max(1, int(n)))
+        if time.monotonic() > self._deadline:
+            raise TimeoutError("VLM response read exceeded request deadline")
+        return chunk
+
+    def read1(self, n: int = -1) -> bytes:
+        if self._buf:
+            if n is None or n < 0 or n >= len(self._buf):
+                out = bytes(self._buf)
+                self._buf.clear()
+                return out
+            out = bytes(self._buf[:n])
+            del self._buf[:n]
+            return out
+        want = 4096 if (n is None or n < 0) else min(int(n), 4096)
+        return self._fill(want)
+
+    def read(self, n: int = -1) -> bytes:
+        out = bytearray()
+        if n is None or n < 0:
+            if self._buf:
+                out.extend(self._buf)
+                self._buf.clear()
+            while True:
+                chunk = self._fill(4096)
+                if not chunk:
+                    break
+                out.extend(chunk)
+            return bytes(out)
+        remaining = int(n)
+        if remaining <= 0:
+            return b""
+        if self._buf:
+            take = min(remaining, len(self._buf))
+            out.extend(self._buf[:take])
+            del self._buf[:take]
+            remaining -= take
+        while remaining > 0:
+            chunk = self._fill(min(remaining, 4096))
+            if not chunk:
+                break
+            out.extend(chunk)
+            remaining -= len(chunk)
+        return bytes(out)
+
+    def readinto(self, b: Any) -> int:
+        data = self.read1(len(b))
+        n = len(data)
+        b[:n] = data
+        return n
+
+    def peek(self, size: int = 0) -> bytes:
+        if self._buf:
+            return bytes(self._buf)
+        chunk = self._fill(max(1, int(size)) if size and size > 0 else 4096)
+        if chunk:
+            self._buf.extend(chunk)
+        return bytes(self._buf)
+
+    def readline(self, limit: int = -1) -> bytes:
+        max_len = None if (limit is None or limit < 0) else int(limit)
+        while True:
+            search_end = len(self._buf) if max_len is None else min(len(self._buf), max_len)
+            nl = self._buf.find(b"\n", 0, search_end)
+            if nl >= 0:
+                out = bytes(self._buf[: nl + 1])
+                del self._buf[: nl + 1]
+                return out
+            if max_len is not None and len(self._buf) >= max_len:
+                out = bytes(self._buf[:max_len])
+                del self._buf[:max_len]
+                return out
+            chunk = self._fill(4096)
+            if not chunk:
+                out = bytes(self._buf)
+                self._buf.clear()
+                return out
+            self._buf.extend(chunk)
+
+    def flush(self) -> None:
+        if hasattr(self._fp, "flush"):
+            self._fp.flush()
+
+    def close(self) -> None:
+        if hasattr(self._fp, "close"):
+            self._fp.close()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._fp, name)
+
+
 class VlmGrounder:
     """Thread-safe Set-of-Mark VLM grounder with deterministic scene+prompt+box caching."""
 
     def __init__(self, transport: Any = None):
         self._lock = threading.Lock()
         self._cache: dict[
-            tuple[str, tuple[str, ...], tuple[tuple[int, int, int, int], ...]],
+            tuple[str, str, tuple[str, ...], tuple[tuple[int, int, int, int], ...]],
             VlmGroundResult,
+        ] = {}
+        self._frame_cache: dict[
+            tuple[str, str, tuple[tuple[int, int, int, int], ...]],
+            tuple[set[str], VlmGroundResult],
         ] = {}
         self._transport = transport
 
     def clear_cache(self) -> None:
         with self._lock:
             self._cache.clear()
+            self._frame_cache.clear()
+
+    @staticmethod
+    def _tighten_resp_socket_timeout(resp: Any, rem: float) -> None:
+        """Tighten underlying socket timeout on an HTTPResponse before reading body chunks."""
+        timeout = max(0.001, float(rem))
+        for attr_chain in (
+            ("fp", "raw", "_sock"),
+            ("fp", "raw"),
+            ("raw", "_fp", "fp", "raw", "_sock"),
+            ("raw", "_fp", "fp", "raw"),
+            ("fp", "_sock"),
+            ("fp",),
+            ("_sock",),
+        ):
+            cur = resp
+            for attr in attr_chain:
+                cur = getattr(cur, attr, None)
+                if cur is None:
+                    break
+            if cur is not None and callable(getattr(cur, "settimeout", None)):
+                try:
+                    cur.settimeout(timeout)
+                except OSError:
+                    pass
+                return
+        if callable(getattr(resp, "settimeout", None)):
+            try:
+                resp.settimeout(timeout)
+            except OSError:
+                pass
 
     def _default_post(self, url: str, headers: dict[str, str], body: bytes, timeout_s: float) -> bytes:
-        deadline = time.monotonic() + max(1.0, float(timeout_s))
+        req_budget = max(0.05, float(timeout_s))
+        deadline = time.monotonic() + req_budget
         last_exc: Exception | None = None
         for attempt in range(4):
             rem = deadline - time.monotonic()
+            if rem <= 0.05:
+                if last_exc is None:
+                    last_exc = TimeoutError("VLM request deadline exceeded")
+                break
             if rem <= 0.5 and attempt > 0:
                 break
             req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+            retry_after: float | None = None
             try:
-                with urllib.request.urlopen(req, timeout=max(1.0, min(float(timeout_s), rem))) as resp:
-                    return resp.read()
+                sock_timeout = max(0.05, min(req_budget, rem))
+                with urllib.request.urlopen(req, timeout=sock_timeout) as resp:
+                    orig_fp = getattr(resp, "fp", None)
+                    if orig_fp is not None and callable(getattr(orig_fp, "read1", None)):
+                        resp.fp = _DeadlineFp(
+                            orig_fp,
+                            deadline,
+                            lambda rem_s, _r=resp: self._tighten_resp_socket_timeout(_r, rem_s),
+                        )
+                    ctype = str(resp.headers.get("Content-Type") or "").lower()
+                    if "text/event-stream" in ctype:
+                        chunks: list[bytes] = []
+                        while True:
+                            rem_read = deadline - time.monotonic()
+                            if rem_read <= 0.0:
+                                raise TimeoutError("VLM request deadline exceeded before SSE read")
+                            self._tighten_resp_socket_timeout(resp, rem_read)
+                            line = resp.readline()
+                            if time.monotonic() > deadline:
+                                raise TimeoutError("SSE stream exceeded VLM request deadline")
+                            if not line:
+                                break
+                            chunks.append(line)
+                            if line.strip() == b"data: [DONE]":
+                                break
+                        return b"".join(chunks)
+                    rem_read = deadline - time.monotonic()
+                    if rem_read <= 0.0:
+                        raise TimeoutError("VLM request deadline exceeded before response read")
+                    self._tighten_resp_socket_timeout(resp, rem_read)
+                    payload = resp.read()
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("VLM response body read exceeded request deadline")
+                    return payload
             except urllib.error.HTTPError as exc:
                 last_exc = exc
                 if exc.code not in (429, 500, 502, 503, 504) or attempt >= 3:
                     raise
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raw_ra = exc.headers.get("Retry-After") if exc.headers else None
+                if raw_ra:
+                    try:
+                        retry_after = max(0.2, min(8.0, float(raw_ra)))
+                    except ValueError:
+                        retry_after = None
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
                 last_exc = exc
                 if attempt >= 3:
                     raise
-            delay = min(4.0, (0.8 * (2 ** attempt)) + random.uniform(0.0, 0.4))
+            delay = retry_after if retry_after is not None else min(
+                4.0, (0.8 * (2 ** attempt)) + random.uniform(0.0, 0.4)
+            )
             if time.monotonic() + delay + 0.5 >= deadline:
                 break
             time.sleep(delay)
@@ -818,15 +1084,34 @@ class VlmGrounder:
         requested_prompts: list[str] | tuple[str, ...],
         *,
         cfg: VlmConfig | None = None,
+        reasoning_effort: str | None = None,
         secondary_views: list[tuple[Any, ...]] | None = None,
         occluded_in_primary: set[str] | None = None,
         primary_rot_deg: int = 0,
         crop_rot_by_id: dict[str, int] | None = None,
+        timeout_s: float | None = None,
+        deadline: float | None = None,
+        max_boxes: int = DEFAULT_MAX_BOXES,
+        max_crops: int = DEFAULT_MAX_CROPS,
     ) -> VlmGroundResult:
-        """Ground ``boxes`` visually on ``rgb`` (plus optional close-up views) via cached VLM query."""
+        """Ground boxes via a cached VLM query using the override effort or the configured default."""
         conf = cfg or VlmConfig.from_env()
+        effort = conf.reasoning_effort if reasoning_effort is None else reasoning_effort
         if not conf.enabled or not boxes:
             return VlmGroundResult(annotations={})
+
+        eff_max_boxes = max(1, int(max_boxes)) if max_boxes is not None else DEFAULT_MAX_BOXES
+        eff_max_crops = max(0, int(max_crops)) if max_crops is not None else DEFAULT_MAX_CROPS
+        if len(boxes) > eff_max_boxes:
+            boxes = list(boxes[:eff_max_boxes])
+            if secondary_views:
+                kept_eids = {b.entity_id for b in boxes}
+                filtered_sec: list[tuple[Any, ...]] = []
+                for view in secondary_views:
+                    f_boxes = [b for b in view[2] if b.entity_id in kept_eids]
+                    if f_boxes:
+                        filtered_sec.append((view[0], view[1], f_boxes, *view[3:]))
+                secondary_views = filtered_sec or None
 
         rgb_u8 = np.ascontiguousarray(rgb, dtype=np.uint8)
         hasher = hashlib.sha256(rgb_u8.tobytes())
@@ -845,10 +1130,17 @@ class VlmGrounder:
         image_sha256 = hasher.hexdigest()
         sorted_prompts = tuple(sorted({str(p).strip().lower() for p in requested_prompts if str(p).strip()}))
         box_coords = tuple(box.bbox for box in boxes)
-        cache_key = (image_sha256, sorted_prompts, box_coords)
+        cache_key = (image_sha256, effort, conf.image_detail, sorted_prompts, box_coords)
+        frame_key = (image_sha256, effort, conf.image_detail, box_coords)
 
         with self._lock:
             cached = self._cache.get(cache_key)
+            if cached is None:
+                f_entry = self._frame_cache.get(frame_key)
+                if f_entry is not None:
+                    seen_prompts, f_res = f_entry
+                    if set(sorted_prompts) <= seen_prompts:
+                        cached = f_res
         if cached is not None:
             return VlmGroundResult(
                 annotations=dict(cached.annotations),
@@ -862,189 +1154,332 @@ class VlmGrounder:
         try:
             def _encode_panel_url(panel: Image.Image) -> str:
                 buf = io.BytesIO()
-                panel.save(buf, format="JPEG", quality=92, optimize=True)
+                panel.save(buf, format="JPEG", quality=75, optimize=True)
                 return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
-            sec_panels: list[Image.Image] = []
-            sec_eids: set[str] = set()
-            if secondary_views:
-                for view in secondary_views:
-                    if len(view) == 3:
-                        v_name, v_rgb, v_boxes = view
-                        v_rot, v_crop_rots = 0, None
-                    elif len(view) == 4:
-                        v_name, v_rgb, v_boxes, v_rot = view
-                        v_crop_rots = None
-                    else:
-                        v_name, v_rgb, v_boxes, v_rot, v_crop_rots = view[:5]
-                    if not v_boxes:
-                        continue
-                    sec_eids.update(b.entity_id for b in v_boxes)
-                    sec_panels.append(_draw_som_panel(
-                        v_rgb,
-                        v_boxes,
-                        max_crops=max(6, min(12, len(v_boxes))),
-                        rot_deg=int(v_rot or 0),
-                        crop_rot_by_id=v_crop_rots,
-                        title=f"CLOSEUP VIEW ({v_name}):",
-                        min_canvas_dim=420,
-                    ))
-
-            primary_panel = _draw_som_panel(
-                rgb_u8,
-                boxes,
-                rot_deg=primary_rot_deg,
-                crop_rot_by_id=crop_rot_by_id,
-                exclude_box_ids=occluded_in_primary,
-                title="MAIN VIEW:" if sec_panels else None,
-            )
-            if sec_panels:
-                # Side-by-side 1:1 composite preserves ~550+ high-res visual tokens in one image.
-                sep = 6
-                sec_stack = sec_panels[0]
-                if len(sec_panels) > 1:
-                    sh = sum(im.height for im in sec_panels) + sep * (len(sec_panels) - 1)
-                    sw = max(im.width for im in sec_panels)
-                    sec_stack = Image.new("RGB", (sw, sh), (20, 22, 26))
-                    yo = 0
-                    for im in sec_panels:
-                        sec_stack.paste(im, (0, yo))
-                        yo += im.height + sep
-                out_w = primary_panel.width + sep + sec_stack.width
-                out_h = max(primary_panel.height, sec_stack.height)
-                combined_panel = Image.new("RGB", (out_w, out_h), (20, 22, 26))
-                combined_panel.paste(primary_panel, (0, 0))
-                combined_panel.paste(sec_stack, (primary_panel.width + sep, 0))
-            else:
-                combined_panel = primary_panel
-
-            image_contents: list[dict[str, Any]] = [
-                {"type": "image_url", "image_url": {"url": _encode_panel_url(combined_panel), "detail": "high"}}
-            ]
-            occ_set = occluded_in_primary or set()
-            rank_items = [
-                (b.entity_id, str(b.category or "").strip().lower(), b.size_m)
-                for b in boxes
-                if len(b.size_m) >= 3 and max(float(b.size_m[0]), float(b.size_m[1])) < 0.45
-            ]
-            size_ranks = compute_relative_size_ranks(rank_items)
-            box_lines = []
-            for b in boxes:
-                line = f"[{b.index}] size_m={[round(v, 3) for v in b.size_m]}"
-                dx_m, dy_m, dz_m = (float(v) for v in b.size_m)
-                max_xy_m, min_xy_m = max(dx_m, dy_m), min(dx_m, dy_m)
-                hint_trusted = b.category in _TRUSTED_STRUCTURAL_HINTS
-                if hint_trusted and b.category in _DRAWER_HINT_CATS:
-                    hint_trusted = (0.022 <= min_xy_m and max_xy_m <= 0.42 and dz_m <= 0.35)
-                elif hint_trusted and b.category in ("cabinet", "lower_cabinet", "upper_cabinet"):
-                    hint_trusted = (min_xy_m >= 0.04)
-                if hint_trusted:
-                    line += f", hint={b.category}"
-                sr = size_ranks.get(b.entity_id)
-                if sr is not None:
-                    line += f", size_rank={sr['rank']}/{sr['count']} ({sr['label']})"
-                if b.near_robot_base:
-                    line += ", near_robot_base=true"
-                tags: list[str] = []
-                if b.entity_id in occ_set:
-                    tags.append("occluded_in_main")
-                if b.entity_id in sec_eids:
-                    tags.append("in_closeup_view")
-                if b.border_clipped:
-                    tags.append("clipped_edge")
-                if tags:
-                    line += ", view=" + "+".join(tags)
-                box_lines.append(line)
-            prompt_line = ", ".join(sorted_prompts) if sorted_prompts else "(none)"
-            has_sec = bool(sec_panels)
-            img_intro = (
-                "Identify each numbered Set-of-Mark box using BOTH LEFT MAIN VIEW and RIGHT CLOSEUP VIEW (overhead wrist camera + zoom crops).\n"
-                if has_sec
-                else "Identify each numbered Set-of-Mark box using BOTH the overview and zoomed crop tiles.\n"
-            )
-            user_text = (
-                img_intro
-                + f"Requested prompts: {prompt_line}\n"
-                + "Detected boxes (3D size_m=[dx, dy, dz] in metres):\n"
-                + "\n".join(box_lines)
-                + "\n\nRules:\n"
-                "1) Look strictly at each box's crop pixels AND CLOSEUP VIEW overhead shape/color FIRST, plus 3D size_m=[dx, dy, dz]. Use CLOSEUP VIEW to see the true top-down color (e.g. black vs white) and cross-section (square carton vs round bottle), and trust structural 'hint=' when present (e.g. drawer/cabinet/basket).\n"
-                "2) STRICT 3D GEOMETRY CHECK:\n"
-                "   - Flat wide dish/surface (dz <= 0.024m, dx/dy >= 0.09m): white/pink/ceramic circular dinner dish -> 'plate' (NEVER 'bowl' or 'ramekin'); dark/gray/metallic stove hotplate, slotted/perforated gray metal disk, heating coil, square trivet, or board -> 'burner' or 'tray' (NEVER call a metal or perforated burner disk 'plate'!).\n"
-                "   - Small flat pack (dz <= 0.025m, dx/dy < 0.09m): 'packet' or 'box' (NEVER 'can', 'bottle', 'soup', or 'juice').\n"
-                "   - Standing cylinder (0.045m <= dz <= 0.115m, max(dx, dy) < 0.085m, even if clipped thin in one axis like 0.015m): 'can' (if multiple similar-sized cans exist and label print is illegible, keep generic 'can' + accurate top/body color cue instead of guessing one brand/soup prompt; NEVER 'plate', 'packet', or 'bowl').\n"
-                "   - Tall bottle or rectangular carton (dz >= 0.115m, max(dx, dy) < 0.09m): colorful rectangular carton -> matching juice/milk prompt or 'carton'; narrow-neck glass/plastic bottle -> matching bottle prompt or 'bottle' (NEVER 'can' or 'bowl'). Match by CLOSEUP VIEW top-down shape & body color!\n"
-                "   - Wide low open circular dish (0.028m <= dz <= 0.095m, max(dx, dy) >= 0.070m): dark charcoal/speckled stoneware bowl -> 'black bowl' or 'bowl' (match 'black bowl' if requested for dark speckled bowls); small white/fluted dish -> 'ramekin'. (Tall items dz >= 0.12m or furniture are NEVER 'bowl').\n"
-                "   - Dark wooden/tiered furniture/drawers (dz >= 0.06m with handles or hint=drawer/cabinet): 'drawer' or 'cabinet' (NEVER 'bowl', 'fork', 'knife', 'basket').\n"
-                "   - Large woven open container (dx,dy >= 0.13m, dz >= 0.09m): 'basket'.\n"
-                "   - Robot base/pedestal/mount/arm/gripper hardware (or near_robot_base=true): label 'robot base' or 'robot gripper'.\n"
-                "3) Prompt matching & detail: When ONE box clearly matches a Requested prompt in BOTH 3D geometry AND distinctive visual color/shape (e.g. bright orange gable-top carton, dark speckled bowl, single red soda can, woven basket), set \"label\" to THAT exact Requested prompt (do not hide it only in \"note\"); NEVER repeat one product name on multiple items. When multiple lookalike small cans (~5-8cm tall) exist with unreadable small print, keep 'can' + top/label color cue rather than guessing one brand name. If Requested prompts contains an abstract destination/marker word ('target', 'goal', 'destination', 'spot', 'marker') not matched by any other box, and a box is a small isolated visual marker/site (e.g. floating/colored sphere, dot, circle, disc, ring, or pad) that does NOT fit any physical object prompt, assign that destination prompt as its 'label'. Use 1-3 word nouns WITHOUT prepositions ('between', 'left', 'near'); omit pure walls/tabletop.\n"
-                "4) Cabinetry/appliances: label open shelves inside an open cabinet as 'cabinet shelf', distinguish 'open fridge door' vs 'closed fridge door', and 'lower cabinet' vs 'upper cabinet'.\n"
-                "5) When multiple boxes share a category and include 'size_rank', keep 'note' strictly consistent with 'size_rank' (e.g. 'smallest', 'middle', 'largest').\n"
-                "6) Missing targets check: if ANY requested item (including abstract goal/target markers or small objects) is NOT assigned to any numbered box above, scan the FULL scene overview (including mid-air, tabletop, and corners) for any unboxed object or colored marker (e.g. small sphere, dot, circle, disc, pad, cube, toy) and list concise visual color+shape phrases in \"_missing_prompts\" (e.g. [\"blue sphere\"]).\n"
-                "Return ONLY one compact JSON object with top-level keys \"boxes\" and \"_missing_prompts\":\n"
-                "{\"boxes\": {\"1\": {\"label\": \"<verified prompt or canonical noun>\", \"color\": \"<true dominant color>\", \"note\": \"<2-4 word cue>\"}}, "
-                "\"_missing_prompts\": [\"<visual phrase for any requested item visible OUTSIDE all numbered boxes, or [] if none>\"]}."
-            )
-            payload: dict[str, Any] = {
-                "model": conf.model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "You are a robotic visual grounder. Reply with valid compact JSON only, zero prose.",
-                    },
-                    {
-                        "role": "user",
-                        "content": [{"type": "text", "text": user_text}, *image_contents],
-                    },
-                ],
-                "temperature": 0.0,
-                "max_tokens": conf.max_tokens,
-                "stream": False,
-                "reasoning_effort": conf.reasoning_effort,
-            }
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {conf.api_key}",
             }
             sender = self._transport or self._default_post
-            raw_req = json.dumps(payload).encode("utf-8")
-            sys_text = str(payload["messages"][0]["content"])
-            est_tok = len(sys_text + " " + user_text) / 3.8
-            lowres_max_tok = max(140.0, est_tok + 160.0)
-            deadline = time.monotonic() + max(5.0, float(conf.timeout_s))
-            best_annotations: dict[str, VlmBoxAnnotation] = {}
-            best_missing: tuple[str, ...] = ()
-            best_ptok = 0
-            best_tries = 0
-            last_exc: Exception | None = None
-            max_vlm_tries = 10
-            for vlm_try in range(1, max_vlm_tries + 1):
-                rem = deadline - time.monotonic()
-                if rem <= 2.5 and vlm_try > 1 and (best_annotations or best_missing):
-                    break
-                try_timeout = (min(48.0, max(3.0, rem)) if self._transport is None else conf.timeout_s)
-                try:
-                    raw_resp = sender(conf.completions_url, headers, raw_req, try_timeout)
-                except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ValueError, KeyError) as exc:
-                    last_exc = exc
-                    break
-                text, ptok = _parse_chat_completion_response(raw_resp)
-                annotations, missing_prompts = parse_vlm_response(text, boxes)
-                is_lowres = bool(ptok > 0 and ptok <= lowres_max_tok)
-                if annotations or missing_prompts:
-                    if (not best_annotations and not best_missing) or not is_lowres:
-                        best_annotations = annotations
-                        best_missing = missing_prompts
+            img_h, img_w = int(rgb_u8.shape[0]), int(rgb_u8.shape[1])
+            prompt_line = ", ".join(sorted_prompts) if sorted_prompts else "(none)"
+
+            def _send_ground_once(
+                req_boxes: list[SomBox],
+                req_sec_views: list[tuple[Any, ...]] | None,
+                req_max_crops: int,
+                req_timeout_s: float,
+                *,
+                abs_deadline: float,
+                compact_dim: int = 512,
+                is_fallback: bool = False,
+            ) -> tuple[dict[str, VlmBoxAnnotation], tuple[str, ...], int, int, Exception | None]:
+                sec_panels: list[Image.Image] = []
+                sec_eids: set[str] = set()
+                if req_sec_views:
+                    for view in req_sec_views:
+                        if len(view) == 3:
+                            v_name, v_rgb, v_boxes = view
+                            v_rot, v_crop_rots = 0, None
+                        elif len(view) == 4:
+                            v_name, v_rgb, v_boxes, v_rot = view
+                            v_crop_rots = None
+                        else:
+                            v_name, v_rgb, v_boxes, v_rot, v_crop_rots = view[:5]
+                        if not v_boxes:
+                            continue
+                        sec_eids.update(b.entity_id for b in v_boxes)
+                        sec_panels.append(_draw_som_panel(
+                            v_rgb,
+                            v_boxes,
+                            max_crops=min(req_max_crops, len(v_boxes)),
+                            rot_deg=int(v_rot or 0),
+                            crop_rot_by_id=v_crop_rots,
+                            title=f"CLOSEUP VIEW ({v_name}):",
+                            min_canvas_dim=384,
+                            max_canvas_dim=384,
+                        ))
+
+                primary_panel = _draw_som_panel(
+                    rgb_u8,
+                    req_boxes,
+                    max_crops=req_max_crops,
+                    rot_deg=primary_rot_deg,
+                    crop_rot_by_id=crop_rot_by_id,
+                    exclude_box_ids=occluded_in_primary if sec_panels else None,
+                    title="MAIN VIEW:" if sec_panels else None,
+                    min_canvas_dim=compact_dim,
+                    max_canvas_dim=compact_dim,
+                )
+                if sec_panels:
+                    # Side-by-side 1:1 composite preserves ~550+ high-res visual tokens in one image.
+                    sep = 6
+                    sec_stack = sec_panels[0]
+                    if len(sec_panels) > 1:
+                        sh = sum(im.height for im in sec_panels) + sep * (len(sec_panels) - 1)
+                        sw = max(im.width for im in sec_panels)
+                        sec_stack = Image.new("RGB", (sw, sh), (20, 22, 26))
+                        yo = 0
+                        for im in sec_panels:
+                            sec_stack.paste(im, (0, yo))
+                            yo += im.height + sep
+                    out_w = primary_panel.width + sep + sec_stack.width
+                    out_h = max(primary_panel.height, sec_stack.height)
+                    combined_panel = Image.new("RGB", (out_w, out_h), (20, 22, 26))
+                    combined_panel.paste(primary_panel, (0, 0))
+                    combined_panel.paste(sec_stack, (primary_panel.width + sep, 0))
+                else:
+                    combined_panel = primary_panel
+
+                effective_detail = conf.image_detail
+                image_contents: list[dict[str, Any]] = [
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": _encode_panel_url(combined_panel),
+                            "detail": effective_detail,
+                        },
+                    }
+                ]
+                occ_set = (occluded_in_primary or set()) if sec_panels else set()
+                rank_items = [
+                    (b.entity_id, str(b.category or "").strip().lower(), b.size_m)
+                    for b in req_boxes
+                    if len(b.size_m) >= 3 and max(float(b.size_m[0]), float(b.size_m[1])) < 0.45
+                ]
+                size_ranks = compute_relative_size_ranks(rank_items)
+                box_lines = []
+                for b in req_boxes:
+                    line = f"[{b.index}] size_m={[round(v, 3) for v in b.size_m]}"
+                    if b.z_m is not None or b.range_m is not None:
+                        cx_norm = round(0.5 * float(b.bbox[0] + b.bbox[2]) / max(1, img_w), 2)
+                        cy_norm = round(0.5 * float(b.bbox[1] + b.bbox[3]) / max(1, img_h), 2)
+                        line += f", img_xy=[{cx_norm:.2f}, {cy_norm:.2f}]"
+                    if b.z_m is not None:
+                        line += f", z_m={float(b.z_m):.2f}"
+                    if b.range_m is not None:
+                        line += f", range_m={float(b.range_m):.2f}"
+                    dx_m, dy_m, dz_m = (float(v) for v in b.size_m)
+                    max_xy_m, min_xy_m = max(dx_m, dy_m), min(dx_m, dy_m)
+                    hint_trusted = b.category in _TRUSTED_STRUCTURAL_HINTS
+                    if hint_trusted and b.category in _DRAWER_HINT_CATS:
+                        hint_trusted = (0.022 <= min_xy_m and max_xy_m <= 0.42 and dz_m <= 0.35)
+                    elif hint_trusted and b.category in ("cabinet", "lower_cabinet", "upper_cabinet"):
+                        hint_trusted = (min_xy_m >= 0.04)
+                    if hint_trusted:
+                        line += f", hint={b.category}"
+                    sr = size_ranks.get(b.entity_id)
+                    if sr is not None:
+                        line += f", size_rank={sr['rank']}/{sr['count']} ({sr['label']})"
+                    if b.near_robot_base:
+                        line += ", near_robot_base=true"
+                    tags: list[str] = []
+                    if b.entity_id in occ_set:
+                        tags.append("occluded_in_main")
+                    if b.entity_id in sec_eids:
+                        tags.append("in_closeup_view")
+                    if tags:
+                        line += ", view=" + "+".join(tags)
+                    box_lines.append(line)
+                has_sec = bool(sec_panels)
+                img_intro = (
+                    "Identify each numbered Set-of-Mark box using BOTH LEFT MAIN VIEW and RIGHT CLOSEUP VIEW (overhead wrist camera + zoom crops).\n"
+                    if has_sec
+                    else (
+                        "Identify each numbered Set-of-Mark box using BOTH the overview and zoomed crop tiles.\n"
+                        if req_max_crops > 0
+                        else "Identify each numbered Set-of-Mark box directly from the overview image.\n"
+                    )
+                )
+                if is_fallback:
+                    fb_miss = (
+                        "list any unboxed requested item, marker, or visible manipulable object/actuator (color+shape) in \"_missing_prompts\". "
+                        if len(box_lines) <= 4
+                        else "list any unboxed requested item/marker (color+shape) in \"_missing_prompts\". "
+                    )
+                    user_text = (
+                        img_intro
+                        + f"Requested prompts: {prompt_line}\n"
+                        + "Boxes (size_m=[dx,dy,dz] m):\n"
+                        + "\n".join(box_lines)
+                        + "\nBe brief (<=40 words thought). Report each object's true name & real color (never the box outline color); "
+                        + fb_miss
+                        + "Return ONLY compact JSON, e.g. {\"boxes\":{\"1\":{\"label\":\"mug\",\"color\":\"white\",\"note\":\"ceramic mug\"}},\"_missing_prompts\":[]}."
+                    )
+                else:
+                    rule4_text = (
+                        "4) If any requested object, colored target/goal marker, or other visible unboxed manipulable object/actuator on the workspace is OUTSIDE all boxes, "
+                        "list up to 4 concise color+shape descriptions (e.g. 'red target circle', 'black dial', 'green peg', 'small handle') in \"_missing_prompts\".\n"
+                        if len(box_lines) <= 4
+                        else "4) If any requested object or colored target/goal marker is visible OUTSIDE all boxes, list concise color+shape (e.g. 'red target circle', 'green sphere') in \"_missing_prompts\".\n"
+                    )
+                    user_text = (
+                        img_intro
+                        + f"Requested prompts: {prompt_line}\n"
+                        + "Boxes (size_m=[dx,dy,dz] m):\n"
+                        + "\n".join(box_lines)
+                        + "\n\nRules (be brief in thought <=80 words; output JSON immediately):\n"
+                        "1) Judge from box pixels/crops + 3D size_m & z_m (trust hint= when shown). Report the OBJECT's true color (NEVER box outline color). Treat geometry as corroboration only; if pixels and geometry remain ambiguous, leave the box unlabeled instead of guessing.\n"
+                        "2) Geometry cues: flat dish (dz<=0.024, xy>=0.09)->'plate' (metal hotplate->'burner'/'tray'); small cup (min_xy<=0.11, dz<=0.085)->'measuring cup'/'cup' (NEVER tall 'knife block' dz>0.12); "
+                        "standing can (0.045<=dz<=0.115, xy<0.085)->'can'; tall bottle/carton (dz>=0.115, xy<0.09)->bottle/carton; wide low dish (0.028<=dz<=0.095, xy>=0.07)->'bowl'/'black bowl'; "
+                        "under-counter pull (dz<=0.32, z<1.10)->'drawer', upper/tall (dz>=0.38 or z>=1.20)->'cabinet door'/'upper cabinet', open shelf->'cabinet shelf', tall fridge panel->'open fridge door'/'closed fridge door', "
+                        "woven container (xy>=0.13, dz>=0.09)->'basket'; near_robot_base->'robot base'/'robot gripper'. Do not infer open/closed state from size alone.\n"
+                        "3) Match exact Requested prompt ONLY when 1 box clearly matches visually & geometrically (never repeat one brand; for 'left ...'/'right ...' peers use extreme img_xy[0]; for unmatched abstract goal/target/marker assign it to an isolated colored sphere/circle/disc/ring/pad). Keep 'note' consistent with 'size_rank'.\n"
+                        + rule4_text
+                        + "Return ONLY compact JSON: {\"boxes\":{\"1\":{\"label\":\"<noun>\",\"color\":\"<true color>\",\"note\":\"<2-3 word cue>\"}},\"_missing_prompts\":[]}."
+                    )
+                payload: dict[str, Any] = {
+                    "model": conf.model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "You are a fast robotic visual grounder. Be brief in thought (under 80 words); output compact JSON immediately, zero prose.",
+                        },
+                        {
+                            "role": "user",
+                            "content": [{"type": "text", "text": user_text}, *image_contents],
+                        },
+                    ],
+                    "temperature": 0.0,
+                    "max_tokens": min(conf.max_tokens, 1024) if is_fallback else conf.max_tokens,
+                    "stream": bool(conf.stream),
+                    "reasoning_effort": effort,
+                }
+                raw_req = json.dumps(payload).encode("utf-8")
+                sys_text = str(payload["messages"][0]["content"])
+                est_tok = len(sys_text + " " + user_text) / 4.2
+                lowres_max_tok = max(140.0, est_tok + 160.0)
+                attempt_deadline = min(time.monotonic() + req_timeout_s, abs_deadline)
+                best_annotations: dict[str, VlmBoxAnnotation] = {}
+                best_missing: tuple[str, ...] = ()
+                best_ptok = 0
+                best_tries = 0
+                last_exc: Exception | None = None
+                max_vlm_tries = 10
+                for vlm_try in range(1, max_vlm_tries + 1):
+                    rem = attempt_deadline - time.monotonic()
+                    if rem <= 0.05:
+                        if last_exc is None and not best_annotations and not best_missing:
+                            last_exc = TimeoutError("VLM caller deadline exceeded")
+                        break
+                    if vlm_try > 1 and (rem <= 1.0 or (rem <= 2.5 and (best_annotations or best_missing))):
+                        break
+                    if self._transport is not None and deadline is None and vlm_try == 1 and not is_fallback:
+                        try_timeout = req_timeout_s
+                    else:
+                        try_timeout = min(req_timeout_s, rem)
+                    try:
+                        raw_resp = sender(conf.completions_url, headers, raw_req, try_timeout)
+                    except (
+                        urllib.error.URLError,
+                        urllib.error.HTTPError,
+                        http.client.HTTPException,
+                        TimeoutError,
+                        OSError,
+                        ValueError,
+                        KeyError,
+                    ) as exc:
+                        last_exc = exc
+                        best_tries = max(best_tries, vlm_try)
+                        break
+                    if time.monotonic() > abs_deadline:
+                        last_exc = TimeoutError("VLM caller deadline exceeded during response read")
+                        best_tries = max(best_tries, vlm_try)
+                        break
+                    text, ptok = _parse_chat_completion_response(raw_resp)
+                    annotations, missing_prompts = parse_vlm_response(text, req_boxes)
+                    is_lowres = bool(effective_detail != "low" and ptok > 0 and ptok <= lowres_max_tok)
+                    if annotations or missing_prompts:
+                        if (not best_annotations and not best_missing) or not is_lowres:
+                            best_annotations = annotations
+                            best_missing = missing_prompts
+                            best_ptok = ptok
+                            best_tries = vlm_try
+                    elif best_ptok == 0:
                         best_ptok = ptok
                         best_tries = vlm_try
-                elif best_ptok == 0:
-                    best_ptok = ptok
-                    best_tries = vlm_try
-                if not is_lowres and (annotations or missing_prompts or ptok == 0):
-                    break
+                    if not is_lowres and (annotations or missing_prompts or ptok == 0):
+                        break
+                return best_annotations, best_missing, best_ptok, best_tries, last_exc
+
+            eff_timeout_s = max(0.05, float(timeout_s)) if timeout_s is not None else max(0.05, float(conf.timeout_s))
+            if timeout_s is not None:
+                # Never expand an explicit caller timeout up to a larger configured budget_s.
+                eff_budget_s = min(eff_timeout_s, float(conf.budget_s)) if float(conf.budget_s) > 0.0 else eff_timeout_s
+            else:
+                eff_budget_s = float(conf.budget_s) if float(conf.budget_s) > 0.0 else eff_timeout_s
+            now_t = time.monotonic()
+            call_deadline = now_t + eff_budget_s
+            if deadline is not None:
+                call_deadline = min(call_deadline, float(deadline))
+            rem_total_s = max(0.0, call_deadline - now_t)
+            if rem_total_s <= 0.05:
+                return VlmGroundResult(annotations={}, error="TimeoutError: VLM caller deadline exceeded", attempts=0)
+            # Reserve fallback budget on live HTTP only when total budget is large enough
+            # not to starve the primary VLM call below typical live TTFT (~12-18s).
+            if self._transport is None and rem_total_s >= 26.0:
+                reserve_fb = min(12.0, rem_total_s - 18.0)
+                primary_timeout_s = min(eff_timeout_s, rem_total_s - reserve_fb)
+            else:
+                primary_timeout_s = min(eff_timeout_s, rem_total_s)
+            best_annotations, best_missing, best_ptok, best_tries, last_exc = _send_ground_once(
+                boxes,
+                secondary_views,
+                eff_max_crops,
+                primary_timeout_s,
+                abs_deadline=call_deadline,
+            )
+
+            # Fast overview-only fallback retry on timeout: <=5 boxes, 0 zoom crops, no closeup panel, detail=low
+            rem_after_primary = call_deadline - time.monotonic()
+            min_fb_rem = 0.15 if self._transport is not None else 2.5
+            can_fallback = rem_after_primary >= min_fb_rem
+            has_heavier_primary = (len(boxes) > FALLBACK_MAX_BOXES or eff_max_crops > 0 or bool(secondary_views))
+            if (
+                not best_annotations
+                and not best_missing
+                and last_exc is not None
+                and _is_timeout_exc(last_exc)
+                and can_fallback
+                and (has_heavier_primary or self._transport is None)
+            ):
+                fb_boxes = list(boxes[:FALLBACK_MAX_BOXES])
+                fb_timeout_s = min(FALLBACK_TIMEOUT_S, eff_budget_s, rem_after_primary)
+                fb_anns, fb_missing, fb_ptok, fb_tries, fb_exc = _send_ground_once(
+                    fb_boxes,
+                    None,
+                    0,
+                    fb_timeout_s,
+                    abs_deadline=call_deadline,
+                    compact_dim=384 if self._transport is None else 512,
+                    is_fallback=(self._transport is None),
+                )
+                total_tries = max(1, best_tries) + max(1, fb_tries)
+                if fb_anns or fb_missing:
+                    best_annotations = fb_anns
+                    best_missing = fb_missing
+                    best_ptok = fb_ptok
+                    best_tries = total_tries
+                    last_exc = None
+                elif fb_exc is not None:
+                    best_tries = total_tries
+                    last_exc = fb_exc
+
             if not best_annotations and not best_missing and last_exc is not None:
-                return VlmGroundResult(annotations={}, error=f"{type(last_exc).__name__}: {last_exc}")
+                return VlmGroundResult(
+                    annotations={},
+                    error=f"{type(last_exc).__name__}: {last_exc}",
+                    attempts=max(1, best_tries),
+                    deferred=True,
+                )
+            if time.monotonic() > call_deadline:
+                return VlmGroundResult(
+                    annotations={},
+                    error="TimeoutError: VLM caller deadline exceeded",
+                    attempts=max(1, best_tries),
+                    deferred=True,
+                )
             result = VlmGroundResult(
                 annotations=best_annotations,
                 missing_prompts=best_missing,
@@ -1056,7 +1491,20 @@ class VlmGrounder:
                 with self._lock:
                     if len(self._cache) >= _MAX_CACHE_ENTRIES:
                         self._cache.clear()
+                    if len(self._frame_cache) >= _MAX_CACHE_ENTRIES:
+                        self._frame_cache.clear()
                     self._cache[cache_key] = result
+                    prev_f = self._frame_cache.get(frame_key)
+                    merged_prompts = (set(prev_f[0]) if prev_f is not None else set()) | set(sorted_prompts)
+                    self._frame_cache[frame_key] = (merged_prompts, result)
             return result
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ValueError, KeyError) as exc:
+        except (
+            urllib.error.URLError,
+            urllib.error.HTTPError,
+            http.client.HTTPException,
+            TimeoutError,
+            OSError,
+            ValueError,
+            KeyError,
+        ) as exc:
             return VlmGroundResult(annotations={}, error=f"{type(exc).__name__}: {exc}")

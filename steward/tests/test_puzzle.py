@@ -174,6 +174,41 @@ def test_fingers_take_a_piece_beside_the_box_wall_the_box_by_its_rim_and_nothing
     assert close_at(rim) == "w:box", "on the rim, the wall between the fingers: the box"
 
 
+def test_piper_grasps_the_outer_rim_even_when_a_piece_is_within_the_capture_radius(kitchen_root, monkeypatch):
+    from steward.embodiments import with_body
+
+    scene = with_body(_scenario(kitchen_root, "puzzle-dog"), "cobot-magic")["sceneState"]
+    sim = WorldSim(scene)
+    try:
+        sim.edit_move("w:lid", {"at": {"x": 2.0, "y": 1.5}})
+        sim.step_seconds(0.5)
+        rs = sim.robots["w:robot-1"]
+        link, grip = next(iter(rs.grippers.items()))
+        box = sim.entity_obb("w:box")
+        pinch = list(box.center)
+        pinch[1] += box.size[1] / 2 + 0.008
+        pinch[2] += 0.017
+        monkeypatch.setattr(sim, "grasp_point", lambda *args: {"p": pinch, "q": [1.0, 0.0, 0.0, 0.0]})
+        sim._try_attach(rs, grip, link)
+        assert grip.attached == "w:box"
+        sim._release(rs, grip)
+        # The pinch is directly above a piece by the wall, still at rim height.
+        pinch[0] += 0.016
+        pinch[1] -= 0.031
+        sim._try_attach(rs, grip, link)
+        assert grip.attached == "w:box"
+        sim._release(rs, grip)
+        pinch[2] = sim._entity_pose("w:piece-00")["p"][2]
+        sim._try_attach(rs, grip, link)
+        assert grip.attached.startswith("w:piece-")
+        sim._release(rs, grip)
+        pinch[:] = sim._entity_pose("w:piece-00")["p"]
+        sim._try_attach(rs, grip, link)
+        assert grip.attached == "w:piece-00"
+    finally:
+        sim.stop()
+
+
 def _track(oid, category, pos, size, observations=10, yaw=0.0):
     return Track(id=oid, category_counts={category: 5.0}, pos=np.array(pos, float), var=np.full(3, 1e-4), yaw=yaw,
                  yaw_var=1e-3, size=np.array(size, float), observations=observations, first_seen=0.0, last_seen=0.0,
@@ -347,7 +382,8 @@ def test_the_robot_takes_off_the_lid_and_pours_the_pieces_out_onto_the_table(kit
             box = track_of("w:box", 0.15)
             call("POST", f"{api.url}/ego/annotate", {"entity": box["id"], "label": "box",
                                                        "affordances": ["graspable", "container", "receptacle", "pourable"]})
-            out["box"] = [run("pick", {"target": box["id"]}), run("pour", {"on": table["id"], "offset": pour_at}),
+            out["box"] = [run("pick", {"target": box["id"]}),
+                          run("pour", {"on": table["id"], "offset": pour_at, "roll": 2.3}),
                           run("place", {"at": [-0.6, -0.6]})]
         except Exception:  # noqa: BLE001 - reported by the assertions below
             out["error"] = traceback.format_exc()
@@ -561,6 +597,43 @@ def test_the_lid_shows_the_picture_as_large_as_the_finished_puzzle_on_a_plain_bo
     assert picture_share == pytest.approx(PUZZLES["cat"].grid * PUZZLE_PIECE_M / lid_m, abs=0.02)
     assert border[0, 0] and border[-1, -1]
     assert "共 9 片" in scenario["task"]
+
+
+def test_piper_distinguishes_a_piece_with_uncertain_position_from_a_lid():
+    from steward.ego.esim import Esim
+    from steward.ego.piper_arm import PiperArmConfig
+
+    model = steward_bot().to_dict()
+    est = EgoEstimator(robot_model=model)
+    box = _track("e:1", "box", [0.5, 0.0, 0.775], [0.27, 0.27, 0.05])
+    piece = _track("e:2", "puzzle_piece", [0.45, 0.0, 0.803], [0.06, 0.06, 0.006])
+    piece.var[:2] = 0.15**2
+    lid = _track("e:3", "lid", [0.5, 0.0, 0.804], [0.29, 0.29, 0.008])
+    est.tracks = {t.id: t for t in [box, piece, lid]}
+    es = est.to_scene()
+    planner = Esim(model)
+    assert set(planner._covering(es, es.find(box.id))) == {piece.id, lid.id}
+    planner.piper_detections = PiperArmConfig()
+    assert planner._covering(es, es.find(box.id)) == [lid.id]
+    assert planner._pour_half_sizes(es.find(piece.id)) == pytest.approx((0.03, 0.03))
+
+
+def test_piper_rim_grasp_uses_the_measured_edge_across_position_uncertainties():
+    from steward.ego.esim import Esim
+    from steward.ego.piper_arm import PiperArmConfig
+
+    model = steward_bot().to_dict()
+    est = EgoEstimator(robot_model=model)
+    box = _track("e:1", "box", [0.5, 0.0, 0.775], [0.27, 0.27, 0.05])
+    est.tracks = {box.id: box}
+    est.annotate(box.id, "box", ["graspable", "container", "pourable"])
+    planner = Esim(model)
+    planner.piper_detections = PiperArmConfig()
+    for sigma in (0.002, 0.015):
+        box.var[:2] = sigma**2
+        es = est.to_scene()
+        points = planner._grasp_points(es, es.find(box.id), box.pos.tolist())
+        assert [math.hypot(*offset) for _, offset in points] == pytest.approx([0.135] * 4)
 
 
 def test_a_pour_spot_keeps_the_contents_slide_from_every_edge_of_the_surface():
