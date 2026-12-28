@@ -83,6 +83,7 @@ test('ego_workshop reports the workshop and seats parts without applying force',
   await workshop.execute({ action: 'seat', part: 'w:plane-wing' }, exec('ego_workshop'))
   assert.deepEqual(ego.calls, [['workshop', { action: 'state', part: undefined }],
     ['workshop', { action: 'seat', part: 'w:plane-wing' }]])
+})
 
 test('ego_predict retains the selected arm in the service request and model receipt', async () => {
   const ego = fakeEgo()
